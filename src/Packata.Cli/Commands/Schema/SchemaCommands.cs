@@ -14,8 +14,9 @@ internal static class SchemaCommands
                 .WithExample(["schema", "export", "sales.odcs.yaml", "--output-format", "json-schema", "--asset", "orders"]);
             schema.AddCommand<GenerateCommand>("generate").WithDescription("Generate source code or DDL from schema metadata.");
             schema.AddCommand<InferCommand>("infer")
-                .WithDescription("Infer the schema of a bound CSV, Excel, Parquet, or database asset.")
-                .WithExample(["schema", "infer", "datapackage.json", "--asset", "customers"]);
+                .WithDescription("Infer fields from a bound CSV, Excel, Parquet, or database asset, or from a JSON Schema document.")
+                .WithExample(["schema", "infer", "datapackage.json", "--asset", "customers"])
+                .WithExample(["schema", "infer", "customers.schema.json", "--input-format", "json-schema"]);
         });
     }
 }

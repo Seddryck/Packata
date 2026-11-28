@@ -44,6 +44,14 @@ public static class DescriptorProfiles
     private static string SchemaText(Definition definition)
     {
         var text = ReadResource(definition.File);
+        if (definition.Id == "datapackage")
+        {
+            // The pinned profile declares an array. Table Schema specifies a single string.
+            var package = JsonNode.Parse(text)!.AsObject();
+            var properties = RequireNode(package, "properties", "resources", "items", "properties", "schema", "properties");
+            properties["fieldsMatch"] = RequireNode(properties, "fieldsMatch", "item").DeepClone();
+            return package.ToJsonString();
+        }
         if (definition.Id is not ("odcs" or "odcs-spatial-rfc0048")) return text;
 
         // The pinned ODCS artifact stays verbatim. Only consumers of the shared Tags

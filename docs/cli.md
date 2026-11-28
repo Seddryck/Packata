@@ -73,10 +73,10 @@ The command finishes rendering before it writes the file, refuses to replace an 
 and omits ANSI styling from saved output. Diagnostics still go to stderr and remain included
 in JSON results where documented.
 
-Inference handles output differently. With `schema infer --output`, the saved file is an
-enriched contract in the source standard, while the interactive report still goes to stdout.
-There is no separate output-format option. To update the source itself, choose `--write`;
-it cannot be combined with `--output`.
+With descriptor input, `schema infer --output` saves an enriched contract in the source
+standard. Use `--write` on its own to update a local descriptor. With JSON Schema input,
+`--output` creates a new descriptor in the explicit `--output-format`, and the interactive
+field report still goes to stdout.
 
 Use the option names shown in this reference. The current parser can ignore unrecognized
 tokens, so a successful exit alone does not prove that an unsupported flag took effect.
