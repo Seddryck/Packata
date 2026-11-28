@@ -7,6 +7,16 @@ namespace Packata.Core.Execution;
 public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompiler<Sla>
 {
     public CompilationResult Compile(Sla declaration, RuleCompilationContext context)
+        => Compile(declaration, context, supportedKinds: null);
+
+    /// <summary>Returns declared thresholds by execution identity, including commitments that cannot be compiled.</summary>
+    public IReadOnlyDictionary<string, QualityExpectation> DeclaredThresholds(Sla declaration)
+        => Commitments(declaration).ToDictionary(item => Identity(item.Reference),
+            item => SlaRulePlan.DeclaredThreshold(item.Reference.Kind, item.Commitment.Duration, item.Commitment.Percentage),
+            StringComparer.Ordinal);
+
+    /// <summary>Compiles only the commitment kinds supported by this observation host.</summary>
+    public CompilationResult Compile(Sla declaration, RuleCompilationContext context, IReadOnlySet<SlaCommitmentKind>? supportedKinds)
     {
         var plans = new List<IExecutableRule>();
         var findings = new List<CompilationFinding>();
@@ -16,6 +26,12 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
         {
             declared.Add(reference);
             var identity = Identity(reference);
+            if (supportedKinds is not null && !supportedKinds.Contains(reference.Kind))
+            {
+                findings.Add(new(identity, CompilationFindingKind.Unsupported, "UNSUPPORTED_SLA_COMMITMENT",
+                    "The observation host does not support this commitment kind."));
+                continue;
+            }
             var matches = byCommitment[reference].ToArray();
             var finding = Validate(reference.Kind, commitment, matches, context);
             if (finding is { } problem)

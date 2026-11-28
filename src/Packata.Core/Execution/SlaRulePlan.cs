@@ -30,15 +30,13 @@ internal sealed class SlaRulePlan(RuleDescriptor descriptor, SlaEvaluationBindin
             temporalIssue = "SLA_TIME_OUT_OF_RANGE";
         }
 
-        var op = binding.Policy == SlaMeasurementPolicy.ContinuousRetainedCoverage || percentage.HasValue
-            ? ExpectationOperator.GreaterOrEqual : ExpectationOperator.LessOrEqual;
-        var declared = new QualityExpectation(op, duration is { } d ? QualityValue.From(d) : QualityValue.From(percentage));
+        var declared = DeclaredThreshold(binding.Commitment.Kind, duration, percentage);
         var monitoringTicks = window is { } observed ? (observed.End - observed.Start).Ticks : 0;
         var effective = percentage is { } target
             ? QualityValue.From(RequiredAvailableTicks(monitoringTicks, target))
             : QualityValue.From(limit);
         var plan = new MeasuredExecutableRule(Descriptor, Requirements,
-            new SlaMeasurementPlan(binding, window, limit, temporalIssue), new ExpectationAssertionPlan([new(op, effective)]));
+            new SlaMeasurementPlan(binding, window, limit, temporalIssue), new ExpectationAssertionPlan([new(declared.Operator, effective)]));
         var result = await plan.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
         var measurement = result.Measurement with
         {
@@ -49,6 +47,12 @@ internal sealed class SlaRulePlan(RuleDescriptor descriptor, SlaEvaluationBindin
         if (percentage.HasValue && measurement.Value?.ToObject() is long availableTicks)
             measurement = measurement with { Value = QualityValue.From(100m * availableTicks / monitoringTicks) };
         return result with { Measurement = measurement, Expectations = Array.AsReadOnly(new[] { declared }) };
+    }
+
+    internal static QualityExpectation DeclaredThreshold(SlaCommitmentKind kind, ContractDuration? duration, decimal? percentage)
+    {
+        var op = kind == SlaCommitmentKind.Retention || percentage.HasValue ? ExpectationOperator.GreaterOrEqual : ExpectationOperator.LessOrEqual;
+        return new(op, duration is { } elapsed ? QualityValue.From(elapsed) : QualityValue.From(percentage));
     }
 
     // Compare integer monitoring ticks against the exact declared decimal, even when reporting rounds a percentage.
@@ -65,6 +69,25 @@ internal sealed class SlaRulePlan(RuleDescriptor descriptor, SlaEvaluationBindin
 
 internal static class SlaObservationTime
 {
+    public static DateTimeOffset Timestamp(object? value, TimeZoneInfo? sourceTimeZone)
+    {
+        try
+        {
+            return value switch
+            {
+                DateTimeOffset offset => offset,
+                DateTime { Kind: DateTimeKind.Utc } utc => new DateTimeOffset(utc),
+                DateTime { Kind: DateTimeKind.Unspecified } wallTime when sourceTimeZone is { } zone => Resolve(wallTime, zone),
+                DateTime => throw new IncompleteRuleInputException("SLA_UNSPECIFIED_TIMESTAMP_ZONE"),
+                _ => throw new IncompleteRuleInputException("SLA_TIMESTAMP_MISSING_OR_INVALID")
+            };
+        }
+        catch (ArgumentException)
+        {
+            throw new IncompleteRuleInputException("SLA_TIME_OUT_OF_RANGE");
+        }
+    }
+
     public static DateTimeOffset Subtract(DateTimeOffset reference, ContractDuration duration, TimeZoneInfo? zone)
     {
         if (duration.CalendarMonths == 0)

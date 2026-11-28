@@ -188,22 +188,7 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
     private DateTimeOffset Timestamp(IReadOnlyDictionary<string, object?> row, string field)
     {
         row.TryGetValue(field, out var value);
-        try
-        {
-            return value switch
-            {
-                DateTimeOffset offset => offset,
-                DateTime { Kind: DateTimeKind.Utc } utc => new DateTimeOffset(utc),
-                DateTime { Kind: DateTimeKind.Unspecified } wallTime when binding.SourceTimeZone is { } zone
-                    => SlaObservationTime.Resolve(wallTime, zone),
-                DateTime => throw new IncompleteRuleInputException("SLA_UNSPECIFIED_TIMESTAMP_ZONE"),
-                _ => throw new IncompleteRuleInputException("SLA_TIMESTAMP_MISSING_OR_INVALID")
-            };
-        }
-        catch (ArgumentException)
-        {
-            throw new IncompleteRuleInputException("SLA_TIME_OUT_OF_RANGE");
-        }
+        return SlaObservationTime.Timestamp(value, binding.SourceTimeZone);
     }
 
     private static void RequireInWindow(DateTimeOffset timestamp, SlaObservationWindow requested)

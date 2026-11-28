@@ -48,7 +48,11 @@ public sealed class SlaEvaluationBindings
 public readonly record struct SlaObservationWindow(DateTimeOffset Start, DateTimeOffset End);
 
 public sealed record SlaObservationRequest(SlaEvaluationBinding Binding, string SnapshotId,
-    DateTimeOffset ObservationTime, SlaObservationWindow Window);
+    DateTimeOffset ObservationTime, SlaObservationWindow Window)
+{
+    /// <summary>Interprets a typed observation timestamp using the binding's source time zone.</summary>
+    public DateTimeOffset ResolveTimestamp(object? value) => SlaObservationTime.Timestamp(value, Binding.SourceTimeZone);
+}
 
 /// <summary>
 /// An authoritative observation for the requested target and policy. Complete certifies the entire
