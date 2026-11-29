@@ -48,7 +48,11 @@ internal sealed class SlaCheckCommand : AsyncCommand<SlaCheckSettings>
             {
                 Diagnostics = compilation.Diagnostics.Where(finding => !unresolvedEvidence.Contains(finding.ExecutionId)).Concat(evidenceFindings).ToArray()
             };
-            var readers = PreviewService.CreateFactory(source.BaseUri, streams: streams);
+            using var database = contract.Endpoints.Any(candidate => candidate.Id == endpoint && candidate.Location is ConnectionLocation)
+                ? new CliDatabase(new CliConfiguration(), source.BaseUri.IsFile ? source.BaseUri.LocalPath : string.Empty,
+                    contract.Endpoints, [], [])
+                : null;
+            var readers = PreviewService.CreateFactory(source.BaseUri, database?.RuntimeConnectionsService, streams);
             var report = await EvaluateAsync(contract, readers, compilation, bindings.SlaId, mapped.Diagnostics,
                 endpoint, observationTime, cancellationToken)
                 .ConfigureAwait(false);

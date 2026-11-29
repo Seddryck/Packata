@@ -1,10 +1,12 @@
 using System.Data;
+using DuckDB.NET.Data;
 using Moq;
 using NUnit.Framework;
 using Packata.Core.Contracts;
 using Packata.Core.Reading;
 using Packata.Database;
 using DubUrl;
+using DubUrl.Querying.Parametrizing;
 using Packata.OpenDataContract;
 using Packata.OpenDataContract.Mapping;
 using Packata.OpenDataContract.ServerTypes;
@@ -34,6 +36,80 @@ public class CanonicalDatabaseReaderTests
         Assert.That(databases.Location, Is.EqualTo(endpoint.Location));
         command.VerifySet(value => value.CommandText = expected, Times.Once);
         command.Verify(value => value.ExecuteReader(), Times.Once);
+    }
+
+    [Test]
+    public async Task Windowed_read_projects_timestamp_columns_and_binds_inclusive_bounds()
+    {
+        var start = new DateTimeOffset(2026, 11, 27, 12, 0, 0, TimeSpan.FromHours(2));
+        var end = start.AddDays(1);
+        var parameters = new Mock<IDataParameterCollection>();
+        var boundParameters = new List<IDbDataParameter>();
+        parameters.Setup(collection => collection.Add(It.IsAny<object>()))
+            .Callback<object>(item => boundParameters.Add((IDbDataParameter)item));
+        var command = new Mock<IDbCommand>();
+        command.SetupGet(value => value.Parameters).Returns(parameters.Object);
+        command.Setup(value => value.CreateParameter())
+            .Returns(() => new Mock<IDbDataParameter>().SetupAllProperties().Object);
+        command.Setup(value => value.ExecuteReader()).Returns(Mock.Of<IDataReader>());
+        var connection = new Mock<IDbConnection>();
+        connection.Setup(value => value.CreateCommand()).Returns(command.Object);
+        var session = new DatabaseConnectionSession(connection.Object, value => "[" + value.Replace("]", "]]") + "]")
+        {
+            CreateParametrizer = static () => new PositionalParametrizer()
+        };
+        var request = new DataEndpointReadRequest(Endpoint("Sales"))
+        {
+            TimestampWindow = new("delivered]at", start, end, ["event_at", "delivered]at"])
+        };
+
+        using var reader = await Factory(new StubDatabaseSessionFactory(session)).OpenAsync(request);
+
+        command.VerifySet(value => value.CommandText =
+            "SELECT [event_at], [delivered]]at] FROM [Sales].[Customer] WHERE ([delivered]]at] >= ? AND [delivered]]at] <= ?) OR [delivered]]at] IS NULL",
+            Times.Once);
+        Assert.That(boundParameters.Select(parameter => parameter.DbType), Is.All.EqualTo(DbType.DateTimeOffset));
+        Assert.That(boundParameters.Select(parameter => ((DateTimeOffset)parameter.Value!).ToString("O")),
+            Is.EqualTo(new[] { start.ToUniversalTime().ToString("O"), end.ToUniversalTime().ToString("O") }));
+    }
+
+    [Test]
+    public async Task Windowed_read_compares_native_timestamp_with_time_zone_values_in_duckdb()
+    {
+        await using var connection = new DuckDBConnection("DataSource=:memory:");
+        await connection.OpenAsync();
+        await using (var seed = connection.CreateCommand())
+        {
+            seed.CommandText = """
+                CREATE TABLE orders(event_id INTEGER, delivered_at TIMESTAMPTZ, extra TEXT);
+                INSERT INTO orders VALUES
+                  (1, TIMESTAMPTZ '2026-11-27 09:59:59.999999+00:00', 'outside'),
+                  (2, TIMESTAMPTZ '2026-11-27 12:00:00+02:00', 'first'),
+                  (3, TIMESTAMPTZ '2026-11-28 08:00:00-02:00', 'last'),
+                  (4, TIMESTAMPTZ '2026-11-28 10:00:00.000001+00:00', 'outside');
+                """;
+            await seed.ExecuteNonQueryAsync();
+        }
+        var session = new DatabaseConnectionSession(connection, value => $"\"{value}\"")
+        {
+            CreateParametrizer = static () => new PositionalParametrizer()
+        };
+        var endpoint = Endpoint(null) with
+        {
+            Location = new ConnectionLocation("duckdb", Database: ":memory:")
+        };
+        var start = new DateTimeOffset(2026, 11, 27, 10, 0, 0, TimeSpan.Zero);
+        var request = new DataEndpointReadRequest(endpoint, AssetPath: "orders")
+        {
+            TimestampWindow = new("delivered_at", start, start.AddDays(1), ["event_id"])
+        };
+
+        using var reader = await Factory(new StubDatabaseSessionFactory(session)).OpenAsync(request);
+
+        Assert.That(reader.FieldCount, Is.EqualTo(1));
+        var ids = new List<int>();
+        while (reader.Read()) ids.Add(reader.GetInt32(0));
+        Assert.That(ids, Is.EquivalentTo(new[] { 2, 3 }));
     }
 
     [Test]

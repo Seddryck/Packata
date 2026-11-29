@@ -15,6 +15,8 @@ public interface IDataEndpointReaderFactory
         ArgumentNullException.ThrowIfNull(request);
         if (request.IndexedRead is not null)
             throw new NotSupportedException("This reader factory does not support indexed lookups.");
+        if (request.TimestampWindow is not null)
+            throw new NotSupportedException("This reader factory does not support timestamp window reads.");
         return OpenAsync(request.Endpoint, request.Schema, cancellationToken);
     }
 }
@@ -28,7 +30,12 @@ public sealed record DataEndpointReadRequest(
     DataContract? Contract = null)
 {
     public IndexedRead? IndexedRead { get; init; }
+    public TimestampWindowRead? TimestampWindow { get; init; }
 }
+
+/// <summary>Reads the requested physical columns within an inclusive timestamp range.</summary>
+public sealed record TimestampWindowRead(string TimestampField, DateTimeOffset Start, DateTimeOffset End,
+    IReadOnlyList<string> Columns);
 
 /// <summary>Resolves canonical path values to owned streams.</summary>
 public interface IEndpointStreamResolver

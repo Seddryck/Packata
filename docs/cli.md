@@ -164,7 +164,8 @@ Both entries read the inherited contract endpoint and asset. If an SLA property
 omits its `element`, the selected endpoint must have a unique applicable asset.
 Freshness takes the latest timestamp in the supplied snapshot. Latency uses a
 positive lookback and filters rows by the end timestamp, including the window
-boundaries. It then finds the maximum end-minus-start duration. Each selected row
+boundaries. For database endpoints, the query applies those bounds and returns
+the two timestamp columns. The policy finds the maximum end-minus-start duration. Each selected row
 must contain both timestamps for the same delivery. Use a stable snapshot as of
 the observation time to reproduce a result. Timestamps from text files use ISO
 8601 with seconds and an explicit offset.

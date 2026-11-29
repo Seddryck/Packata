@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using DubUrl.Querying.Parametrizing;
 using Packata.Database;
 using Packata.Core.Contracts;
 using Packata.Core.Reading;
@@ -18,6 +19,8 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
     public bool CanHandle(DataEndpointReadRequest request, ResolvedDataFormat format) =>
         request.Endpoint.Location is ConnectionLocation;
 
+    public bool SupportsTimestampWindow => true;
+
     public async ValueTask<IDataReader> OpenAsync(ReaderOpenContext context,
         CancellationToken cancellationToken = default)
     {
@@ -26,6 +29,12 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
         var table = context.Request.AssetPath ?? OptionString(endpoint.Format, "table");
         if (string.IsNullOrWhiteSpace(table))
             throw new ArgumentException("A database read requires a nonempty asset path or table format option.", nameof(endpoint));
+        var window = context.Request.TimestampWindow;
+        if (window is not null && (window.Start > window.End || string.IsNullOrWhiteSpace(window.TimestampField)
+            || window.Columns is not { Count: > 0 } || window.Columns.Any(string.IsNullOrWhiteSpace)))
+        {
+            throw new ArgumentException("A timestamp window requires ordered bounds, a timestamp field, and projected columns.", nameof(context));
+        }
         endpoint = await PrepareEndpointAsync(endpoint, cancellationToken).ConfigureAwait(false);
         var session = await _connections.OpenAsync(endpoint, cancellationToken).ConfigureAwait(false);
         var connection = session.Connection;
@@ -33,7 +42,7 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
         try
         {
             command = connection.CreateCommand();
-            command.CommandText = BuildQuery(endpoint, table, session.RenderIdentifier);
+            command.CommandText = BuildQuery(endpoint, table, command, session, window);
             return await ExecuteOwnedReaderAsync(command, connection, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
@@ -58,15 +67,54 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
             ConnectionUrl = location.ConnectionUrl is null ? null : resolvedScheme + url[url.IndexOf("://", StringComparison.Ordinal)..] } };
     }
 
-    private static string BuildQuery(DataEndpoint endpoint, string table, Func<string, string> renderIdentifier)
+    private static string BuildQuery(DataEndpoint endpoint, string table, IDbCommand command,
+        DatabaseConnectionSession session, TimestampWindowRead? window)
     {
+        var renderIdentifier = session.RenderIdentifier;
         var ns = ((ConnectionLocation)endpoint.Location).Namespace ?? OptionString(endpoint.Format, "namespace");
         var identifiers = new[] { OptionString(endpoint.Format, "catalog"),
             OptionString(endpoint.Format, "databaseQualifier"), ns, table }
             .Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => renderIdentifier(value!));
+        var tableName = string.Join('.', identifiers);
 #pragma warning disable S2077 // Every object identifier segment is quoted by the provider.
-        return $"SELECT * FROM {string.Join('.', identifiers)}";
+        if (window is null)
+            return $"SELECT * FROM {tableName}";
 #pragma warning restore S2077
+
+        var projection = string.Join(", ", window.Columns.Select(renderIdentifier));
+        var timestamp = renderIdentifier(window.TimestampField);
+        var parameters = session.CreateParametrizer();
+        if (session.UsesSqlite)
+        {
+            timestamp = SqliteUnixTicks(timestamp);
+            AddParameter(new DubUrlParameterBigInt("p1", window.Start.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks));
+            AddParameter(new DubUrlParameterBigInt("p2", window.End.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks));
+        }
+        else
+        {
+            AddParameter(new DubUrlParameterDateTimeOffset("p1", window.Start.ToUniversalTime()));
+            AddParameter(new DubUrlParameterDateTimeOffset("p2", window.End.ToUniversalTime()));
+        }
+
+        // Keep unknown timestamps visible to the caller so they cannot silently hide incomplete observations.
+#pragma warning disable S2077 // Identifiers are rendered by the provider and window bounds are bound as parameters.
+        return $"SELECT {projection} FROM {tableName} WHERE ({timestamp} >= {parameters.GetPlaceholder(1)} AND {timestamp} <= {parameters.GetPlaceholder(2)}) OR {timestamp} IS NULL";
+#pragma warning restore S2077
+
+        void AddParameter(DubUrlParameter parameter) => command.Parameters.Add(parameters.CreateParameter(command, parameter));
+    }
+
+    private static string SqliteUnixTicks(string timestamp)
+    {
+        // SQLite text may contain different offsets. Convert whole seconds first and keep the
+        // fractional ticks separate because SQLite's built-in date functions round fractions.
+        var isUtc = $"substr({timestamp}, -1) = 'Z'";
+        var offset = $"CASE WHEN {isUtc} THEN 'Z' ELSE substr({timestamp}, -6) END";
+        var offsetLength = $"CASE WHEN {isUtc} THEN 1 ELSE 6 END";
+        var seconds = $"strftime('%s', substr({timestamp}, 1, 19) || ({offset}))";
+        var fraction = $"substr({timestamp}, 21, length({timestamp}) - 20 - ({offsetLength}))";
+        var ticks = $"CASE WHEN substr({timestamp}, 20, 1) = '.' THEN CAST(substr({fraction} || '0000000', 1, 7) AS INTEGER) ELSE 0 END";
+        return $"({seconds} * {TimeSpan.TicksPerSecond} + ({ticks}))";
     }
 
     private static async ValueTask<IDataReader> ExecuteOwnedReaderAsync(IDbCommand command, IDbConnection connection,

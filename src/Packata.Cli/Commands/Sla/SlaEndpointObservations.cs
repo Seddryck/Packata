@@ -37,6 +37,13 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
             ? DataPreviewService.SelectRequest(contract, asset, indices[0]) with { Schema = null }
             : new DataEndpointReadRequest(contract.Endpoints.Single(endpoint => endpoint.Id == binding.EndpointId),
                 AssetPath: asset.PhysicalName ?? asset.Name, Contract: contract);
+        if (input.Endpoint.Location is ConnectionLocation && binding.EndTimestampField is { } endTimestamp)
+        {
+            input = input with
+            {
+                TimestampWindow = new(endTimestamp, request.Window.Start, request.Window.End, [binding.TimestampField, endTimestamp])
+            };
+        }
         return ValueTask.FromResult<SlaObservationSnapshot?>(new(request.SnapshotId, request.ObservationTime,
             request.Window, Complete: true, ReadAsync(input, request)));
     }
@@ -67,6 +74,7 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
         var rows = 0L;
         foreach (var partition in inputs)
         {
+            var database = partition.Endpoint.Location is ConnectionLocation;
             using var reader = await readers.OpenAsync(partition, token).ConfigureAwait(false);
             var hasRow = await NextAsync(reader, token).ConfigureAwait(false);
             var names = (reader as IOriginalColumnNames)?.OriginalColumnNames
@@ -80,16 +88,16 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
                 if (rows++ == maxRows)
                     throw new IncompleteRuleInputException("ROW_BUDGET");
 
-                var timestamp = request.ResolveTimestamp(ParseTimestamp(reader.GetValue(windowOrdinal)));
-                if (timestamp > request.Window.End && deliveryColumn is null)
+                var timestamp = request.ResolveTimestamp(ParseTimestamp(reader.GetValue(windowOrdinal), database));
+                if (deliveryColumn is null && timestamp > request.Window.End)
                     throw new IncompleteRuleInputException("SLA_OUT_OF_WINDOW_TIMESTAMP");
-                if (timestamp >= request.Window.Start && timestamp <= request.Window.End)
+                if (partition.TimestampWindow is not null || (timestamp >= request.Window.Start && timestamp <= request.Window.End))
                 {
                     var row = new Dictionary<string, object?>(StringComparer.Ordinal) { [column] = timestamp };
                     if (deliveryColumn is not null)
                     {
                         row[deliveryColumn] = timestamp;
-                        row[column] = ParseTimestamp(reader.GetValue(timestampOrdinal));
+                        row[column] = ParseTimestamp(reader.GetValue(timestampOrdinal), database);
                     }
                     yield return row;
                 }
@@ -115,9 +123,11 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
         }
     }
 
-    private static object? ParseTimestamp(object? value)
+    private static object? ParseTimestamp(object? value, bool database)
     {
         if (value is not string text) return value;
+        if (database && text.Length > 10 && text[10] == ' ')
+            text = text[..10] + 'T' + text[11..];
         if (TryParseInstant(text, out var instant)) return instant;
         if (DateTime.TryParseExact(text, LocalFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local)) return local;
         return null;
