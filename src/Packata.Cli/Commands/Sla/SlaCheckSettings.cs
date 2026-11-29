@@ -6,13 +6,13 @@ namespace Packata.Cli;
 
 internal sealed class SlaCheckSettings : ContractSourceSettings
 {
-    [CommandOption("--endpoint <ID>", isRequired: true)]
-    [Description("Exact endpoint ID declared by the contract.")]
-    public string Endpoint { get; init; } = string.Empty;
+    [CommandOption("--endpoint <ID>")]
+    [Description("Exact contract endpoint ID. Defaults to the uniquely applicable endpoint.")]
+    public string? Endpoint { get; init; }
 
-    [CommandOption("--bindings <PATH>", isRequired: true)]
-    [Description("YAML file with slaId and bindings entries that name the commitment, target, endpointId, sourceId and policy.")]
-    public string Bindings { get; init; } = string.Empty;
+    [CommandOption("--bindings <PATH>")]
+    [Description("Read the original explicit bindings YAML instead of following evidence references in the contract.")]
+    public string? Bindings { get; init; }
 
     [CommandOption("--as-of <TIMESTAMP>")]
     [Description("ISO 8601 observation time with an explicit UTC offset. Defaults to the current UTC time.")]
@@ -27,8 +27,8 @@ internal sealed class SlaCheckSettings : ContractSourceSettings
     {
         var result = base.Validate();
         if (!result.Successful) return result;
-        if (string.IsNullOrWhiteSpace(Endpoint) || string.IsNullOrWhiteSpace(Bindings))
-            return ValidationResult.Error("--endpoint and --bindings must be non-empty.");
+        if ((Endpoint is not null && string.IsNullOrWhiteSpace(Endpoint)) || (Bindings is not null && string.IsNullOrWhiteSpace(Bindings)))
+            return ValidationResult.Error("--endpoint and --bindings must be non-empty when supplied.");
         if (AsOf is not null && !SlaEndpointObservations.TryParseInstant(AsOf, out _))
             return ValidationResult.Error("--as-of must be an ISO 8601 timestamp with an explicit UTC offset.");
         return OutputFormat is "text" or "json" ? ValidationResult.Success()

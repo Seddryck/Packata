@@ -11,7 +11,7 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
 
     /// <summary>Returns declared thresholds by execution identity, including commitments that cannot be compiled.</summary>
     public IReadOnlyDictionary<string, QualityExpectation> DeclaredThresholds(Sla declaration)
-        => Commitments(declaration).ToDictionary(item => Identity(item.Reference),
+        => Commitments(declaration).ToDictionary(item => GetExecutionId(item.Reference),
             item => SlaRulePlan.DeclaredThreshold(item.Reference.Kind, item.Commitment.Duration, item.Commitment.Percentage),
             StringComparer.Ordinal);
 
@@ -25,7 +25,7 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
         foreach (var (reference, commitment) in Commitments(declaration))
         {
             declared.Add(reference);
-            var identity = Identity(reference);
+            var identity = GetExecutionId(reference);
             if (supportedKinds is not null && !supportedKinds.Contains(reference.Kind))
             {
                 findings.Add(new(identity, CompilationFindingKind.Unsupported, "UNSUPPORTED_SLA_COMMITMENT",
@@ -48,14 +48,15 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
 
         foreach (var extra in byCommitment.Where(group => !declared.Contains(group.Key)))
         {
-            findings.Add(new(Identity(extra.Key), CompilationFindingKind.Invalid, "UNKNOWN_SLA_COMMITMENT",
+            findings.Add(new(GetExecutionId(extra.Key), CompilationFindingKind.Invalid, "UNKNOWN_SLA_COMMITMENT",
                 "The binding refers to an absent SLA commitment."));
         }
 
         return new(plans.AsReadOnly(), findings.AsReadOnly());
     }
 
-    private string Identity(SlaCommitmentReference reference) => $"sla:{bindings.SlaId}:{Path(reference)}";
+    /// <summary>Returns the execution identity used for the commitment in reports.</summary>
+    public string GetExecutionId(SlaCommitmentReference reference) => $"sla:{bindings.SlaId}:{Path(reference)}";
 
     private static string Path(SlaCommitmentReference reference)
     {
@@ -115,7 +116,7 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
             return new(CompilationFindingKind.MissingBinding, "INCOMPLETE_SLA_BINDING",
                 "An explicit target, endpoint, source, window and all policy fields are required.");
         }
-        if (!ValidWindow(kind, binding.Lookback) || !DistinctFields(kind, binding))
+        if (!ValidWindow(kind, binding) || !DistinctFields(kind, binding))
             return new(CompilationFindingKind.Invalid, "INVALID_SLA_BINDING", "The window and policy fields must be distinct and valid.");
         return null;
     }
@@ -126,11 +127,15 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
             && !string.IsNullOrWhiteSpace(binding.TimestampField)
             && (!NeedsTwoTimestamps(kind) || !string.IsNullOrWhiteSpace(binding.EndTimestampField))
             && (!IsAvailability(kind) || !string.IsNullOrWhiteSpace(binding.AvailabilityField))
-            && (kind == SlaCommitmentKind.AvailabilityWindow || binding.Lookback is not null);
+            && (kind == SlaCommitmentKind.AvailabilityWindow || binding.Lookback is not null || binding.ScanEntireSource);
 
-    private static bool ValidWindow(SlaCommitmentKind kind, ContractDuration? lookback)
-        => kind == SlaCommitmentKind.AvailabilityWindow ? lookback is null
-            : lookback is { } duration && duration != default && NonNegative(duration);
+    private static bool ValidWindow(SlaCommitmentKind kind, SlaEvaluationBinding binding)
+    {
+        if (binding.ScanEntireSource)
+            return kind == SlaCommitmentKind.Freshness && binding.Lookback is null;
+        return kind == SlaCommitmentKind.AvailabilityWindow ? binding.Lookback is null
+            : binding.Lookback is { } duration && duration != default && NonNegative(duration);
+    }
 
     private static bool DistinctFields(SlaCommitmentKind kind, SlaEvaluationBinding binding)
         => (!NeedsTwoTimestamps(kind) || binding.TimestampField != binding.EndTimestampField)

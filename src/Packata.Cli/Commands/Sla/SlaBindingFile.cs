@@ -44,6 +44,7 @@ internal sealed class SlaBindingFile
         public string? SourceId { get; init; }
         public SlaMeasurementPolicy Policy { get; init; }
         public string? TimestampField { get; init; }
+        public string? EndTimestampField { get; init; }
         public string? Lookback { get; init; }
         public string? SourceTimeZone { get; init; }
         public string? CalendarTimeZone { get; init; }
@@ -56,7 +57,7 @@ internal sealed class SlaBindingFile
             return new(new(kind, Commitment.Index), new(Target?.AssetId ?? string.Empty, Target?.FieldPath),
                 EndpointId ?? string.Empty, SourceId ?? string.Empty, Policy, TimestampField ?? string.Empty,
                 Lookback is null ? null : new ContractDuration(0, TimeSpan.ParseExact(Lookback, "c", CultureInfo.InvariantCulture)),
-                SourceTimeZone: FindZone(SourceTimeZone), CalendarTimeZone: FindZone(CalendarTimeZone));
+                EndTimestampField: EndTimestampField, SourceTimeZone: FindZone(SourceTimeZone), CalendarTimeZone: FindZone(CalendarTimeZone));
         }
 
         private static TimeZoneInfo? FindZone(string? id) => id is null ? null : TimeZoneInfo.FindSystemTimeZoneById(id);

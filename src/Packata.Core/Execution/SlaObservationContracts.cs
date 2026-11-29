@@ -30,7 +30,12 @@ public enum SlaMeasurementPolicy
 public sealed record SlaEvaluationBinding(SlaCommitmentReference Commitment, QualityTarget Target,
     string EndpointId, string SourceId, SlaMeasurementPolicy Policy,
     string TimestampField, ContractDuration? Lookback = null, string? EndTimestampField = null,
-    string? AvailabilityField = null, TimeZoneInfo? SourceTimeZone = null, TimeZoneInfo? CalendarTimeZone = null);
+    string? AvailabilityField = null, TimeZoneInfo? SourceTimeZone = null, TimeZoneInfo? CalendarTimeZone = null)
+{
+    /// <summary>Use the latest timestamp over the entire source through the observation time.</summary>
+    /// <value>True for freshness observations that have no lower time bound.</value>
+    public bool ScanEntireSource { get; init; }
+}
 
 public sealed class SlaEvaluationBindings
 {

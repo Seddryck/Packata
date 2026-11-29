@@ -6,6 +6,7 @@ using Packata.Application;
 using Packata.Core.Contracts;
 using Packata.Core.Execution;
 using Packata.Core.Reading;
+using Packata.Database;
 
 namespace Packata.Cli;
 
@@ -60,6 +61,7 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
             ? location.Paths.Select(path => input with { Endpoint = input.Endpoint with { Location = new PathLocation([path]) } })
             : [input];
         var column = request.Binding.TimestampField;
+        var deliveryColumn = request.Binding.EndTimestampField;
         var rows = 0L;
         foreach (var partition in inputs)
         {
@@ -67,9 +69,8 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
             var hasRow = await NextAsync(reader, token).ConfigureAwait(false);
             var names = (reader as IOriginalColumnNames)?.OriginalColumnNames
                 ?? Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
-            var matches = Enumerable.Range(0, names.Count).Where(index => names[index] == column).Take(2).ToArray();
-            if (matches.Length != 1)
-                throw new IncompleteRuleInputException("SLA_TIMESTAMP_COLUMN_UNAVAILABLE");
+            var timestampOrdinal = ResolveColumn(names, column);
+            var windowOrdinal = deliveryColumn is null ? timestampOrdinal : ResolveColumn(names, deliveryColumn);
 
             while (hasRow)
             {
@@ -77,14 +78,28 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
                 if (rows++ == maxRows)
                     throw new IncompleteRuleInputException("ROW_BUDGET");
 
-                var timestamp = request.ResolveTimestamp(ParseTimestamp(reader.GetValue(matches[0])));
-                if (timestamp > request.Window.End)
+                var timestamp = request.ResolveTimestamp(ParseTimestamp(reader.GetValue(windowOrdinal)));
+                if (timestamp > request.Window.End && deliveryColumn is null)
                     throw new IncompleteRuleInputException("SLA_OUT_OF_WINDOW_TIMESTAMP");
-                if (timestamp >= request.Window.Start)
-                    yield return new Dictionary<string, object?>(StringComparer.Ordinal) { [column] = timestamp };
+                if (timestamp >= request.Window.Start && timestamp <= request.Window.End)
+                {
+                    var row = new Dictionary<string, object?>(StringComparer.Ordinal) { [column] = timestamp };
+                    if (deliveryColumn is not null)
+                    {
+                        row[deliveryColumn] = timestamp;
+                        row[column] = ParseTimestamp(reader.GetValue(timestampOrdinal));
+                    }
+                    yield return row;
+                }
                 hasRow = await NextAsync(reader, token).ConfigureAwait(false);
             }
         }
+    }
+
+    private static int ResolveColumn(IReadOnlyList<string> names, string column)
+    {
+        var matches = Enumerable.Range(0, names.Count).Where(index => names[index] == column).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : throw new IncompleteRuleInputException("SLA_TIMESTAMP_COLUMN_UNAVAILABLE");
     }
 
     private static async ValueTask<bool> MoveNextAsync(IAsyncEnumerator<IReadOnlyDictionary<string, object?>> scan)
@@ -92,7 +107,7 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
         try { return await scan.MoveNextAsync().ConfigureAwait(false); }
         catch (NotSupportedException) { throw new IncompleteRuleInputException("SLA_SOURCE_UNSUPPORTED"); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or HttpRequestException
-            or DbException or FormatException or ContractOperationException)
+            or DbException or FormatException or ContractOperationException or DatabaseConnectionException)
         {
             throw new IncompleteRuleInputException("SLA_OBSERVATION_READ_FAILED");
         }

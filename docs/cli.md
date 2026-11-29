@@ -99,25 +99,80 @@ packata data preview datapackage.json --asset customers --output-format csv -o c
 <!-- cli:sla check -->
 ## Check service commitments
 
-`packata sla check <SOURCE>` compares observed freshness with the commitment declared
-in an ODCS contract. For a two-hour limit on `orders.loaded_at`, an observation
+`packata sla check <SOURCE>` checks declared freshness and latency using data
+from the selected endpoint in an ODCS contract. For a two-hour limit on `orders.loaded_at`, an observation
 at 10:00 UTC with a latest load at 07:30 UTC reports a violation of the
 threshold with a measured age of 2 hours 30 minutes. A latest load at 08:00 UTC
 passes because the limit is inclusive.
 
 ```console
-packata sla check orders.odcs.yaml --endpoint production --bindings production.sla.yaml --as-of 2026-11-28T10:00:00Z --output-format json
+packata sla check orders.odcs.yaml --endpoint production --as-of 2026-11-28T10:00:00Z --output-format json
 ```
 
 | Option | Meaning |
 | --- | --- |
-| `--endpoint <ID>` | Required. Select the exact endpoint ID, such as the ODCS server name. |
-| `--bindings <PATH>` | Required. Read deployment-specific measurement bindings from a local YAML file. |
+| `--endpoint <ID>` | Select the exact endpoint ID, such as the ODCS server name. Omit it when exactly one endpoint applies. |
+| `--bindings <PATH>` | Read the original explicit bindings format in place of following evidence references in the contract. |
 | `--as-of <TIMESTAMP>` | Set the observation time in ISO 8601 with seconds and an explicit offset. The default is the current UTC time captured once at startup. |
 | `--input-format auto\|odcs\|datapackage` | Select the contract parser. The default is auto. |
 | `--output-format text\|json` | Write a readable report or JSON to stdout. The default is text. |
 
-For an ODCS contract with `slaDefaultElement: orders.loaded_at` and a first
+Declare each threshold on the SLA property and link that property to its evidence entry.
+Resolve the evidence file relative to the contract.
+
+```yaml
+slaProperties:
+  - property: freshness
+    element: orders.loaded_at
+    value: 2
+    unit: hours
+    customProperties:
+      - vendor: packata
+        property: evidence
+        value:
+          file: ./orders.sla.yaml
+          entry: ordersFreshness
+  - property: latency
+    element: orders
+    value: 15
+    unit: minutes
+    customProperties:
+      - vendor: packata
+        property: evidence
+        value:
+          file: ./orders.sla.yaml
+          entry: ordersDeliveryLatency
+```
+
+In `orders.sla.yaml`, declare one policy per referenced evidence entry:
+
+```yaml
+evidence:
+  ordersFreshness:
+    latestTimestampAge:
+      timestampField: loaded_at
+  ordersDeliveryLatency:
+    source:
+      window:
+        timestampField: delivered_at
+        lookback: '1.00:00:00'
+    maxTimestampDifference:
+      startTimestampField: event_at
+      endTimestampField: delivered_at
+```
+
+Both entries read the inherited contract endpoint and asset. If an SLA property
+omits its `element`, the selected endpoint must have a unique applicable asset.
+Freshness takes the latest timestamp in the supplied snapshot. Latency uses a
+positive lookback and filters rows by the end timestamp, including the window
+boundaries. It then finds the maximum end-minus-start duration. Each selected row
+must contain both timestamps for the same delivery. Use a stable snapshot as of
+the observation time to reproduce a result. Timestamps from text files use ISO
+8601 with seconds and an explicit offset.
+
+### Original explicit bindings format
+
+For an ODCS contract with `element: orders.loaded_at` and a first
 freshness property of `value: 2`, `unit: hours`, use this bindings file.
 
 ```yaml

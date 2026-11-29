@@ -98,6 +98,8 @@ internal static class SlaObservationTime
 
     public static SlaObservationWindow Window(DateTimeOffset reference, SlaEvaluationBinding binding, AvailabilityWindow? daily)
     {
+        if (binding.ScanEntireSource)
+            return new(DateTimeOffset.MinValue, reference);
         if (daily is null)
             return new(Subtract(reference, binding.Lookback!.Value, binding.CalendarTimeZone), reference);
 
