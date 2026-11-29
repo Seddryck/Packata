@@ -412,7 +412,7 @@ public sealed class DatabaseCliTests
     }
 
     [Test]
-    public async Task Sla_latency_pushes_its_inclusive_timestamp_window_into_sqlite()
+    public async Task Sla_latency_pushes_its_half_open_timestamp_window_into_sqlite()
     {
         var pack = ConfigurePack(standalone: true);
         using (var connectors = new CliConnectors(Configuration, new HttpClient(new Downloads(pack.Bytes))))
@@ -427,7 +427,8 @@ public sealed class DatabaseCliTests
             INSERT INTO orders SELECT 'unreadable', '2026-11-27T09:59:59.9999999Z', NULL FROM rows;
             INSERT INTO orders VALUES
               ('2026-11-27T09:59:00Z', '2026-11-27T12:00:00+02:00', NULL),
-              ('2026-11-28T09:53:00Z', '2026-11-28 08:00:00-02:00', NULL),
+              ('2026-11-28T09:52:59.9999999Z', '2026-11-28 07:59:59.9999999-02:00', NULL),
+              ('unreadable', '2026-11-28 08:00:00-02:00', NULL),
               ('unreadable', '2026-11-28T10:00:00.0000001Z', NULL);
             """;
         command.ExecuteNonQuery();

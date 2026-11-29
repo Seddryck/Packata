@@ -102,7 +102,7 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
         await foreach (var row in rows.ConfigureAwait(false))
         {
             var timestamp = Timestamp(row, binding.TimestampField);
-            RequireInWindow(timestamp, requested);
+            RequireInWindow(timestamp, requested, includeEnd: true);
             yield return timestamp;
         }
     }
@@ -113,7 +113,7 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
         await foreach (var row in rows.ConfigureAwait(false))
         {
             var (start, end) = ReadTimestampPair(row);
-            RequireInWindow(end, requested);
+            RequireInWindow(end, requested, includeEnd: false);
             if (start > end)
                 throw new IncompleteRuleInputException(InvalidPairCode);
             yield return (start, end);
@@ -211,9 +211,9 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
         return SlaObservationTime.Timestamp(value, binding.SourceTimeZone);
     }
 
-    private static void RequireInWindow(DateTimeOffset timestamp, SlaObservationWindow requested)
+    private static void RequireInWindow(DateTimeOffset timestamp, SlaObservationWindow requested, bool includeEnd)
     {
-        if (timestamp < requested.Start || timestamp > requested.End)
+        if (timestamp < requested.Start || (includeEnd ? timestamp > requested.End : timestamp >= requested.End))
             throw new IncompleteRuleInputException("SLA_OUT_OF_WINDOW_TIMESTAMP");
     }
 

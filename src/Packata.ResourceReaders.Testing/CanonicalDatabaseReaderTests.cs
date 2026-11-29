@@ -39,7 +39,7 @@ public class CanonicalDatabaseReaderTests
     }
 
     [Test]
-    public async Task Windowed_read_projects_timestamp_columns_and_binds_inclusive_bounds()
+    public async Task Windowed_read_projects_timestamp_columns_and_binds_half_open_bounds()
     {
         var start = new DateTimeOffset(2026, 11, 27, 12, 0, 0, TimeSpan.FromHours(2));
         var end = start.AddDays(1);
@@ -66,7 +66,7 @@ public class CanonicalDatabaseReaderTests
         using var reader = await Factory(new StubDatabaseSessionFactory(session)).OpenAsync(request);
 
         command.VerifySet(value => value.CommandText =
-            "SELECT [event_at], [delivered]]at] FROM [Sales].[Customer] WHERE ([delivered]]at] >= ? AND [delivered]]at] <= ?) OR [delivered]]at] IS NULL",
+            "SELECT [event_at], [delivered]]at] FROM [Sales].[Customer] WHERE ([delivered]]at] >= ? AND [delivered]]at] < ?) OR [delivered]]at] IS NULL",
             Times.Once);
         Assert.That(boundParameters.Select(parameter => parameter.DbType), Is.All.EqualTo(DbType.DateTimeOffset));
         Assert.That(boundParameters.Select(parameter => ((DateTimeOffset)parameter.Value!).ToString("O")),
@@ -85,8 +85,9 @@ public class CanonicalDatabaseReaderTests
                 INSERT INTO orders VALUES
                   (1, TIMESTAMPTZ '2026-11-27 09:59:59.999999+00:00', 'outside'),
                   (2, TIMESTAMPTZ '2026-11-27 12:00:00+02:00', 'first'),
-                  (3, TIMESTAMPTZ '2026-11-28 08:00:00-02:00', 'last'),
-                  (4, TIMESTAMPTZ '2026-11-28 10:00:00.000001+00:00', 'outside');
+                  (3, TIMESTAMPTZ '2026-11-28 07:59:59.999999-02:00', 'last'),
+                  (4, TIMESTAMPTZ '2026-11-28 08:00:00-02:00', 'outside'),
+                  (5, TIMESTAMPTZ '2026-11-28 10:00:00.000001+00:00', 'outside');
                 """;
             await seed.ExecuteNonQueryAsync();
         }

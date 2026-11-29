@@ -74,6 +74,7 @@ public sealed class SlaLinkedEvidenceTests
         using var workspace = new CliWorkspace();
         workspace.Write("orders.csv", $"loaded_at,event_at,delivered_at\r\n{load},{start},{end}\r\n"
             + "2026-11-27T01:00:00Z,2026-11-26T01:00:00Z,2026-11-27T01:00:00Z\r\n"
+            + "2026-11-27T01:00:00Z,unreadable,2026-11-28T10:00:00Z\r\n"
             + "2026-11-27T01:00:00Z,unreadable,2026-11-28T10:01:00Z\r\n");
         var result = await Run(workspace);
         Assert.That(result.ExitCode, Is.EqualTo(exit), result.Output + result.Error);

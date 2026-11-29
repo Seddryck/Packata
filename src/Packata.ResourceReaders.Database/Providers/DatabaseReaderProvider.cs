@@ -98,7 +98,7 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
 
         // Keep unknown timestamps visible to the caller so they cannot silently hide incomplete observations.
 #pragma warning disable S2077 // Identifiers are rendered by the provider and window bounds are bound as parameters.
-        return $"SELECT {projection} FROM {tableName} WHERE ({timestamp} >= {parameters.GetPlaceholder(1)} AND {timestamp} <= {parameters.GetPlaceholder(2)}) OR {timestamp} IS NULL";
+        return $"SELECT {projection} FROM {tableName} WHERE ({timestamp} >= {parameters.GetPlaceholder(1)} AND {timestamp} < {parameters.GetPlaceholder(2)}) OR {timestamp} IS NULL";
 #pragma warning restore S2077
 
         void AddParameter(DubUrlParameter parameter) => command.Parameters.Add(parameters.CreateParameter(command, parameter));

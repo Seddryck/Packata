@@ -228,15 +228,21 @@ public sealed class SlaRuleTests
         Assert.That(Compile(sla, binding with { EndTimestampField = null }).Diagnostics.Single().Kind, Is.EqualTo(CompilationFindingKind.MissingBinding));
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public async Task ObservationsOutsideTheRequestedDeliveryWindowAreIncomplete(bool afterWindow)
+    [TestCase("before start")]
+    [TestCase("at end")]
+    [TestCase("after end")]
+    public async Task ObservationsOutsideTheRequestedDeliveryWindowAreIncomplete(string position)
     {
         var sla = new Sla(Latency: [new(Hours(1), Orders)]);
         var binding = Binding(SlaCommitmentKind.Latency, SlaMeasurementPolicy.MaximumPairedDeliveryLatency);
         var source = Source(request =>
         {
-            var delivery = afterWindow ? request.Window.End.AddTicks(1) : request.Window.Start.AddTicks(-1);
+            var delivery = position switch
+            {
+                "before start" => request.Window.Start.AddTicks(-1),
+                "at end" => request.Window.End,
+                _ => request.Window.End.AddTicks(1)
+            };
             return [Interval(delivery.AddMinutes(-10), delivery)];
         });
         CheckInconclusive(await Run(sla, binding, source), "SLA_OUT_OF_WINDOW_TIMESTAMP");

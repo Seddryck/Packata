@@ -33,7 +33,7 @@ public sealed record DataEndpointReadRequest(
     public TimestampWindowRead? TimestampWindow { get; init; }
 }
 
-/// <summary>Reads the requested physical columns within an inclusive timestamp range.</summary>
+/// <summary>Reads the requested physical columns within a start-inclusive, end-exclusive timestamp range.</summary>
 public sealed record TimestampWindowRead(string TimestampField, DateTimeOffset Start, DateTimeOffset End,
     IReadOnlyList<string> Columns);
 

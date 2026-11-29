@@ -91,7 +91,8 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
                 var timestamp = request.ResolveTimestamp(ParseTimestamp(reader.GetValue(windowOrdinal), database));
                 if (deliveryColumn is null && timestamp > request.Window.End)
                     throw new IncompleteRuleInputException("SLA_OUT_OF_WINDOW_TIMESTAMP");
-                if (partition.TimestampWindow is not null || (timestamp >= request.Window.Start && timestamp <= request.Window.End))
+                if (partition.TimestampWindow is not null
+                    || (timestamp >= request.Window.Start && (deliveryColumn is null || timestamp < request.Window.End)))
                 {
                     var row = new Dictionary<string, object?>(StringComparer.Ordinal) { [column] = timestamp };
                     if (deliveryColumn is not null)
