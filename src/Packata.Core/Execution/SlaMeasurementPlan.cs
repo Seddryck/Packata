@@ -6,6 +6,8 @@ namespace Packata.Core.Execution;
 internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObservationWindow? window,
     TimeSpan? durationLimit, string? temporalIssue) : IMeasurementPlan
 {
+    private const string InvalidPairCode = "SLA_INVALID_PAIR";
+
     public async ValueTask<RuleMeasurement> MeasureAsync(RuleExecutionContext context, CancellationToken cancellationToken)
     {
         if (temporalIssue is not null || window is not { } requested || requested.Start >= requested.End)
@@ -18,7 +20,7 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
         var request = new SlaObservationRequest(binding, run.SnapshotId, context.ObservationTime, requested);
         var snapshot = await run.Source.ObserveAsync(request, cancellationToken).ConfigureAwait(false);
         var finding = ValidateSnapshot(snapshot, request);
-        return finding ?? await MeasureSnapshotAsync(snapshot!.Rows, requested, context.Limits.MaxRows, cancellationToken).ConfigureAwait(false);
+        return finding ?? await MeasureSnapshotAsync(snapshot!.Rows, request, context.Limits.MaxRows, cancellationToken).ConfigureAwait(false);
     }
 
     private static RuleMeasurement? ValidateSnapshot(SlaObservationSnapshot? snapshot, SlaObservationRequest request)
@@ -34,11 +36,11 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
     }
 
     private async ValueTask<RuleMeasurement> MeasureSnapshotAsync(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> source,
-        SlaObservationWindow requested, long rowLimit, CancellationToken cancellationToken)
+        SlaObservationRequest request, long rowLimit, CancellationToken cancellationToken)
     {
         var population = 0L;
         var rows = CountedRows(cancellationToken);
-        var measurement = await MeasureRowsAsync(rows, requested).ConfigureAwait(false);
+        var measurement = await MeasureRowsAsync(rows, request).ConfigureAwait(false);
         return measurement with { Population = population };
 
         async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> CountedRows([EnumeratorCancellation] CancellationToken token)
@@ -54,50 +56,91 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
         }
     }
 
-    private ValueTask<RuleMeasurement> MeasureRowsAsync(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, SlaObservationWindow requested)
-        => binding.Policy switch
-        {
-            SlaMeasurementPolicy.AgeOfLatestTimestamp => FreshnessAsync(rows, requested),
-            SlaMeasurementPolicy.MaximumPairedDeliveryLatency => LatencyAsync(rows, requested),
-            SlaMeasurementPolicy.MaximumTimeSinceUpdate => FrequencyAsync(rows, requested),
-            SlaMeasurementPolicy.ContinuousRetainedCoverage => RetentionAsync(rows, requested),
-            _ => AvailabilityAsync(rows, requested)
-        };
-
-    private async ValueTask<RuleMeasurement> FreshnessAsync(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, SlaObservationWindow requested)
+    private async ValueTask<RuleMeasurement> MeasureRowsAsync(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
+        SlaObservationRequest request)
     {
-        DateTimeOffset? latest = null;
+        switch (binding.Policy)
+        {
+            case SlaMeasurementPolicy.AgeOfLatestTimestamp:
+            {
+                var latest = await LatestTimestampAgeAsync(ReadTimestampsAsync(rows, request.Window), request.ObservationTime)
+                    .ConfigureAwait(false);
+                return latest is { } value
+                    ? new(QualityValue.From(value.Age), Evidence: [Evidence("latestTimestamp", value.Timestamp)])
+                    : Empty();
+            }
+            case SlaMeasurementPolicy.MaximumPairedDeliveryLatency:
+            {
+                try
+                {
+                    var worst = await MaxTimestampDifferenceAsync(ReadTimestampPairsAsync(rows, request.Window)).ConfigureAwait(false);
+                    return worst is { } value
+                        ? new(QualityValue.From(value.Difference), Evidence:
+                            [Evidence("sourceTimestamp", value.Start), Evidence("deliveryTimestamp", value.End)])
+                        : Empty();
+                }
+                catch (IncompleteRuleInputException exception) when (exception.Code == InvalidPairCode)
+                {
+                    return Incomplete(InvalidPairCode, "A delivery precedes its paired source event.");
+                }
+            }
+            case SlaMeasurementPolicy.MaximumTimeSinceUpdate:
+                return await FrequencyAsync(rows, request.Window).ConfigureAwait(false);
+            case SlaMeasurementPolicy.ContinuousRetainedCoverage:
+                return await RetentionAsync(rows, request.Window).ConfigureAwait(false);
+            default:
+                return await AvailabilityAsync(rows, request.Window).ConfigureAwait(false);
+        }
+    }
+
+    // Sources select rows. Validate their window and decode their fields before calculating.
+    private async IAsyncEnumerable<DateTimeOffset> ReadTimestampsAsync(
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, SlaObservationWindow requested)
+    {
         await foreach (var row in rows.ConfigureAwait(false))
         {
             var timestamp = Timestamp(row, binding.TimestampField);
             RequireInWindow(timestamp, requested);
+            yield return timestamp;
+        }
+    }
+
+    private async IAsyncEnumerable<(DateTimeOffset Start, DateTimeOffset End)> ReadTimestampPairsAsync(
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, SlaObservationWindow requested)
+    {
+        await foreach (var row in rows.ConfigureAwait(false))
+        {
+            var (start, end) = ReadTimestampPair(row);
+            RequireInWindow(end, requested);
+            if (start > end)
+                throw new IncompleteRuleInputException(InvalidPairCode);
+            yield return (start, end);
+        }
+    }
+
+    private static async ValueTask<(DateTimeOffset Timestamp, TimeSpan Age)?> LatestTimestampAgeAsync(
+        IAsyncEnumerable<DateTimeOffset> timestamps, DateTimeOffset observationTime)
+    {
+        DateTimeOffset? latest = null;
+        await foreach (var timestamp in timestamps.ConfigureAwait(false))
+        {
             if (latest is null || timestamp > latest)
                 latest = timestamp;
         }
-
-        return latest is { } maximum
-            ? new(QualityValue.From(requested.End - maximum), Evidence: [Evidence("latestTimestamp", maximum)])
-            : Empty();
+        return latest is { } maximum ? (maximum, observationTime - maximum) : null;
     }
 
-    private async ValueTask<RuleMeasurement> LatencyAsync(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, SlaObservationWindow requested)
+    private static async ValueTask<(DateTimeOffset Start, DateTimeOffset End, TimeSpan Difference)?> MaxTimestampDifferenceAsync(
+        IAsyncEnumerable<(DateTimeOffset Start, DateTimeOffset End)> timestamps)
     {
-        (DateTimeOffset Source, DateTimeOffset Delivery)? worst = null;
-        await foreach (var row in rows.ConfigureAwait(false))
+        (DateTimeOffset Start, DateTimeOffset End, TimeSpan Difference)? maximum = null;
+        await foreach (var (start, end) in timestamps.ConfigureAwait(false))
         {
-            var source = Timestamp(row, binding.TimestampField);
-            var delivery = Timestamp(row, binding.EndTimestampField!);
-            RequireInWindow(delivery, requested);
-            if (source > delivery)
-                return Incomplete("SLA_INVALID_PAIR", "A delivery precedes its paired source event.");
-            if (worst is not { } pair || delivery - source > pair.Delivery - pair.Source)
-                worst = (source, delivery);
+            var difference = end - start;
+            if (maximum is null || difference > maximum.Value.Difference)
+                maximum = (start, end, difference);
         }
-
-        return worst is { } maximum
-            ? new(QualityValue.From(maximum.Delivery - maximum.Source),
-                Evidence: [Evidence("sourceTimestamp", maximum.Source), Evidence("deliveryTimestamp", maximum.Delivery)])
-            : Empty();
+        return maximum;
     }
 
     private async ValueTask<RuleMeasurement> FrequencyAsync(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, SlaObservationWindow requested)
@@ -133,7 +176,7 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
         var continuousStart = requested.Start;
         await foreach (var row in rows.ConfigureAwait(false))
         {
-            var (start, end) = ReadInterval(row);
+            var (start, end) = ReadTimestampPair(row);
             if (!ValidInterval(start, end, endOfCoverage, requested.End))
                 return InvalidInterval();
             if (start > endOfCoverage)
@@ -153,7 +196,7 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
         var availableTicks = 0L;
         await foreach (var row in rows.ConfigureAwait(false))
         {
-            var (start, end) = ReadInterval(row);
+            var (start, end) = ReadTimestampPair(row);
             if (!ValidInterval(start, end, monitoredThrough, requested.End))
                 return InvalidInterval();
             if (start != monitoredThrough)
@@ -173,7 +216,7 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
             [Evidence("availableTicks", availableTicks), Evidence("monitoredTicks", (requested.End - requested.Start).Ticks)]);
     }
 
-    private (DateTimeOffset Start, DateTimeOffset End) ReadInterval(IReadOnlyDictionary<string, object?> row)
+    private (DateTimeOffset Start, DateTimeOffset End) ReadTimestampPair(IReadOnlyDictionary<string, object?> row)
         => (Timestamp(row, binding.TimestampField), Timestamp(row, binding.EndTimestampField!));
 
     private static bool ValidInterval(DateTimeOffset start, DateTimeOffset end, DateTimeOffset previousEnd, DateTimeOffset windowEnd)
