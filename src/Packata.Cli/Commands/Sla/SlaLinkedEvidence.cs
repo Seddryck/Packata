@@ -151,7 +151,7 @@ internal static class SlaLinkedEvidence
             if (reference.Kind == SlaCommitmentKind.Freshness && LatestTimestampAge is { } freshness
                 && MaxTimestampDifference is null && Source is null && !string.IsNullOrWhiteSpace(freshness.TimestampField))
             {
-                return new(reference, target, endpoint, SlaBindingFile.EndpointSource,
+                return new(reference, target, endpoint, SlaEndpointObservations.SourceId,
                     SlaMeasurementPolicy.AgeOfLatestTimestamp, freshness.TimestampField) { ScanEntireSource = true };
             }
 
@@ -161,7 +161,7 @@ internal static class SlaLinkedEvidence
                 && window.TimestampField == latency.EndTimestampField
                 && TimeSpan.TryParseExact(window.Lookback, "c", CultureInfo.InvariantCulture, out var lookback) && lookback > TimeSpan.Zero)
             {
-                return new(reference, target, endpoint, SlaBindingFile.EndpointSource, SlaMeasurementPolicy.MaximumPairedDeliveryLatency,
+                return new(reference, target, endpoint, SlaEndpointObservations.SourceId, SlaMeasurementPolicy.MaximumPairedDeliveryLatency,
                     latency.StartTimestampField, new(0, lookback), latency.EndTimestampField);
             }
 

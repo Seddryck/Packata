@@ -44,7 +44,7 @@ Use `--help`, `-h` or `-?` for help. Root version switches are `--version` and `
 | Commands | Codes |
 | --- | --- |
 | data validate | 0 all applicable checks pass; 1 completed violations or invalid contract; 2 invocation error; 3 read/execution error; 4 incomplete/unsupported checks; 130 cancellation |
-| sla check | [0 pass, 1 violation or invalid contract, 2 invocation error, 3 file I/O error, 4 incomplete, 130 cancellation](#check-service-commitments) |
+| sla check | [0 pass, 1 violation or invalid contract, 2 invocation error, 3 contract or output I/O error, 4 incomplete, 130 cancellation](#check-service-commitments) |
 | data serve | 0 graceful shutdown; 2 startup/selection/invocation error; framework cancellation can return 130 |
 | validate, inspect, diff, schema export, dialect export, lineage export, data preview, data pull | 0 success; 1 invalid/unsupported document or operation; 2 invocation error; 3 I/O failure; 130 cancellation |
 | contract satisfies | 0 gate passes; 1 Unsatisfied or default Unknown; 2 input/invocation/I/O/cancellation/analysis error or Unknown under error policy |
@@ -112,13 +112,12 @@ packata sla check orders.odcs.yaml --endpoint production --as-of 2026-11-28T10:0
 | Option | Meaning |
 | --- | --- |
 | `--endpoint <ID>` | Select the exact endpoint ID, such as the ODCS server name. Omit it when exactly one endpoint applies. |
-| `--bindings <PATH>` | Read the original explicit bindings format in place of following evidence references in the contract. |
 | `--as-of <TIMESTAMP>` | Set the observation time in ISO 8601 with seconds and an explicit offset. The default is the current UTC time captured once at startup. |
 | `--input-format auto\|odcs\|datapackage` | Select the contract parser. The default is auto. |
 | `--output-format text\|json` | Write a readable report or JSON to stdout. The default is text. |
 
 Declare each threshold on the SLA property and link that property to its evidence entry.
-Resolve the evidence file relative to the contract.
+Packata resolves the referenced evidence file relative to the contract.
 
 ```yaml
 slaProperties:
@@ -170,55 +169,19 @@ must contain both timestamps for the same delivery. Use a stable snapshot as of
 the observation time to reproduce a result. Timestamps from text files use ISO
 8601 with seconds and an explicit offset.
 
-### Original explicit bindings format
-
-For an ODCS contract with `element: orders.loaded_at` and a first
-freshness property of `value: 2`, `unit: hours`, use this bindings file.
-
-```yaml
-slaId: orders-sla
-bindings:
-  - commitment:
-      kind: Freshness
-      index: 0
-    target:
-      assetId: orders
-      fieldPath: [loaded_at]
-    endpointId: production
-    sourceId: endpoint
-    policy: AgeOfLatestTimestamp
-    timestampField: loaded_at
-    lookback: '1.00:00:00'
-```
-
-`slaId` names the SLA in the report. `commitment.index` is zero-based within
-the normalized entries of its kind. Declare one binding per commitment for the
-selected endpoint. `target` names the contract asset and, for a field-scoped
-commitment, its field path. `sourceId: endpoint` reads that asset through the
-specified endpoint. `timestampField` selects the exact physical column to
-measure. `lookback` is a positive elapsed interval in
-`[days.]hh:mm:ss[.fffffff]` format.
-
-The policy scans the input and takes the maximum timestamp within the inclusive
-lookback. Use a stable snapshot as of the observation time to reproduce a
-result with `--as-of`. Text timestamps use ISO 8601 with seconds. A binding
-can provide `sourceTimeZone` to interpret offsetless timestamps and
-`calendarTimeZone` to evaluate thresholds expressed in calendar months.
-Use system time zone IDs such as `UTC` or `Europe/Brussels`.
-
 The report includes the endpoint, observation time, and each commitment's result
 or finding with its normalized threshold when available. Executed checks include
 the policy and any measured value and unit. JSON durations have `calendarMonths` and `elapsed`
-fields. Missing or ambiguous bindings, unsupported commitments, unavailable
-timestamps, and incomplete reads produce incomplete results. Each scan is
+fields. Missing or ambiguous evidence references, unreadable or malformed evidence files,
+unsupported commitments, unavailable timestamps, and incomplete reads produce incomplete results. Each scan is
 limited to 100,000 rows and 30 seconds.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | All commitments passed. |
 | 1 | All checks completed and at least one commitment was violated, or the contract document was invalid. |
-| 2 | Invalid invocation or malformed bindings file. |
-| 3 | The contract or bindings file could not be read, or report output failed. |
+| 2 | Invalid invocation. |
+| 3 | The contract could not be read, or report output failed. |
 | 4 | The check is incomplete, including when some commitments could not be checked and others were violated. |
 | 130 | Cancelled. |
 

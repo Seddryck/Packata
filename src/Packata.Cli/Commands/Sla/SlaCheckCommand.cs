@@ -16,7 +16,7 @@ internal sealed class SlaCheckCommand : AsyncCommand<SlaCheckSettings>
         {
             sla.SetDescription("Check service commitments against a deployment.");
             sla.AddCommand<SlaCheckCommand>("check")
-                .WithDescription("Check declared freshness and latency using linked evidence. Exit codes: 0 pass, 1 violation, 4 incomplete.")
+                .WithDescription("Check freshness and latency using evidence referenced in the ODCS contract. Exit codes: 0 pass, 1 violation, 4 incomplete.")
                 .WithExample("sla", "check", "orders.odcs.yaml", "--endpoint", "production",
                     "--as-of", "2026-11-28T10:00:00Z", "--output-format", "json");
         });
@@ -38,9 +38,8 @@ internal sealed class SlaCheckCommand : AsyncCommand<SlaCheckSettings>
             IEndpointStreamResolver streams = source.Archive is { } archive
                 ? new PreviewService.ArchiveStreamResolver(archive, source.ArchiveDescriptor!)
                 : new PreviewService.RelativeStreamResolver(source.BaseUri);
-            var (bindings, evidenceFindings) = settings.Bindings is { } bindingsFile
-                ? (await SlaBindingFile.ReadAsync(bindingsFile, endpoint, cancellationToken).ConfigureAwait(false), Array.Empty<CompilationFinding>())
-                : await SlaLinkedEvidence.ReadAsync(source, contract, endpoint, mapped.Diagnostics, streams, cancellationToken).ConfigureAwait(false);
+            var (bindings, evidenceFindings) = await SlaLinkedEvidence.ReadAsync(source, contract, endpoint, mapped.Diagnostics,
+                streams, cancellationToken).ConfigureAwait(false);
             var compiler = new SlaRuleCompiler(bindings);
             var declaration = contract.Sla ?? new();
             var compilation = compiler.Compile(declaration, new(contract, endpoint), SupportedKinds);
@@ -54,13 +53,8 @@ internal sealed class SlaCheckCommand : AsyncCommand<SlaCheckSettings>
                 endpoint, observationTime, cancellationToken)
                 .ConfigureAwait(false);
             SlaCheckReport.Write(report, compiler.DeclaredThresholds(declaration), endpoint, observationTime,
-                settings.OutputFormat, Console.Out, linkedEvidence: settings.Bindings is null);
+                settings.OutputFormat, Console.Out);
             return report.Passed ? ExitCodes.Success : report.IsComplete ? ExitCodes.InvalidDocument : IncompleteExitCode;
-        }
-        catch (ContractOperationException exception) when (exception.Diagnostic.Code == "SLA_BINDINGS_INVALID")
-        {
-            CommandOutput.Diagnostic(exception.Diagnostic);
-            return ExitCodes.Invocation;
         }
         catch (Exception exception)
         {

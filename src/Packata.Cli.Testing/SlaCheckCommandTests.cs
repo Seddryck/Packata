@@ -11,11 +11,17 @@ public sealed class SlaCheckCommandTests
         id: orders-contract
         version: 1.0.0
         status: active
-        slaDefaultElement: orders.loaded_at
         slaProperties:
           - property: freshness
+            element: orders.loaded_at
             value: 2
             unit: hours
+            customProperties:
+              - vendor: packata
+                property: evidence
+                value:
+                  file: ./orders.sla.yaml
+                  entry: ordersFreshness
         servers:
           - server: staging
             type: local
@@ -32,21 +38,13 @@ public sealed class SlaCheckCommandTests
                 logicalType: timestamp
         """;
 
-    private const string Binding = """
-          - commitment:
-              kind: Freshness
-              index: 0
-            target:
-              assetId: orders
-              fieldPath: [loaded_at]
-            endpointId: production
-            sourceId: endpoint
-            policy: AgeOfLatestTimestamp
-            timestampField: loaded_at
-            lookback: '1.00:00:00'
+    private const string Evidence = """
+        evidence:
+          ordersFreshness:
+            latestTimestampAge:
+              timestampField: loaded_at
         """;
 
-    private const string Header = "slaId: orders-sla\nbindings:\n";
     private const string Reference = "2026-11-28T10:00:00Z";
 
     [TestCase("08:00", 0, "pass", "02:00:00")]
@@ -55,7 +53,7 @@ public sealed class SlaCheckCommandTests
     {
         using var workspace = new CliWorkspace();
         workspace.Write("orders.csv", $"loaded_at\r\n2026-11-28T{latest}:00Z\r\n2026-11-27T01:00:00Z\r\n2026-11-28T07:00:00Z\r\n");
-        var result = await Run(workspace, Header + Binding + "\n" + Binding.Replace("production", "staging"));
+        var result = await Run(workspace);
         Assert.That(result.ExitCode, Is.EqualTo(exit), result.Error + result.Output);
         var report = JObject.Parse(result.Output);
         var check = report["results"]!.Single();
@@ -65,8 +63,8 @@ public sealed class SlaCheckCommandTests
             Assert.That((string?)check["outcome"], Is.EqualTo(outcome));
             Assert.That((string?)check["endpoint"], Is.EqualTo("production"));
             Assert.That((DateTimeOffset?)check["observationTime"], Is.EqualTo(DateTimeOffset.Parse(Reference)));
-            Assert.That((string?)check["commitmentId"], Is.EqualTo("sla:orders-sla:/sla/freshness/0"));
-            Assert.That((string?)check["policy"], Is.EqualTo("AgeOfLatestTimestamp"));
+            Assert.That((string?)check["commitmentId"], Is.EqualTo("sla:orders-contract:/sla/freshness/0"));
+            Assert.That((string?)check["policy"], Is.EqualTo("latestTimestampAge"));
             Assert.That((string?)check["measuredValue"]!["elapsed"], Is.EqualTo(age));
             Assert.That((string?)check["unit"], Is.EqualTo("elapsed duration"));
             Assert.That((string?)check["threshold"]!["operator"], Is.EqualTo("LessOrEqual"));
@@ -74,19 +72,26 @@ public sealed class SlaCheckCommandTests
         });
     }
 
-    [TestCase("missing", "MISSING_SLA_BINDING")]
-    [TestCase("ambiguous", "AMBIGUOUS_SLA_BINDING")]
+    [TestCase("missing", "MISSING_SLA_EVIDENCE")]
+    [TestCase("ambiguous", "INVALID_SLA_EVIDENCE_REFERENCE")]
     [TestCase("unsupported", "UNSUPPORTED_SLA_COMMITMENT")]
     public async Task Reports_compilation_findings_as_incomplete(string scenario, string code)
     {
         using var workspace = new CliWorkspace();
-        var document = scenario == "unsupported" ? Contract.Replace("property: freshness", "property: retention") : Contract;
-        var bindings = scenario switch
+        var document = scenario switch
         {
-            "missing" or "unsupported" => "slaId: orders-sla\nbindings: []",
-            _ => Header + Binding + "\n" + Binding
+            "missing" => Contract.Replace("vendor: packata", "vendor: example"),
+            "unsupported" => Contract.Replace("property: freshness", "property: retention"),
+            _ => Contract.Replace("servers:", """
+                      - vendor: packata
+                        property: evidence
+                        value:
+                          file: ./orders.sla.yaml
+                          entry: ordersFreshness
+                servers:
+                """)
         };
-        var result = await Run(workspace, bindings, document);
+        var result = await Run(workspace, document);
         Assert.That(result.ExitCode, Is.EqualTo(4), result.Error + result.Output);
         var report = JObject.Parse(result.Output);
         Assert.That((string?)report["outcome"], Is.EqualTo("incomplete"));
@@ -103,7 +108,7 @@ public sealed class SlaCheckCommandTests
     {
         using var workspace = new CliWorkspace();
         if (csv is not null) workspace.Write("orders.csv", csv);
-        var result = await Run(workspace, Header + Binding);
+        var result = await Run(workspace);
         Assert.That(result.ExitCode, Is.EqualTo(4), result.Error + result.Output);
         var report = JObject.Parse(result.Output);
         var check = report["results"]!.Single();
@@ -118,7 +123,7 @@ public sealed class SlaCheckCommandTests
         using var workspace = new CliWorkspace();
         workspace.Write("orders.csv", "loaded_at\r\n2026-11-28T07:30:00Z\r\n");
         var retention = "\n  - property: retention\n    value: 30\n    unit: days";
-        var result = await Run(workspace, Header + Binding, Contract.Replace("servers:", retention + "\nservers:"));
+        var result = await Run(workspace, Contract.Replace("servers:", retention + "\nservers:"));
         Assert.That(result.ExitCode, Is.EqualTo(4), result.Error + result.Output);
         var report = JObject.Parse(result.Output);
         Assert.That((string?)report["outcome"], Is.EqualTo("incomplete"));
@@ -131,8 +136,16 @@ public sealed class SlaCheckCommandTests
     {
         var result = await CliWorkspace.Run("sla", "check", "--help");
         Assert.That(result.ExitCode, Is.Zero, result.Error);
-        Assert.That(result.Output, Does.Contain("--endpoint").And.Contain("--bindings").And.Contain("--as-of")
+        Assert.That(result.Output, Does.Contain("--endpoint").And.Contain("--as-of")
             .And.Contain("--output-format").And.Contain("4 incomplete"));
+        Assert.That(result.Output, Does.Not.Contain("--bindings"));
+    }
+
+    [Test]
+    public async Task Evidence_file_cannot_be_supplied_as_a_command_line_option()
+    {
+        var result = await CliWorkspace.Run("sla", "check", "orders.odcs.yaml", "--bindings", "orders.sla.yaml");
+        Assert.That(result.ExitCode, Is.EqualTo(2), result.Error + result.Output);
     }
 
     [Test]
@@ -140,7 +153,7 @@ public sealed class SlaCheckCommandTests
     {
         using var workspace = new CliWorkspace();
         workspace.Write("orders.csv", "loaded_at\r\n2026-11-28T07:30:00Z\r\n");
-        var result = await Run(workspace, Header + Binding, format: "text");
+        var result = await Run(workspace, format: "text");
         Assert.That(result.ExitCode, Is.EqualTo(1), result.Error + result.Output);
         Assert.That(result.Output, Does.Contain("violation").And.Contain("02:30:00").And.Contain("02:00:00"));
     }
@@ -151,8 +164,7 @@ public sealed class SlaCheckCommandTests
         using var workspace = new CliWorkspace();
         var before = DateTimeOffset.UtcNow;
         workspace.Write("orders.csv", $"loaded_at\r\n{before.AddMinutes(-5):O}\r\n");
-        var result = await workspace.RunInWorkspace("sla", "check", workspace.Write("orders.odcs.yaml", Contract),
-            "--endpoint", "production", "--bindings", workspace.Write("production.sla.yaml", Header + Binding), "--output-format", "json");
+        var result = await Run(workspace, asOf: null);
         var after = DateTimeOffset.UtcNow;
 
         Assert.That(result.ExitCode, Is.Zero, result.Error + result.Output);
@@ -168,13 +180,17 @@ public sealed class SlaCheckCommandTests
         using var workspace = new CliWorkspace();
         var older = string.Concat(Enumerable.Repeat("2026-11-27T01:00:00Z\r\n", 100_000));
         workspace.Write("orders.csv", "loaded_at\r\n2026-11-28T08:00:00Z\r\n" + older);
-        var result = await Run(workspace, Header + Binding);
+        var result = await Run(workspace);
         Assert.That(result.ExitCode, Is.EqualTo(4), result.Error + result.Output);
         var check = JObject.Parse(result.Output)["results"]!.Single();
         Assert.That((string?)check["diagnostics"]!.Single()["code"], Is.EqualTo("ROW_BUDGET"));
     }
 
-    private static Task<CliResult> Run(CliWorkspace workspace, string bindings, string document = Contract, string format = "json")
-        => workspace.RunInWorkspace("sla", "check", workspace.Write("orders.odcs.yaml", document), "--endpoint", "production",
-            "--bindings", workspace.Write("production.sla.yaml", bindings), "--as-of", Reference, "--output-format", format);
+    private static Task<CliResult> Run(CliWorkspace workspace, string document = Contract, string format = "json", string? asOf = Reference)
+    {
+        workspace.Write("orders.sla.yaml", Evidence);
+        var source = workspace.Write("orders.odcs.yaml", document);
+        string[] observationTime = asOf is null ? [] : ["--as-of", asOf];
+        return workspace.RunInWorkspace(["sla", "check", source, "--endpoint", "production", "--output-format", format, .. observationTime]);
+    }
 }

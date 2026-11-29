@@ -12,6 +12,8 @@ namespace Packata.Cli;
 
 internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpointReaderFactory readers, long maxRows) : ISlaObservationSource
 {
+    public const string SourceId = "endpoint";
+
     private static readonly string[] InstantFormats = ["yyyy-MM-dd'T'HH:mm:ssK", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK"];
     private static readonly string[] LocalFormats = ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF"];
 
@@ -19,7 +21,7 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
     {
         cancellationToken.ThrowIfCancellationRequested();
         var binding = request.Binding;
-        if (binding.SourceId != SlaBindingFile.EndpointSource)
+        if (binding.SourceId != SourceId)
             throw new IncompleteRuleInputException("SLA_SOURCE_UNSUPPORTED");
 
         // The compiler has already validated asset and endpoint IDs against the contract.

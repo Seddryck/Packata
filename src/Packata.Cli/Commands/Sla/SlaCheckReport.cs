@@ -8,7 +8,7 @@ namespace Packata.Cli;
 internal static class SlaCheckReport
 {
     public static void Write(RuleEvaluationReport report, IReadOnlyDictionary<string, QualityExpectation> declaredThresholds,
-        string endpoint, DateTimeOffset observationTime, string format, TextWriter output, bool linkedEvidence)
+        string endpoint, DateTimeOffset observationTime, string format, TextWriter output)
     {
         var outcome = report.Passed ? "pass" : report.IsComplete ? "violation" : "incomplete";
         var results = report.Results.Select(result => new
@@ -16,7 +16,7 @@ internal static class SlaCheckReport
             commitmentId = result.Descriptor.ExecutionId,
             endpoint,
             observationTime,
-            policy = PolicyName(result.Descriptor.SlaBinding!.Policy, linkedEvidence),
+            policy = PolicyName(result.Descriptor.SlaBinding!.Policy),
             target = result.Descriptor.Target,
             sourceId = result.Descriptor.SlaBinding.SourceId,
             window = result.Measurement.SlaWindow,
@@ -61,10 +61,10 @@ internal static class SlaCheckReport
         }
     }
 
-    private static string PolicyName(SlaMeasurementPolicy policy, bool linkedEvidence) => (linkedEvidence, policy) switch
+    private static string PolicyName(SlaMeasurementPolicy policy) => policy switch
     {
-        (true, SlaMeasurementPolicy.AgeOfLatestTimestamp) => "latestTimestampAge",
-        (true, SlaMeasurementPolicy.MaximumPairedDeliveryLatency) => "maxTimestampDifference",
+        SlaMeasurementPolicy.AgeOfLatestTimestamp => "latestTimestampAge",
+        SlaMeasurementPolicy.MaximumPairedDeliveryLatency => "maxTimestampDifference",
         _ => policy.ToString()
     };
 
