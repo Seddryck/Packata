@@ -7,6 +7,8 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
     TimeSpan? durationLimit, string? temporalIssue) : IMeasurementPlan
 {
     private const string InvalidPairCode = "SLA_INVALID_PAIR";
+    private static readonly ISlaPolicy<(DateTimeOffset Start, DateTimeOffset End),
+        (DateTimeOffset Start, DateTimeOffset End, TimeSpan Difference)?> TimestampDifference = new MaxTimestampDifference();
 
     public async ValueTask<RuleMeasurement> MeasureAsync(RuleExecutionContext context, CancellationToken cancellationToken)
     {
@@ -63,8 +65,8 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
         {
             case SlaMeasurementPolicy.AgeOfLatestTimestamp:
             {
-                var latest = await LatestTimestampAgeAsync(ReadTimestampsAsync(rows, request.Window), request.ObservationTime)
-                    .ConfigureAwait(false);
+                ISlaPolicy<DateTimeOffset, (DateTimeOffset Timestamp, TimeSpan Age)?> policy = new LatestTimestampAge(request.ObservationTime);
+                var latest = await policy.MeasureAsync(ReadTimestampsAsync(rows, request.Window)).ConfigureAwait(false);
                 return latest is { } value
                     ? new(QualityValue.From(value.Age), Evidence: [Evidence("latestTimestamp", value.Timestamp)])
                     : Empty();
@@ -73,7 +75,7 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
             {
                 try
                 {
-                    var worst = await MaxTimestampDifferenceAsync(ReadTimestampPairsAsync(rows, request.Window)).ConfigureAwait(false);
+                    var worst = await TimestampDifference.MeasureAsync(ReadTimestampPairsAsync(rows, request.Window)).ConfigureAwait(false);
                     return worst is { } value
                         ? new(QualityValue.From(value.Difference), Evidence:
                             [Evidence("sourceTimestamp", value.Start), Evidence("deliveryTimestamp", value.End)])
@@ -116,31 +118,6 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
                 throw new IncompleteRuleInputException(InvalidPairCode);
             yield return (start, end);
         }
-    }
-
-    private static async ValueTask<(DateTimeOffset Timestamp, TimeSpan Age)?> LatestTimestampAgeAsync(
-        IAsyncEnumerable<DateTimeOffset> timestamps, DateTimeOffset observationTime)
-    {
-        DateTimeOffset? latest = null;
-        await foreach (var timestamp in timestamps.ConfigureAwait(false))
-        {
-            if (latest is null || timestamp > latest)
-                latest = timestamp;
-        }
-        return latest is { } maximum ? (maximum, observationTime - maximum) : null;
-    }
-
-    private static async ValueTask<(DateTimeOffset Start, DateTimeOffset End, TimeSpan Difference)?> MaxTimestampDifferenceAsync(
-        IAsyncEnumerable<(DateTimeOffset Start, DateTimeOffset End)> timestamps)
-    {
-        (DateTimeOffset Start, DateTimeOffset End, TimeSpan Difference)? maximum = null;
-        await foreach (var (start, end) in timestamps.ConfigureAwait(false))
-        {
-            var difference = end - start;
-            if (maximum is null || difference > maximum.Value.Difference)
-                maximum = (start, end, difference);
-        }
-        return maximum;
     }
 
     private async ValueTask<RuleMeasurement> FrequencyAsync(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, SlaObservationWindow requested)
