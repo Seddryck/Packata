@@ -11,11 +11,14 @@ internal abstract class ContractSourceSettings : CommandSettings
     public required string Source { get; init; }
 
     [CommandOption("--input-format <FORMAT>")]
-    [Description("Input contract standard: auto, odcs, or datapackage.")]
+    [Description("Input format: auto, odcs, or datapackage. Schema inference also accepts json-schema.")]
     [DefaultValue("auto")]
     public string InputFormat { get; init; } = "auto";
 
+    protected virtual bool SupportsJsonSchema => false;
+
     public override ValidationResult Validate() => InputFormat is "auto" or "odcs" or "datapackage"
+        || (SupportsJsonSchema && InputFormat == "json-schema")
         ? ValidationResult.Success()
         : ValidationResult.Error("--input-format must be auto, odcs, or datapackage.");
 }

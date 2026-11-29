@@ -46,7 +46,7 @@ numbers and unsupported explicit tags are rejected. JSON input uses JSON syntax.
 | Standard | Selection and pinned artifact |
 | --- | --- |
 | ODCS | Requires an explicit `apiVersion: v3.2.0`. Contract `version` is independent. Validation derives its schema from the pinned [official companion schema](https://github.com/bitol-io/open-data-contract-standard/blob/f0bdad95346905d500be5ef4b2c2d9b1d95223b7/schema/odcs-json-schema-v3.2.0.json), Draft 2019-09, with format assertions and Packata's key/value tag preview enabled. |
-| Data Package | Defaults to the strict official v2 profile when `$schema` is absent. The [official v2 profile](https://datapackage.org/profiles/2.0/datapackage.json) is embedded as downloaded, using Draft 7 and format assertions. |
+| Data Package | Defaults to the pinned v2 profile when `$schema` is absent, using Draft 7 and format assertions. Packata embeds the official profile verbatim and applies a validation correction for the string-valued `fieldsMatch` property. [Table Schema specification](https://datapackage.org/standard/table-schema/#fieldsmatch) |
 | Packata Category Tables 1.0.0 | Explicit `$schema: https://raw.githubusercontent.com/Seddryck/Packata/profile-category-tables-v1.0.0/docs/profiles/category-tables/1.0.0/datapackage.json` selects the self-contained Draft 7 compatibility profile. It adds reference objects and category field maps while retaining inline categories and other v2 assertions. See the [complete recipe example]({{ '/datapackage-categories/' | relative_url }}#category-tables-recipe). |
 
 The embedded artifacts are offline resources. Descriptor `$schema`, references,

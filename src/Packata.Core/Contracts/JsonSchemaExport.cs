@@ -34,6 +34,13 @@ public static class JsonSchemaExport
         return result;
     }
 
+    /// <summary>Converts a canonical field to the schema for one property value.</summary>
+    public static JsonSchemaDocument ToJsonSchema(this DataField field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        return ConvertField(field, field.Name);
+    }
+
     private static void AddProperties(Dictionary<string, object?> schema, IReadOnlyList<DataField> fields, string path)
     {
         var properties = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -47,9 +54,9 @@ public static class JsonSchemaExport
         if (required.Length > 0) schema["required"] = required;
     }
 
-    private static Dictionary<string, object?> ConvertField(DataField field, string path)
+    private static JsonSchemaDocument ConvertField(DataField field, string path)
     {
-        var result = new Dictionary<string, object?>();
+        var result = new JsonSchemaDocument();
         var type = GetJsonType(field, path);
         if (type is not null) result["type"] = JsonTypeDeclaration(type, field);
         if (field.Description is not null) result["description"] = field.Description;
@@ -119,7 +126,7 @@ public static class JsonSchemaExport
         }
     }
 
-    private static bool IsValidConstraint(string keyword, JsonElement value, string type) => keyword switch
+    internal static bool IsValidConstraint(string keyword, JsonElement value, string type) => keyword switch
     {
         "enum" => IsValidEnum(value),
         // Dataset-wide semantics cannot be enforced by a schema for one record.

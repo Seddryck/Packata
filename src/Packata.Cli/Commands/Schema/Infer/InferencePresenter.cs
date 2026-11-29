@@ -11,18 +11,7 @@ internal static class InferencePresenter
         DataAsset asset,
         DataEndpoint endpoint)
     {
-        AnsiConsole.MarkupLine($"[bold]Inferred asset:[/] {Markup.Escape(asset.Id)}");
-        AnsiConsole.MarkupLine($"[bold]Source:[/] {Markup.Escape(SafeText(Display(endpoint.Location)))}");
-
-        var fields = new Table().Border(TableBorder.Rounded)
-            .AddColumn("Field")
-            .AddColumn("Logical type")
-            .AddColumn("Format")
-            .AddColumn("Physical type")
-            .AddColumn("Nullable");
-        foreach (var field in asset.Schema?.Fields ?? [])
-            AddField(fields, field, field.Name);
-        AnsiConsole.Write(fields);
+        WriteFields(asset, Display(endpoint.Location), showRequired: false);
 
         if (endpoint.Kind == EndpointKind.File && endpoint.Format is { Name: "csv" or "tsv" or "psv" } format)
         {
@@ -56,17 +45,40 @@ internal static class InferencePresenter
 
         foreach (var diagnostic in mappingDiagnostics)
             WriteDiagnostic(diagnostic.Severity.ToString(), diagnostic.Code, diagnostic.Message, null);
+        WriteDiagnostics(result);
+    }
+
+    internal static void WriteFields(DataAsset asset, string source, bool showRequired)
+    {
+        AnsiConsole.MarkupLine($"[bold]Inferred asset:[/] {Markup.Escape(asset.Id)}");
+        AnsiConsole.MarkupLine($"[bold]Source:[/] {Markup.Escape(SafeText(source))}");
+
+        var fields = new Table().Border(TableBorder.Rounded)
+            .AddColumn("Field")
+            .AddColumn("Logical type")
+            .AddColumn("Format")
+            .AddColumn("Physical type")
+            .AddColumn("Nullable");
+        if (showRequired) fields.AddColumn("Required");
+        foreach (var field in asset.Schema?.Fields ?? [])
+            AddField(fields, field, field.Name, showRequired);
+        AnsiConsole.Write(fields);
+    }
+
+    internal static void WriteDiagnostics(DataContractInferenceResult result)
+    {
         foreach (var diagnostic in result.Diagnostics)
             WriteDiagnostic(diagnostic.Severity.ToString(), diagnostic.Code, diagnostic.Message, diagnostic.Confidence);
     }
 
-    private static void AddField(Table table, DataField field, string path)
+    private static void AddField(Table table, DataField field, string path, bool showRequired)
     {
-        table.AddRow(Markup.Escape(path), Markup.Escape(field.LogicalType ?? "unknown"),
+        string[] cells = [Markup.Escape(path), Markup.Escape(field.LogicalType ?? "unknown"),
             Markup.Escape(field.Format ?? string.Empty), Markup.Escape(field.PhysicalType ?? string.Empty),
-            field.Required ? "no" : "yes");
-        foreach (var child in field.Children) AddField(table, child, $"{path}.{child.Name}");
-        if (field.Items is { } item) AddField(table, item, $"{path}[]");
+            (showRequired ? field.Nullable : !field.Required) ? "yes" : "no"];
+        table.AddRow(showRequired ? [.. cells, field.Required ? "yes" : "no"] : cells);
+        foreach (var child in field.Children) AddField(table, child, $"{path}.{child.Name}", showRequired);
+        if (field.Items is { } item) AddField(table, item, $"{path}[]", showRequired);
     }
 
     private static string Display(DataLocation location) => location switch

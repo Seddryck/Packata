@@ -53,7 +53,7 @@ internal static class CliApplication
             DataCommands.Configure(configuration);
             QualityCommands.Configure(configuration);
             configuration.AddCommand<InferCommand>("infer")
-                .WithDescription("Infer a bound CSV, Excel, Parquet, or database schema; compatibility alias for schema infer.")
+                .WithDescription("Alias for schema infer, including JSON Schema inference.")
                 .WithExample(["infer", "datapackage.json", "--asset", "customers"]);
             SchemaCommands.Configure(configuration);
             ConfigCommands.Configure(configuration);

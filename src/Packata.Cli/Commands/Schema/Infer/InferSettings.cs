@@ -7,11 +7,17 @@ namespace Packata.Cli;
 internal sealed class InferSettings : StagingCommandSettings
 {
     [CommandOption("--asset <ID>")]
-    [Description(OptionValidation.AssetDescription)]
-    public required string Asset { get; init; }
+    [Description("Descriptor asset name, or an ID for JSON Schema inference (default: dataset).")]
+    public string? Asset { get; init; }
+
+    [CommandOption("--output-format <FORMAT>")]
+    [Description("Descriptor format for JSON Schema inference: odcs (YAML) or datapackage (JSON).")]
+    public string? OutputFormat { get; init; }
+
+    protected override bool SupportsJsonSchema => true;
 
     [CommandOption("-o|--output <PATH>")]
-    [Description("Write an enriched copy without modifying the source document.")]
+    [Description("Write an enriched copy or a new descriptor without modifying the source.")]
     public string? Output { get; init; }
 
     [CommandOption("--write")]
@@ -74,7 +80,20 @@ internal sealed class InferSettings : StagingCommandSettings
         {
             return ValidationResult.Error($"Unknown culture '{Culture}'.");
         }
-        if (string.IsNullOrWhiteSpace(Asset)) return ValidationResult.Error("--asset is required.");
+        if (InputFormat == "json-schema")
+        {
+            if (Write) return ValidationResult.Error("--write requires an existing descriptor and cannot be used with JSON Schema.");
+            if (Asset is not null && string.IsNullOrWhiteSpace(Asset)) return ValidationResult.Error("--asset must be nonempty.");
+            if (Output is not null && OutputFormat is not ("odcs" or "datapackage"))
+                return ValidationResult.Error("JSON Schema output requires --output-format odcs or datapackage.");
+            if (Output is null && OutputFormat is not null)
+                return ValidationResult.Error("--output-format requires --output.");
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(Asset)) return ValidationResult.Error("--asset is required.");
+            if (OutputFormat is not null) return ValidationResult.Error("--output-format requires --input-format json-schema.");
+        }
         return OptionValidation.Output(Output);
     }
 }

@@ -14,6 +14,7 @@ permalink: /cli-inference/
 ```text
 packata schema infer <SOURCE> --asset <ID> [OPTIONS]
 packata infer <SOURCE> --asset <ID> [OPTIONS]
+packata schema infer <SOURCE> --input-format json-schema [--asset <ID>] [--output <PATH> --output-format <FORMAT>]
 ```
 
 The `infer` entry point is an alias for schema inference, with the same options and behavior.
@@ -58,9 +59,10 @@ queries, fragments and user information. Native `s3://` and Azure schemes are un
 
 | Option | Values / default | Meaning |
 | --- | --- | --- |
-| `--input-format <FORMAT>` | `auto`, `odcs`, `datapackage`; `auto` | Source-standard selection, independent of descriptor transport |
-| `--asset <ID>` | Required | Exact canonical asset identifier |
-| `--output <PATH>`, `-o <PATH>` | Omitted | Write an enriched copy to a **new** file; missing parent directories are created |
+| `--input-format <FORMAT>` | `auto`, `odcs`, `datapackage`, `json-schema` | Defaults to `auto` for descriptor detection. Select `json-schema` explicitly for JSON Schema. |
+| `--asset <ID>` | Required for descriptor input | Exact canonical asset identifier. With JSON Schema input, sets the new asset and contract ID and defaults to `dataset`. |
+| `--output <PATH>`, `-o <PATH>` | Omitted | Write a descriptor to a **new** file. Missing parent directories are created. |
+| `--output-format <FORMAT>` | `odcs` or `datapackage` | Required with `--output` in JSON Schema mode. |
 | `--write` | Off | Atomically replace an ordinary local descriptor; rejected for remote/archive sources; mutually exclusive with `--output` |
 | `--maximum-records <COUNT>` | Positive integer; `1000` | Maximum sampled CSV/Excel data records; ignored for databases, rejected for Parquet |
 | `--maximum-bytes <COUNT>` | Positive integer; CSV unlimited, Excel 64 MiB when omitted | CSV sample byte limit or complete Excel workbook byte limit; ignored for databases, rejected for Parquet |
@@ -79,8 +81,7 @@ Explicit culture/dialect switches are rejected for Excel. Explicit CSV sampling,
 header, culture and dialect switches are rejected for Parquet. Excel sheet switches
 are rejected for other file formats. Omitting these options permits normal dispatch.
 
-Inference has no output-format switch because an enriched file keeps the source representation.
-It also has no `--overwrite` option. Use `--output` or its alias, `-o`, to create a new file.
+An enriched descriptor keeps the source representation. Use `--output` or its alias, `-o`, to create a new file.
 See [database override precedence]({{ '/cli-database/' | relative_url }}#invocation-overrides)
 for runtime connection settings.
 
@@ -94,6 +95,47 @@ packata schema infer parquet-contract.yaml --asset measurements --output enriche
 packata schema infer https://example.org/contracts/contract.yaml --asset customers
 packata schema infer https://example.org/packages/package.tar.gz --asset customers
 ```
+
+## Infer fields from JSON Schema
+
+Pass a local JSON file or an HTTP(S) URL for a standalone JSON Schema document.
+Packata reads the declared fields and prints their types, formats, requiredness,
+and nullability without reading sample records. Use the `infer` alias for the
+same operation.
+
+```console
+packata schema infer orders.schema.json --input-format json-schema
+packata schema infer orders.schema.json --input-format json-schema --asset orders --output contract.odcs.yaml --output-format odcs
+packata schema infer orders.schema.json --input-format json-schema --asset orders --output datapackage.json --output-format datapackage
+```
+
+| Supported declarations | Mapping |
+| --- | --- |
+| Draft 2020-12 or omitted `$schema` | An object describes a record. A non-nullable array with one non-nullable object item schema describes a collection of those records. |
+| `type`, `properties`, `required`, `items` | Each field has an explicit `string`, `boolean`, `integer`, `number`, `object`, or `array` type. A field can union that type with `null`. Properties and homogeneous item schemas are read recursively, and `required` names declared properties. |
+| `format`, `description`, dataset `title` | Formats on strings are retained. `date`, `date-time`, and `time` also select the corresponding logical type. |
+| Boolean `additionalProperties` | Controls whether the record accepts fields beyond those declared. The JSON Schema default is open. Packata warns when a nested object is closed. |
+| Field constraints | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minLength`, `maxLength`, `pattern`, `enum`, `minItems`, `maxItems`, `uniqueItems`, `minProperties`, and `maxProperties` on applicable field types. |
+
+`required` controls whether a property must appear. A type that includes `null`
+allows a null value, subject to the field's other constraints. The report shows these
+separately. For example, a required nullable field must be present and may contain null.
+
+JSON Schema composition, references (including local references), tuples, boolean schemas,
+and unions with multiple non-null types produce errors with the offending location.
+Packata does not resolve or fetch references. Warnings identify dropped information such as
+field titles, examples, defaults, root constraints, and the outer array wrapper.
+
+Choose `--output-format odcs` for a schema-only ODCS YAML contract with draft status and
+version `1.0.0`. ODCS v3.2 preserves presence but omits value nullability and warns on
+constraints it cannot express. Choose `--output-format datapackage` for a Data Package v2
+JSON descriptor with an empty inline resource. It stores nested array and object shapes in
+field `jsonSchema` constraints. Packata reloads those as constraints, and mixed property
+presence requirements may be lost because field matching is set at table level.
+Review conversion warnings before using either descriptor. The operation rejects
+`--write` and options for database discovery, sampling, or staging.
+
+For schema semantics, see the [JSON Schema Draft 2020-12 validation specification](https://json-schema.org/draft/2020-12/json-schema-validation).
 
 ## Output and mutation
 

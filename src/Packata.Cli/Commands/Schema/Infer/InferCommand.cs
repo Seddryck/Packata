@@ -15,12 +15,15 @@ internal sealed class InferCommand : AsyncCommand<InferSettings>
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (settings.InputFormat == "json-schema")
+                return await JsonSchemaInferenceCommand.RunAsync(settings, context.Arguments, cancellationToken).ConfigureAwait(false);
+
             ValidateWriteSource(settings);
             using var document = await ContractDocument.LoadAsync(settings.Source, settings.InputFormat, cancellationToken).ConfigureAwait(false);
             var outputDocument = settings.Output is null ? document : StandaloneInferenceOutput.Prepare(document);
             CliDatabase.ResolveOverrides(document.Contract.Endpoints, settings.ConnectionEnvironment);
             CliDatabase.ParsePairs(settings.Connectors, "--connector");
-            var asset = InferenceService.SelectAsset(document.Contract, settings.Asset);
+            var asset = InferenceService.SelectAsset(document.Contract, settings.Asset!);
             var endpoint = InferenceService.SelectEndpoint(document.Contract, asset);
             databaseOperation = endpoint.Kind == EndpointKind.Database;
             var inference = endpoint.Kind switch
