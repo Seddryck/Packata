@@ -49,17 +49,30 @@ internal static class InferredDescriptorWriter
 
     private static Dictionary<string, object?> OdcsField(DataField field, string path, ICollection<string> warnings)
     {
-        var type = field.LogicalType == "datetime" ? "timestamp" : field.LogicalType;
-        // ODCS only has string length and pattern options on its string type.
-        if (type is "date" or "time" or "timestamp" && field.Constraints.Any(c => c.Kind is "minLength" or "maxLength" or "pattern"))
-        {
-            Warn(warnings, path, "ODCS uses a string with its original format to preserve string constraints.");
-            type = "string";
-        }
-
+        var type = OdcsLogicalType(field, path, warnings);
         var result = FieldMetadata(field, "logicalType", type);
         result["required"] = field.Required;
         if (field.Nullable) Warn(warnings, path, "ODCS v3.2 omits value nullability and retains the non-null type.");
+        AddOdcsConstraints(result, field, type, path, warnings);
+        if (field.Children.Count > 0)
+            result["properties"] = field.Children.Select(child => OdcsField(child, $"{path}.{child.Name}", warnings)).ToArray();
+        if (field.Items is { } item) result["items"] = OdcsField(item, path + "[]", warnings);
+        return result;
+    }
+
+    private static string? OdcsLogicalType(DataField field, string path, ICollection<string> warnings)
+    {
+        var type = field.LogicalType == "datetime" ? "timestamp" : field.LogicalType;
+        if (type is not ("date" or "time" or "timestamp")
+            || !field.Constraints.Any(constraint => constraint.Kind is "minLength" or "maxLength" or "pattern"))
+            return type;
+        Warn(warnings, path, "ODCS uses a string with its original format to preserve string constraints.");
+        return "string";
+    }
+
+    private static void AddOdcsConstraints(Dictionary<string, object?> result, DataField field, string? type, string path,
+        ICollection<string> warnings)
+    {
         var options = new Dictionary<string, object?>();
         if (field.Format is not null) options["format"] = field.Format;
         foreach (var constraint in field.Constraints)
@@ -82,10 +95,6 @@ internal static class InferredDescriptorWriter
             }
         }
         if (options.Count > 0) result["logicalTypeOptions"] = options;
-        if (field.Children.Count > 0)
-            result["properties"] = field.Children.Select(child => OdcsField(child, $"{path}.{child.Name}", warnings)).ToArray();
-        if (field.Items is { } item) result["items"] = OdcsField(item, path + "[]", warnings);
-        return result;
     }
 
     private static bool TryOdcsEnum(JsonElement value, string? type, out List<Dictionary<string, object?>> entries)
@@ -162,12 +171,18 @@ internal static class InferredDescriptorWriter
 
     private static Dictionary<string, object?> DataPackageField(DataField field, bool allRequired, ICollection<string> warnings)
     {
-        var path = field.Name;
         var result = FieldMetadata(field, "type", field.LogicalType);
         if (field.Format is not null && field.LogicalType is not ("date" or "datetime" or "time"))
             result["format"] = field.Format;
         if (field.Required && !allRequired)
-            Warn(warnings, path, "Data Package field matching cannot preserve individual presence requirements in a mixed schema.");
+            Warn(warnings, field.Name, "Data Package field matching cannot preserve individual presence requirements in a mixed schema.");
+        var constraints = DataPackageConstraints(field, warnings);
+        if (constraints.Count > 0) result["constraints"] = constraints;
+        return result;
+    }
+
+    private static Dictionary<string, object?> DataPackageConstraints(DataField field, ICollection<string> warnings)
+    {
         var constraints = new Dictionary<string, object?>();
         if (!field.Nullable) constraints["required"] = true;
         if (field.LogicalType is "object" or "array")
@@ -176,26 +191,24 @@ internal static class InferredDescriptorWriter
             schema.Remove("description");
             constraints["jsonSchema"] = schema;
             if (field.Children.Count > 0 || field.Items is not null)
-                Warn(warnings, path, "Nested structure is stored as a JSON Schema constraint. Packata reloads it as a constraint.");
+                Warn(warnings, field.Name, "Nested structure is stored as a JSON Schema constraint. Packata reloads it as a constraint.");
         }
         foreach (var constraint in field.Constraints)
         {
             var value = (JsonElement)constraint.Value!;
-            switch (constraint.Kind)
-            {
-                case "minLength" or "maxLength" when value.TryGetInt32(out _):
-                case "minimum" or "maximum" or "exclusiveMinimum" or "exclusiveMaximum" or "pattern" or "enum":
-                    constraints[constraint.Kind] = value;
-                    break;
-                default:
-                    if (!constraints.ContainsKey("jsonSchema"))
-                        Warn(warnings, path, $"Data Package cannot preserve '{constraint.Kind}' with this value.");
-                    break;
-            }
+            if (IsDataPackageConstraint(constraint.Kind, value)) constraints[constraint.Kind] = value;
+            else if (!constraints.ContainsKey("jsonSchema"))
+                Warn(warnings, field.Name, $"Data Package cannot preserve '{constraint.Kind}' with this value.");
         }
-        if (constraints.Count > 0) result["constraints"] = constraints;
-        return result;
+        return constraints;
     }
+
+    private static bool IsDataPackageConstraint(string kind, JsonElement value) => kind switch
+    {
+        "minLength" or "maxLength" => value.TryGetInt32(out _),
+        "minimum" or "maximum" or "exclusiveMinimum" or "exclusiveMaximum" or "pattern" or "enum" => true,
+        _ => false
+    };
 
     private static Dictionary<string, object?> FieldMetadata(DataField field, string typeKey, string? type)
     {
