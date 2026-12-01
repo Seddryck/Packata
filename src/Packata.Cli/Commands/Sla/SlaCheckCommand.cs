@@ -33,32 +33,8 @@ internal sealed class SlaCheckCommand : AsyncCommand<SlaCheckSettings>
             foreach (var diagnostic in mapped.Diagnostics) CommandOutput.Diagnostic(diagnostic);
             if (!mapped.IsSuccessful) return ExitCodes.InvalidDocument;
 
-            var contract = mapped.RequireValue();
-            var endpoint = settings.Endpoint ?? SlaLinkedEvidence.InferEndpoint(contract) ?? string.Empty;
-            IEndpointStreamResolver streams = source.Archive is { } archive
-                ? new PreviewService.ArchiveStreamResolver(archive, source.ArchiveDescriptor!)
-                : new PreviewService.RelativeStreamResolver(source.BaseUri);
-            var (bindings, evidenceFindings) = await SlaLinkedEvidence.ReadAsync(source, contract, endpoint, mapped.Diagnostics,
-                streams, cancellationToken).ConfigureAwait(false);
-            var compiler = new SlaRuleCompiler(bindings);
-            var declaration = contract.Sla ?? new();
-            var compilation = compiler.Compile(declaration, new(contract, endpoint), SupportedKinds);
-            var unresolvedEvidence = evidenceFindings.Select(finding => finding.ExecutionId).ToHashSet(StringComparer.Ordinal);
-            compilation = compilation with
-            {
-                Diagnostics = compilation.Diagnostics.Where(finding => !unresolvedEvidence.Contains(finding.ExecutionId)).Concat(evidenceFindings).ToArray()
-            };
-            using var database = contract.Endpoints.Any(candidate => candidate.Id == endpoint && candidate.Location is ConnectionLocation)
-                ? new CliDatabase(new CliConfiguration(), source.BaseUri.IsFile ? source.BaseUri.LocalPath : string.Empty,
-                    contract.Endpoints, [], [])
-                : null;
-            var readers = PreviewService.CreateFactory(source.BaseUri, database?.RuntimeConnectionsService, streams);
-            var report = await EvaluateAsync(contract, readers, compilation, bindings.SlaId, mapped.Diagnostics,
-                endpoint, observationTime, cancellationToken)
+            return await CheckAsync(source, mapped.RequireValue(), mapped.Diagnostics, settings, observationTime, cancellationToken)
                 .ConfigureAwait(false);
-            SlaCheckReport.Write(report, compiler.DeclaredThresholds(declaration), endpoint, observationTime,
-                settings.OutputFormat, Console.Out);
-            return report.Passed ? ExitCodes.Success : report.IsComplete ? ExitCodes.InvalidDocument : IncompleteExitCode;
         }
         catch (Exception exception)
         {
@@ -67,16 +43,56 @@ internal sealed class SlaCheckCommand : AsyncCommand<SlaCheckSettings>
         }
     }
 
-    private static async ValueTask<RuleEvaluationReport> EvaluateAsync(DataContract contract, IDataEndpointReaderFactory readers,
-        CompilationResult compilation, string slaId, IReadOnlyList<MappingDiagnostic> diagnostics, string endpoint,
-        DateTimeOffset observationTime, CancellationToken token)
+    private static async Task<int> CheckAsync(ContractSource source, DataContract contract, IReadOnlyList<MappingDiagnostic> diagnostics,
+        SlaCheckSettings settings, DateTimeOffset observationTime, CancellationToken token)
     {
-        var findings = compilation.Diagnostics.Concat(diagnostics.Where(item => item.Code is "ODCS004" or "ODCS005")
-            .Select(item => new CompilationFinding($"sla:{slaId}:/{item.SourcePath}",
-                item.Code == "ODCS004" ? CompilationFindingKind.Unsupported : CompilationFindingKind.Invalid, item.Code, item.Message)))
+        var endpoint = settings.Endpoint ?? SlaLinkedEvidence.InferEndpoint(contract) ?? string.Empty;
+        IEndpointStreamResolver streams = source.Archive is { } archive
+            ? new PreviewService.ArchiveStreamResolver(archive, source.ArchiveDescriptor
+                ?? throw new InvalidOperationException("The archive descriptor is unavailable."))
+            : new PreviewService.RelativeStreamResolver(source.BaseUri);
+        var (bindings, evidenceFindings) = await SlaLinkedEvidence.ReadAsync(source, contract, endpoint, diagnostics, streams, token)
+            .ConfigureAwait(false);
+        var compiler = new SlaRuleCompiler(bindings);
+        var declaration = contract.Sla ?? new();
+        var compilation = compiler.Compile(declaration, new(contract, endpoint), SupportedKinds);
+        var findings = CollectFindings(compilation, evidenceFindings, diagnostics, bindings.SlaId,
+            contract.Endpoints.Count(candidate => candidate.Id == endpoint));
+
+        using var database = CreateDatabase(source.BaseUri, contract, endpoint);
+        var readers = PreviewService.CreateFactory(source.BaseUri, database?.RuntimeConnectionsService, streams);
+        var limits = new RuleLimits();
+        var observations = new SlaEndpointObservations(contract, readers, limits.MaxRows);
+        var report = await RuleRunner.ExecuteAsync([compilation with { Diagnostics = findings }],
+            new(observationTime, Limits: limits) { SlaObservations = new(Guid.NewGuid().ToString("N"), observations) }, token)
+            .ConfigureAwait(false);
+        SlaCheckReport.Write(report, compiler.DeclaredThresholds(declaration), endpoint, observationTime, settings.OutputFormat, Console.Out);
+        return report switch
+        {
+            { Passed: true } => ExitCodes.Success,
+            { IsComplete: true } => ExitCodes.InvalidDocument,
+            _ => IncompleteExitCode
+        };
+    }
+
+    private static CliDatabase? CreateDatabase(Uri baseUri, DataContract contract, string endpoint)
+    {
+        if (!contract.Endpoints.Any(candidate => candidate.Id == endpoint && candidate.Location is ConnectionLocation))
+            return null;
+        return new CliDatabase(new CliConfiguration(), baseUri.IsFile ? baseUri.LocalPath : string.Empty, contract.Endpoints, [], []);
+    }
+
+    private static IReadOnlyList<CompilationFinding> CollectFindings(CompilationResult compilation,
+        IReadOnlyList<CompilationFinding> evidenceFindings, IReadOnlyList<MappingDiagnostic> diagnostics, string slaId, int endpointCount)
+    {
+        var unresolvedEvidence = evidenceFindings.Select(finding => finding.ExecutionId).ToHashSet(StringComparer.Ordinal);
+        var findings = compilation.Diagnostics.Where(finding => !unresolvedEvidence.Contains(finding.ExecutionId))
+            .Concat(evidenceFindings)
+            .Concat(diagnostics.Where(item => item.Code is "ODCS004" or "ODCS005")
+                .Select(item => new CompilationFinding($"sla:{slaId}:/{item.SourcePath}",
+                    item.Code == "ODCS004" ? CompilationFindingKind.Unsupported : CompilationFindingKind.Invalid, item.Code, item.Message)))
             .ToList();
 
-        var endpointCount = contract.Endpoints.Count(candidate => candidate.Id == endpoint);
         if (endpointCount != 1)
         {
             findings.Add(new($"sla:{slaId}", CompilationFindingKind.Invalid, "SLA_ENDPOINT_UNRESOLVED",
@@ -88,10 +104,6 @@ internal sealed class SlaCheckCommand : AsyncCommand<SlaCheckSettings>
                 "The contract declares no SLA commitments to check."));
         }
 
-        var limits = new RuleLimits();
-        var observations = new SlaEndpointObservations(contract, readers, limits.MaxRows);
-        return await RuleRunner.ExecuteAsync([compilation with { Diagnostics = findings }],
-            new(observationTime, Limits: limits) { SlaObservations = new(Guid.NewGuid().ToString("N"), observations) }, token)
-            .ConfigureAwait(false);
+        return findings;
     }
 }

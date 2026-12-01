@@ -37,9 +37,65 @@ internal static class SlaLinkedEvidence
             return (new(slaId, bindings), findings.ToArray());
         }
 
+        var files = new Dictionary<string, EvidenceFile?>(StringComparer.Ordinal);
+        foreach (var (commitment, declaration) in SupportedCommitments(native, diagnostics, token))
+        {
+            var executionId = identities.GetExecutionId(commitment);
+            var (link, finding) = ReadLink(declaration.CustomProperties, executionId);
+            if (finding is not null)
+            {
+                findings.Add(finding);
+                continue;
+            }
+
+            var measurement = await ReadEntryAsync(link, files, streams, token).ConfigureAwait(false);
+            if (measurement is null)
+            {
+                findings.Add(new(executionId, CompilationFindingKind.Invalid, "SLA_EVIDENCE_UNAVAILABLE",
+                    "The evidence file could not be read or does not contain the requested entry."));
+                continue;
+            }
+
+            var target = ResolveCommitmentTarget(contract, commitment, endpoint);
+            if (target is null)
+            {
+                findings.Add(new(executionId, CompilationFindingKind.Invalid, "SLA_EVIDENCE_TARGET_UNRESOLVED",
+                    "The commitment must resolve to one contract asset on the selected endpoint."));
+                continue;
+            }
+
+            var binding = measurement.Bind(commitment, target, endpoint);
+            if (binding is null)
+            {
+                findings.Add(new(executionId, CompilationFindingKind.Invalid, "INVALID_SLA_EVIDENCE_ENTRY",
+                    "The evidence entry must declare one applicable policy and its required fields."));
+            }
+            else
+            {
+                bindings.Add(binding);
+            }
+        }
+
+        return (new(slaId, bindings), findings.ToArray());
+    }
+
+    private static async Task<Entry?> ReadEntryAsync((string File, string Entry) link, Dictionary<string, EvidenceFile?> files,
+        IEndpointStreamResolver streams, CancellationToken token)
+    {
+        if (!files.TryGetValue(link.File, out var evidence))
+        {
+            evidence = await LoadAsync(link.File, streams, token).ConfigureAwait(false);
+            files.Add(link.File, evidence);
+        }
+
+        return evidence?.Evidence?.GetValueOrDefault(link.Entry);
+    }
+
+    private static IEnumerable<(SlaCommitmentReference Reference, Packata.OpenDataContract.ServiceLevelAgreementProperty Declaration)> SupportedCommitments(
+        Packata.OpenDataContract.DataContract native, IReadOnlyList<MappingDiagnostic> diagnostics, CancellationToken token)
+    {
         var rejected = diagnostics.Where(item => item.Code is "ODCS004" or "ODCS005")
             .Select(item => item.SourcePath).ToHashSet(StringComparer.Ordinal);
-        var files = new Dictionary<string, EvidenceFile?>(StringComparer.Ordinal);
         var freshness = 0;
         var latency = 0;
         for (var index = 0; index < native.SlaProperties.Count; index++)
@@ -53,55 +109,36 @@ internal static class SlaLinkedEvidence
                 "latency" or "ly" => new SlaCommitmentReference(SlaCommitmentKind.Latency, latency++),
                 _ => (SlaCommitmentReference?)null
             };
-            if (reference is not { } commitment) continue;
-
-            var links = declaration.CustomProperties.Where(item => item.Vendor == "packata" && item.Property == "evidence").Take(2).ToArray();
-            if (links.Length == 0)
-            {
-                AddFinding(commitment, "MISSING_SLA_EVIDENCE", "The commitment needs a Packata evidence reference.", CompilationFindingKind.MissingBinding);
-                continue;
-            }
-
-            if (links.Length != 1 || links[0].Value is not IDictionary { Count: 2 } link
-                || link["file"] is not string file || !IsRelativeFile(file)
-                || link["entry"] is not string entry || string.IsNullOrWhiteSpace(entry))
-            {
-                AddFinding(commitment, "INVALID_SLA_EVIDENCE_REFERENCE", "Declare exactly one evidence reference with a relative file and an entry name.");
-                continue;
-            }
-
-            if (!files.TryGetValue(file, out var evidence))
-            {
-                evidence = await LoadAsync(file, streams, token).ConfigureAwait(false);
-                files.Add(file, evidence);
-            }
-            if (evidence?.Evidence is not { } entries || !entries.TryGetValue(entry, out var measurement) || measurement is null)
-            {
-                AddFinding(commitment, "SLA_EVIDENCE_UNAVAILABLE", "The evidence file could not be read or does not contain the requested entry.");
-                continue;
-            }
-
-            var declarations = commitment.Kind == SlaCommitmentKind.Freshness ? contract.Sla?.Freshness : contract.Sla?.Latency;
-            var elements = declarations is not null && commitment.Index < declarations.Count
-                ? declarations[commitment.Index].Elements : null;
-            var target = elements is null ? null : ResolveTarget(contract, elements, endpoint);
-            if (target is null)
-            {
-                AddFinding(commitment, "SLA_EVIDENCE_TARGET_UNRESOLVED", "The commitment must resolve to one contract asset on the selected endpoint.");
-                continue;
-            }
-
-            var binding = measurement.Bind(commitment, target, endpoint);
-            if (binding is null)
-                AddFinding(commitment, "INVALID_SLA_EVIDENCE_ENTRY", "The evidence entry must declare one applicable policy and its required fields.");
-            else
-                bindings.Add(binding);
+            if (reference is { } commitment)
+                yield return (commitment, declaration);
         }
+    }
 
-        return (new(slaId, bindings), findings.ToArray());
+    private static ((string File, string Entry) Link, CompilationFinding? Finding) ReadLink(
+        IEnumerable<Packata.OpenDataContract.CustomProperty> properties, string executionId)
+    {
+        var links = properties.Where(item => item.Vendor == "packata" && item.Property == "evidence").Take(2).ToArray();
+        if (links.Length == 0)
+        {
+            return (default, new(executionId, CompilationFindingKind.MissingBinding, "MISSING_SLA_EVIDENCE",
+                "The commitment needs a Packata evidence reference."));
+        }
+        if (links.Length != 1 || links[0].Value is not IDictionary { Count: 2 } link
+            || link["file"] is not string file || !IsRelativeFile(file)
+            || link["entry"] is not string entry || string.IsNullOrWhiteSpace(entry))
+        {
+            return (default, new(executionId, CompilationFindingKind.Invalid, "INVALID_SLA_EVIDENCE_REFERENCE",
+                "Declare exactly one evidence reference with a relative file and an entry name."));
+        }
+        return ((file, entry), null);
+    }
 
-        void AddFinding(SlaCommitmentReference reference, string code, string message, CompilationFindingKind kind = CompilationFindingKind.Invalid)
-            => findings.Add(new(identities.GetExecutionId(reference), kind, code, message));
+    private static QualityTarget? ResolveCommitmentTarget(DataContract contract, SlaCommitmentReference commitment, string endpoint)
+    {
+        var declarations = commitment.Kind == SlaCommitmentKind.Freshness ? contract.Sla?.Freshness : contract.Sla?.Latency;
+        return declarations is not null && commitment.Index < declarations.Count
+            ? ResolveTarget(contract, declarations[commitment.Index].Elements, endpoint)
+            : null;
     }
 
     private static QualityTarget? ResolveTarget(DataContract contract, IReadOnlyList<ElementReference> elements, string endpoint)

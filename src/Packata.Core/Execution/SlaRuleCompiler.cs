@@ -9,12 +9,6 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
     public CompilationResult Compile(Sla declaration, RuleCompilationContext context)
         => Compile(declaration, context, supportedKinds: null);
 
-    /// <summary>Returns declared thresholds by execution identity, including commitments that cannot be compiled.</summary>
-    public IReadOnlyDictionary<string, QualityExpectation> DeclaredThresholds(Sla declaration)
-        => Commitments(declaration).ToDictionary(item => GetExecutionId(item.Reference),
-            item => SlaRulePlan.DeclaredThreshold(item.Reference.Kind, item.Commitment.Duration, item.Commitment.Percentage),
-            StringComparer.Ordinal);
-
     /// <summary>Compiles only the commitment kinds supported by this observation host.</summary>
     public CompilationResult Compile(Sla declaration, RuleCompilationContext context, IReadOnlySet<SlaCommitmentKind>? supportedKinds)
     {
@@ -54,6 +48,12 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
 
         return new(plans.AsReadOnly(), findings.AsReadOnly());
     }
+
+    /// <summary>Returns declared thresholds by execution identity, including commitments that cannot be compiled.</summary>
+    public IReadOnlyDictionary<string, QualityExpectation> DeclaredThresholds(Sla declaration)
+        => Commitments(declaration).ToDictionary(item => GetExecutionId(item.Reference),
+            item => SlaRulePlan.DeclaredThreshold(item.Reference.Kind, item.Commitment.Duration, item.Commitment.Percentage),
+            StringComparer.Ordinal);
 
     /// <summary>Returns the execution identity used for the commitment in reports.</summary>
     public string GetExecutionId(SlaCommitmentReference reference) => $"sla:{bindings.SlaId}:{Path(reference)}";

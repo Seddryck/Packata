@@ -1,5 +1,10 @@
+using System.Data;
+using Moq;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using Packata.Core.Contracts;
+using Packata.Core.Execution;
+using Packata.Core.Reading;
 
 namespace Packata.Cli.Testing;
 
@@ -46,6 +51,30 @@ public sealed class SlaCheckCommandTests
         """;
 
     private const string Reference = "2026-11-28T10:00:00Z";
+
+    [Test]
+    public async Task Observation_cancellation_reaches_the_deferred_endpoint_read()
+    {
+        var endpoint = new DataEndpoint("production", null, EndpointKind.Inline, null, new InlineLocation(null));
+        var asset = new DataAsset("orders", "orders", null, null, AssetKind.Table, null, []);
+        var contract = new DataContract(new("orders-contract"), new(), [asset], [endpoint], new());
+        var binding = new SlaEvaluationBinding(new(SlaCommitmentKind.Freshness, 0), new("orders"),
+            endpoint.Id, SlaEndpointObservations.SourceId, SlaMeasurementPolicy.AgeOfLatestTimestamp, "loaded_at");
+        var asOf = DateTimeOffset.UnixEpoch;
+        using var cancellation = new CancellationTokenSource();
+        var readerFactory = new Mock<IDataEndpointReaderFactory>(MockBehavior.Strict);
+        readerFactory.Setup(factory => factory.OpenAsync(It.IsAny<DataEndpointReadRequest>(), cancellation.Token))
+            .Returns(() => ValueTask.FromCanceled<IDataReader>(cancellation.Token));
+        var observations = new SlaEndpointObservations(contract, readerFactory.Object, maxRows: 10);
+        var snapshot = await observations.ObserveAsync(new(binding, "snapshot", asOf, new(DateTimeOffset.MinValue, asOf)),
+            cancellation.Token);
+
+        Assert.That(snapshot, Is.Not.Null);
+        cancellation.Cancel();
+        await using var rows = snapshot.Rows.GetAsyncEnumerator();
+        Assert.That(async () => await rows.MoveNextAsync(), Throws.InstanceOf<OperationCanceledException>());
+        readerFactory.Verify(factory => factory.OpenAsync(It.IsAny<DataEndpointReadRequest>(), cancellation.Token), Times.Once);
+    }
 
     [TestCase("08:00", 0, "pass", "02:00:00")]
     [TestCase("07:30", 1, "violation", "02:30:00")]

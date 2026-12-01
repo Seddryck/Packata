@@ -45,7 +45,7 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
             };
         }
         return ValueTask.FromResult<SlaObservationSnapshot?>(new(request.SnapshotId, request.ObservationTime,
-            request.Window, Complete: true, ReadAsync(input, request)));
+            request.Window, Complete: true, ReadAsync(input, request, cancellationToken)));
     }
 
     public static bool TryParseInstant(string text, out DateTimeOffset value)
@@ -56,7 +56,7 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
     }
 
     private async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(DataEndpointReadRequest input,
-        SlaObservationRequest request, [EnumeratorCancellation] CancellationToken token = default)
+        SlaObservationRequest request, [EnumeratorCancellation] CancellationToken token)
     {
         await using var scan = ScanAsync(input, request, token).GetAsyncEnumerator(token);
         while (await MoveNextAsync(scan).ConfigureAwait(false))
@@ -69,18 +69,16 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
         var inputs = input.Endpoint.Location is PathLocation { Paths.Count: > 1 } location
             ? location.Paths.Select(path => input with { Endpoint = input.Endpoint with { Location = new PathLocation([path]) } })
             : [input];
-        var column = request.Binding.TimestampField;
-        var deliveryColumn = request.Binding.EndTimestampField;
         var rows = 0L;
         foreach (var partition in inputs)
         {
-            var database = partition.Endpoint.Location is ConnectionLocation;
             using var reader = await readers.OpenAsync(partition, token).ConfigureAwait(false);
             var hasRow = await NextAsync(reader, token).ConfigureAwait(false);
             var names = (reader as IOriginalColumnNames)?.OriginalColumnNames
                 ?? Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
-            var timestampOrdinal = ResolveColumn(names, column);
-            var windowOrdinal = deliveryColumn is null ? timestampOrdinal : ResolveColumn(names, deliveryColumn);
+            var timestampOrdinal = ResolveColumn(names, request.Binding.TimestampField);
+            var windowOrdinal = request.Binding.EndTimestampField is { } deliveryColumn
+                ? ResolveColumn(names, deliveryColumn) : timestampOrdinal;
 
             while (hasRow)
             {
@@ -88,23 +86,33 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
                 if (rows++ == maxRows)
                     throw new IncompleteRuleInputException("ROW_BUDGET");
 
-                var timestamp = request.ResolveTimestamp(ParseTimestamp(reader.GetValue(windowOrdinal), database));
-                if (deliveryColumn is null && timestamp > request.Window.End)
-                    throw new IncompleteRuleInputException("SLA_OUT_OF_WINDOW_TIMESTAMP");
-                if (partition.TimestampWindow is not null
-                    || (timestamp >= request.Window.Start && (deliveryColumn is null || timestamp < request.Window.End)))
-                {
-                    var row = new Dictionary<string, object?>(StringComparer.Ordinal) { [column] = timestamp };
-                    if (deliveryColumn is not null)
-                    {
-                        row[deliveryColumn] = timestamp;
-                        row[column] = ParseTimestamp(reader.GetValue(timestampOrdinal), database);
-                    }
+                if (ReadObservation(reader, timestampOrdinal, windowOrdinal, partition, request) is { } row)
                     yield return row;
-                }
                 hasRow = await NextAsync(reader, token).ConfigureAwait(false);
             }
         }
+    }
+
+    private static IReadOnlyDictionary<string, object?>? ReadObservation(IDataReader reader, int timestampOrdinal,
+        int windowOrdinal, DataEndpointReadRequest partition, SlaObservationRequest request)
+    {
+        var database = partition.Endpoint.Location is ConnectionLocation;
+        var timestamp = request.ResolveTimestamp(ParseTimestamp(reader.GetValue(windowOrdinal), database));
+        var column = request.Binding.TimestampField;
+        var deliveryColumn = request.Binding.EndTimestampField;
+        if (deliveryColumn is null && timestamp > request.Window.End)
+            throw new IncompleteRuleInputException("SLA_OUT_OF_WINDOW_TIMESTAMP");
+        if (partition.TimestampWindow is null && (timestamp < request.Window.Start
+            || (deliveryColumn is not null && timestamp >= request.Window.End)))
+            return null;
+
+        return deliveryColumn is null
+            ? new Dictionary<string, object?>(StringComparer.Ordinal) { [column] = timestamp }
+            : new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                [deliveryColumn] = timestamp,
+                [column] = ParseTimestamp(reader.GetValue(timestampOrdinal), database)
+            };
     }
 
     private static int ResolveColumn(IReadOnlyList<string> names, string column)

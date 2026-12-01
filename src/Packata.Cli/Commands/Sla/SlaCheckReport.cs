@@ -10,21 +10,30 @@ internal static class SlaCheckReport
     public static void Write(RuleEvaluationReport report, IReadOnlyDictionary<string, QualityExpectation> declaredThresholds,
         string endpoint, DateTimeOffset observationTime, string format, TextWriter output)
     {
-        var outcome = report.Passed ? "pass" : report.IsComplete ? "violation" : "incomplete";
-        var results = report.Results.Select(result => new
+        var outcome = report switch
         {
-            commitmentId = result.Descriptor.ExecutionId,
-            endpoint,
-            observationTime,
-            policy = PolicyName(result.Descriptor.SlaBinding!.Policy),
-            target = result.Descriptor.Target,
-            sourceId = result.Descriptor.SlaBinding.SourceId,
-            window = result.Measurement.SlaWindow,
-            outcome = result.Outcome switch { RuleOutcome.Passed => "pass", RuleOutcome.Failed => "violation", _ => "incomplete" },
-            measuredValue = result.Measurement.Value?.ToObject(),
-            unit = result.Measurement.Unit,
-            threshold = Threshold.From(result.Expectations.Single()),
-            result.Measurement.Diagnostics
+            { Passed: true } => "pass",
+            { IsComplete: true } => "violation",
+            _ => "incomplete"
+        };
+        var results = report.Results.Select(result =>
+        {
+            var binding = result.Descriptor.SlaBinding ?? throw new InvalidOperationException("The SLA result is missing its binding.");
+            return new
+            {
+                commitmentId = result.Descriptor.ExecutionId,
+                endpoint,
+                observationTime,
+                policy = PolicyName(binding.Policy),
+                target = result.Descriptor.Target,
+                sourceId = binding.SourceId,
+                window = result.Measurement.SlaWindow,
+                outcome = OutcomeName(result.Outcome),
+                measuredValue = result.Measurement.Value?.ToObject(),
+                unit = result.Measurement.Unit,
+                threshold = Threshold.From(result.Expectations.Single()),
+                result.Measurement.Diagnostics
+            };
         }).ToArray();
         var findings = report.CompilationFindings.Select(finding => new
         {
@@ -61,6 +70,13 @@ internal static class SlaCheckReport
         }
     }
 
+    private static string OutcomeName(RuleOutcome outcome) => outcome switch
+    {
+        RuleOutcome.Passed => "pass",
+        RuleOutcome.Failed => "violation",
+        _ => "incomplete"
+    };
+
     private static string PolicyName(SlaMeasurementPolicy policy) => policy switch
     {
         SlaMeasurementPolicy.AgeOfLatestTimestamp => "latestTimestampAge",
@@ -71,7 +87,7 @@ internal static class SlaCheckReport
     private static string Display(object? value) => value switch
     {
         ContractDuration { CalendarMonths: 0 } duration => duration.Elapsed.ToString("c", CultureInfo.InvariantCulture),
-        ContractDuration duration => FormattableString.Invariant($"{duration.CalendarMonths} calendar months + {duration.Elapsed:c}"),
+        ContractDuration duration => string.Create(CultureInfo.InvariantCulture, $"{duration.CalendarMonths} calendar months + {duration.Elapsed:c}"),
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty
     };
 
