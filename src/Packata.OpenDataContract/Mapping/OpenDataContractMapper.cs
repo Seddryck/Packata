@@ -150,24 +150,46 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
     private static DataRelationship? MapRelationship(Relationship relationship, string sourceAsset,
         string? sourceField, ICollection<MappingDiagnostic> diagnostics)
     {
-        var from = ParseReference(relationship.From?.ToString(), sourceAsset, sourceField);
-        var to = ParseReference(relationship.To.ToString(), null, null);
-        if (from is null || to is null || string.IsNullOrWhiteSpace(from.Value.Field)
-            || string.IsNullOrWhiteSpace(to.Value.Asset) || string.IsNullOrWhiteSpace(to.Value.Field))
+        var from = ParseReferences(relationship.From, sourceAsset, sourceField);
+        var to = ParseReferences(relationship.To, null, null);
+        if (from is null || to is null || from.Value.Fields.Length != to.Value.Fields.Length)
         {
             diagnostics.Add(new("ODCS003", MappingSeverity.Warning, $"schema/{sourceAsset}/relationships",
                 $"Relationship '{relationship.Id ?? "<unnamed>"}' has an unsupported reference path."));
             return null;
         }
 
-        if (!relationship.Type.Equals("foreignKey", StringComparison.OrdinalIgnoreCase))
+        if (relationship.Type != "foreignKey")
         {
             diagnostics.Add(new("ODCS002", MappingSeverity.Warning, $"schema/{sourceAsset}/relationships",
                 $"Relationship type '{relationship.Type}' was retained but will not be provisioned as a foreign key."));
         }
 
-        return new([from.Value.Field], to.Value.Asset, [to.Value.Field], relationship.Id,
+        return new(from.Value.Fields, to.Value.Asset, to.Value.Fields, relationship.Id,
             relationship.Type, MapCustomProperties(relationship.CustomProperties));
+    }
+
+    private static (string Asset, string[] Fields)? ParseReferences(object? value, string? defaultAsset, string? defaultField)
+    {
+        IEnumerable<object?> entries = value is IEnumerable<object?> list ? list : [value];
+        var fields = new List<string>();
+        string? asset = null;
+        foreach (var entry in entries)
+        {
+            var parsed = ReadReference(entry, defaultAsset, defaultField);
+            if (parsed is not { } target || (asset is not null && asset != target.Asset)) return null;
+            asset = target.Asset;
+            fields.Add(target.Field);
+        }
+        return asset is null ? null : (asset, fields.ToArray());
+    }
+
+    private static (string Asset, string Field)? ReadReference(object? entry, string? defaultAsset, string? defaultField)
+    {
+        if (entry is not (null or string)) return null;
+        var parsed = ParseReference((string?)entry, defaultAsset, defaultField);
+        if (parsed is not { } target || string.IsNullOrEmpty(target.Asset) || string.IsNullOrEmpty(target.Field)) return null;
+        return (target.Asset, target.Field);
     }
 
     private static (string? Asset, string? Field)? ParseReference(string? value,

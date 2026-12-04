@@ -106,13 +106,12 @@ public sealed class ContractService(DocumentStore documents)
         return new(position, position);
     }
 
-    public async Task<ValidationResult> ValidateAsync(Uri uri, CancellationToken token, IReadOnlyList<string>? checks = null)
+    public async Task<ValidationResult> ValidateAsync(Uri uri, CancellationToken token, IReadOnlyList<string>? checks = null,
+        string? schemaRevision = null)
     {
         var snapshot = await documents.ReadAsync(uri, token);
         token.ThrowIfCancellationRequested();
-        var mappingOptions = checks is null || checks.Contains("semantic", StringComparer.Ordinal)
-            ? MappingConfiguration.Load() : ContractMappingOptions.Default;
-        var result = SelectedValidation.Validate(snapshot, checks, token, mappingOptions);
+        var result = SelectedValidation.Validate(snapshot, checks, token, MappingConfiguration.Load(), schemaRevision);
         token.ThrowIfCancellationRequested();
         return result;
     }

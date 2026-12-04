@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.Json;
 using Json.Schema;
@@ -12,46 +13,56 @@ public sealed record DescriptorProfile(string Uri, string Label, string Format)
     public string? SchemaRevision { get; init; }
 }
 
+/// <summary>Provenance of an official, bundled ODCS schema snapshot.</summary>
+public sealed record OdcsSchemaRevision(string Id, string SpecificationVersion, DateOnly SnapshotDate, string SourceUrl,
+    string SourceCommit, string Sha256);
+
 /// <summary>Explicit, offline profile selection. Source URIs never trigger downloads.</summary>
 public static class DescriptorProfiles
 {
     public static string DataPackageUri => Registrations["datapackage"].Profile.Uri;
     public static string CategoryTablesUri => Registrations["category-tables"].Profile.Uri;
-    public static string OdcsUri => Registrations["odcs"].Profile.Uri;
-    public static string OdcsSpatialRfc0048Uri => Registrations[SpatialId].Profile.Uri;
-    public static string DefaultOdcsSchemaRevision => Registrations["odcs"].Profile.SchemaRevision!;
+    public static string OdcsUri => OdcsSchemaSnapshots[^1].SourceUrl;
+    public static string DefaultOdcsSchemaRevision => OdcsSchemaSnapshots[^1].Id;
+    public static string OdcsSpatialRfc0048Uri => Registrations["odcs-spatial-rfc0048"].Profile.Uri;
 
     public static string OdcsUnitsRfc0069Uri => Registrations["odcs-units-rfc0069"].Profile.Uri;
 
-    private const string SpatialId = "odcs-spatial-rfc0048";
-    private sealed record Registration(DescriptorProfile Profile, Definition Definition, Lazy<JsonSchema> Artifact);
+    private sealed record Registration(DescriptorProfile Profile, Lazy<JsonSchema> Artifact);
     private sealed record Extension(string Id, Func<OdcsMappingOptions, bool> Enabled, Action<JsonObject> Apply);
-    private sealed record Definition(string Id, string Uri, string Label, string Format, string File, string Dialect, string? Revision);
+    private sealed record RevisionDefinition(OdcsSchemaRevision Revision, string File);
+    private sealed record RevisionArtifact(RevisionDefinition Definition, Lazy<string> Text, Lazy<JsonSchema> Official);
+    private sealed record Definition(string Id, string Uri, string Label, string Format, string File, string Dialect);
     private static readonly IReadOnlyDictionary<string, Registration> Registrations = ReadRegistry();
 
     private static readonly Extension[] OdcsExtensions =
     [
-        new(SpatialId, options => options.EnableSpatialRfc0048, AddSpatialProfile),
+        new("odcs-spatial-rfc0048", options => options.EnableSpatialRfc0048, AddSpatialProfile),
         new("odcs-units-rfc0069", options => options.EnableUcumUnits, AddUnitsProfile)
     ];
-    private static readonly ConcurrentDictionary<(string Revision, string ProfileUri), JsonSchema> ExtendedSchemas = new();
-    private static readonly ConcurrentDictionary<string, JsonSchema> OfficialSchemas = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<(bool PreviewTags, string Revision, string Extensions), JsonSchema> ExtendedSchemas = new();
+    private static readonly IReadOnlyDictionary<string, RevisionArtifact> RevisionArtifacts = ReadRevisions();
 
-    public static IReadOnlyList<string> OdcsSchemaRevisions { get; } = Array.AsReadOnly(Registrations.Values
-        .Select(item => item.Profile.SchemaRevision).OfType<string>()
-        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
+    /// <summary>Bundled official snapshots, ordered by snapshot date.</summary>
+    /// <value>Each revision includes its immutable source and checksum.</value>
+    public static IReadOnlyList<OdcsSchemaRevision> OdcsSchemaSnapshots { get; } = Array.AsReadOnly(RevisionArtifacts.Values
+        .Select(item => item.Definition.Revision).OrderBy(item => item.SnapshotDate).ThenBy(item => item.Id, StringComparer.Ordinal).ToArray());
 
-    internal static JsonSchema OfficialOdcsSchema(string revision)
-        => OfficialSchemas.GetOrAdd(revision, key => BuildOdcs(ReadResource(RevisionRegistration(key).Definition.File)));
+    public static IReadOnlyList<string> OdcsSchemaRevisions { get; }
+        = Array.AsReadOnly(OdcsSchemaSnapshots.Select(item => item.Id).ToArray());
 
-    private static Registration RevisionRegistration(string revision)
-        => Registrations.Values.Single(item => item.Profile.SchemaRevision == revision);
+    internal static OdcsSchemaRevision? FindRevision(string id) => RevisionArtifacts.GetValueOrDefault(id)?.Definition.Revision;
 
-    internal static DescriptorProfile? Select(JsonObject root, bool odcs, string? schemaRevision = null)
+    internal static JsonSchema OfficialOdcsSchema(OdcsSchemaRevision revision) => RevisionArtifacts[revision.Id].Official.Value;
+
+    internal static DescriptorProfile BaseProfile(DescriptorProfile profile, OdcsSchemaRevision? revision) => revision is null
+        ? profile : new(revision.SourceUrl, $"ODCS {revision.Id} official JSON Schema", profile.Format) { SchemaRevision = revision.Id };
+
+    internal static DescriptorProfile? Select(JsonObject root, bool odcs)
     {
-        if (odcs) return RevisionRegistration(schemaRevision ?? DefaultOdcsSchemaRevision).Profile;
+        if (odcs) return new(OdcsUri, "ODCS v3.2.0 with Packata key/value tag preview", "odcs");
         var uri = root.ContainsKey("$schema") ? DescriptorValidation.Text(root["$schema"]) : DataPackageUri;
-        return Registrations.Values.FirstOrDefault(item => item.Profile.Format == "datapackage" && item.Profile.Uri == uri)?.Profile;
+        return Registrations.Values.FirstOrDefault(item => item.Profile.Uri == uri && item.Profile.Format == "datapackage")?.Profile;
     }
 
     internal static IReadOnlyList<DescriptorProfile> SelectExtensions(OdcsMappingOptions options)
@@ -66,13 +77,17 @@ public static class DescriptorProfiles
                 "Packata ODCS proposal profiles", "odcs") { SchemaRevision = baseProfile.SchemaRevision }
         };
 
-    internal static JsonSchema Schema(DescriptorProfile profile, IReadOnlyList<DescriptorProfile> extensions)
+    internal static JsonSchema Schema(DescriptorProfile profile, IReadOnlyList<DescriptorProfile> extensions,
+        OdcsSchemaRevision? revision, bool useTagPreview)
     {
-        if (extensions.Count == 0) return Registrations.Values.Single(item => item.Profile == profile).Artifact.Value;
-        var revision = profile.SchemaRevision ?? DefaultOdcsSchemaRevision;
-        return ExtendedSchemas.GetOrAdd((revision, profile.Uri), key =>
+        if (revision is null) return Registrations.Values.Single(item => item.Profile == profile).Artifact.Value;
+        if (!useTagPreview && extensions.Count == 0) return OfficialOdcsSchema(revision);
+        var cacheKey = (useTagPreview, revision.Id, string.Join("|", extensions.Select(item => item.Uri)));
+        return ExtendedSchemas.GetOrAdd(cacheKey, _ =>
         {
-            var schema = OdcsPreview(ReadResource(RevisionRegistration(key.Revision).Definition.File));
+            var text = RevisionArtifacts[revision.Id].Text.Value;
+            var schema = JsonNode.Parse(text)?.AsObject() ?? throw new InvalidOperationException("The pinned schema must be an object.");
+            if (useTagPreview) AddTagPreview(schema);
             foreach (var extension in OdcsExtensions.Where(item => extensions.Contains(Registrations[item.Id].Profile)))
                 extension.Apply(schema);
             return BuildOdcs(schema.ToJsonString());
@@ -81,22 +96,39 @@ public static class DescriptorProfiles
 
     private static JsonSchema BuildOdcs(string text) => JsonSchema.FromText(text, new BuildOptions { SchemaRegistry = new SchemaRegistry(), Dialect = Dialect.Draft201909 });
 
+    private static IReadOnlyDictionary<string, RevisionArtifact> ReadRevisions()
+    {
+        var definitions = JsonSerializer.Deserialize<RevisionDefinition[]>(ReadResource("odcs-revisions.json"),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? throw new InvalidOperationException("The ODCS revision registry is missing.");
+        return definitions.ToDictionary(item => item.Revision.Id, item =>
+        {
+            var text = new Lazy<string>(() => ReadPinnedRevision(item));
+            return new RevisionArtifact(item, text, new(() => BuildOdcs(text.Value)));
+        }, StringComparer.Ordinal);
+    }
+
+    private static string ReadPinnedRevision(RevisionDefinition definition)
+    {
+        using var resource = OpenResource(definition.File);
+        var actual = Convert.ToHexString(SHA256.HashData(resource));
+        if (!actual.Equals(definition.Revision.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"ODCS schema revision '{definition.Revision.Id}' failed its checksum verification.");
+        resource.Position = 0;
+        using var reader = new StreamReader(resource);
+        return reader.ReadToEnd();
+    }
+
     private static IReadOnlyDictionary<string, Registration> ReadRegistry()
     {
         var definitions = JsonSerializer.Deserialize<Definition[]>(ReadResource("profiles.json"), new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidOperationException("The pinned profile registry is missing.");
-        return definitions.ToDictionary(item => item.Id, item => new Registration(
-                new(item.Uri, item.Label, item.Format) { SchemaRevision = item.Revision }, item,
-                new(() => JsonSchema.FromText(SchemaText(item), new BuildOptions
-                {
-                    SchemaRegistry = new SchemaRegistry(),
-                    Dialect = item.Dialect switch
-                    {
-                        "draft7" => Dialect.Draft07,
-                        "draft2019-09" => Dialect.Draft201909,
-                        _ => throw new InvalidOperationException("Unsupported pinned schema dialect.")
-                    }
-                }))));
+        return definitions.ToDictionary(item => item.Id, item => new Registration(new(item.Uri, item.Label, item.Format),
+            new(() => JsonSchema.FromText(SchemaText(item), new BuildOptions { Dialect = item.Dialect switch
+            {
+                "draft7" => Dialect.Draft07,
+                "draft2019-09" => Dialect.Draft201909,
+                _ => throw new InvalidOperationException("Unsupported pinned schema dialect.")
+            } }))));
     }
 
     private static string SchemaText(Definition definition)
@@ -110,13 +142,12 @@ public static class DescriptorProfiles
             properties["fieldsMatch"] = RequireNode(properties, "fieldsMatch", "item").DeepClone();
             return package.ToJsonString();
         }
-        return definition.Revision is null ? text : OdcsPreview(text).ToJsonString();
+        return text;
     }
 
-    private static JsonObject OdcsPreview(string text)
+    private static void AddTagPreview(JsonObject schema)
     {
         // Preserve the existing key/value tag preview without modifying the official artifact.
-        var schema = JsonNode.Parse(text)?.AsObject() ?? throw new InvalidOperationException("The pinned schema must be an object.");
         RequireNode(schema, "$defs", "Tags")["items"] = JsonNode.Parse("""
             {
               "oneOf": [
@@ -131,28 +162,29 @@ public static class DescriptorProfiles
               ]
             }
             """);
-        return schema;
     }
 
     private static void AddUnitsProfile(JsonObject schema)
     {
-        var properties = RequireNode(schema, "$defs", "SchemaBaseProperty", "properties").AsObject();
+        if (RequireNode(schema, "$defs", "SchemaBaseProperty", "properties") is not JsonObject properties)
+            throw new SchemaProfileConflictException("RFC-0069 requires schema property assertions in an object.");
         if (properties.ContainsKey("unit"))
-            throw new InvalidOperationException("RFC-0069 conflicts with an existing schema property unit assertion.");
+            throw new SchemaProfileConflictException("RFC-0069 conflicts with an existing schema property unit assertion.");
         properties.Add("unit", JsonNode.Parse(ReadResource("odcs-units-rfc0069.json")));
     }
 
     private static void AddSpatialProfile(JsonObject schema)
     {
         var field = RequireNode(schema, "$defs", "SchemaBaseProperty");
-        var types = RequireNode(field, "properties", "logicalType", "enum").AsArray();
+        if (RequireNode(field, "properties", "logicalType", "enum") is not JsonArray types
+            || RequireNode(field, "allOf") is not JsonArray rules)
+            throw new SchemaProfileConflictException("RFC-0048 requires a logical type enum and property rules.");
         foreach (var type in new[] { "geometry", "geography" })
         {
             if (types.Any(item => DescriptorValidation.Text(item) == type))
-                throw new InvalidOperationException($"RFC-0048 conflicts with an existing logical type '{type}'.");
+                throw new SchemaProfileConflictException($"RFC-0048 conflicts with an existing logical type '{type}'.");
             types.Add(type);
         }
-        var rules = RequireNode(field, "allOf").AsArray();
         var encodingRule = JsonNode.Parse("""
             {
               "if": { "required": ["logicalType"], "properties": { "logicalType": { "enum": ["geometry", "geography"] } } },
@@ -177,15 +209,23 @@ public static class DescriptorProfiles
     private static JsonNode RequireNode(JsonNode node, params string[] path)
     {
         foreach (var segment in path)
-            node = node[segment] ?? throw new InvalidOperationException($"The pinned schema is missing '{segment}'.");
+        {
+            if (node is not JsonObject obj || obj[segment] is not { } child)
+                throw new SchemaProfileConflictException($"The pinned schema is missing '{segment}'.");
+            node = child;
+        }
         return node;
     }
 
     private static string ReadResource(string file)
     {
-        using var stream = typeof(DescriptorProfiles).Assembly.GetManifestResourceStream($"Packata.Application.Validation.Schemas.{file}")
-            ?? throw new InvalidOperationException("The pinned profile resource is missing.");
-        using var reader = new StreamReader(stream);
+        using var reader = new StreamReader(OpenResource(file));
         return reader.ReadToEnd();
     }
+
+    private static Stream OpenResource(string file)
+        => typeof(DescriptorProfiles).Assembly.GetManifestResourceStream($"Packata.Application.Validation.Schemas.{file}")
+            ?? throw new InvalidOperationException("The pinned profile resource is missing.");
 }
+
+internal sealed class SchemaProfileConflictException(string message) : InvalidOperationException(message);

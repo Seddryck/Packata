@@ -81,6 +81,18 @@ public class DdlRelationshipReferenceTests
         Assert.That(document.Map().RequireValue().Assets[0].Schema!.Relationships[0].TargetAsset, Is.EqualTo(originalTarget));
     }
 
+    [TestCase("association")]
+    [TestCase("FOREIGNKEY")]
+    public async Task CustomRelationshipKindsNeverProvisionForeignKeys(string kind)
+    {
+        var descriptor = Members.Replace("- to: {TARGET}", $"- type: {kind}\n            to: missing.odcs.yaml#/schema/countries/properties/iso_code");
+        var document = ContractDocument.Parse(descriptor);
+        Assert.That(document.Map().RequireValue().Assets[0].Schema!.Relationships.Single().Kind, Is.EqualTo(kind));
+        var result = await new SchemaGenerationService().GenerateAsync(document, Options);
+        Assert.That(result.IsSuccessful, Is.True, string.Join(";", result.Diagnostics));
+        Assert.That(result.Content, Does.Not.Contain("FOREIGN KEY"));
+    }
+
     [TestCase("missing.odcs.yaml#/schema/countries/properties/iso_code", "could not read")]
     [TestCase("countries.odcs.yaml#/schema/absent/properties/iso_code", "does not identify")]
     [TestCase("countries.odcs.yaml#/schema/countries/properties/absent", "does not resolve to a column")]

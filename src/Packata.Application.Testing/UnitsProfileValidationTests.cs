@@ -15,8 +15,7 @@ public sealed class UnitsProfileValidationTests
     {
         var options = ContractMappingOptions.Default with
         { Odcs = new() { EnableSpatialRfc0048 = spatial, EnableUcumUnits = units } };
-        foreach (var usesSpatial in new[] { false, true })
-        foreach (var usesUnits in new[] { false, true })
+        foreach (var (usesSpatial, usesUnits) in new[] { (false, false), (true, false), (false, true), (true, true) })
         {
             var fields = usesSpatial ? """{"name":"place","logicalType":"geography"},""" : "";
             fields += usesUnits ? """{"name":"reading","logicalType":"number","unit":"kW.h"}""" : """{"name":"reading","logicalType":"number"}""";
@@ -24,7 +23,7 @@ public sealed class UnitsProfileValidationTests
             Assert.That(report.Valid, Is.EqualTo((spatial || !usesSpatial) && (units || !usesUnits)),
                 string.Join(", ", report.Diagnostics));
             Assert.That(report.OfficialSchemaValid, Is.EqualTo(!usesSpatial && !usesUnits));
-            Assert.That(report.BaseProfile?.Uri, Is.EqualTo(DescriptorProfiles.OdcsUri));
+            Assert.That(report.BaseProfile?.Uri, Is.EqualTo(report.SchemaRevision?.SourceUrl));
             var expected = new List<string>();
             if (spatial) expected.Add(DescriptorProfiles.OdcsSpatialRfc0048Uri);
             if (units) expected.Add(DescriptorProfiles.OdcsUnitsRfc0069Uri);

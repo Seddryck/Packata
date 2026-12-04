@@ -72,7 +72,7 @@ Neither layer reads lookup rows or resolves external packages.
 | `v3.2.0-20261117` | Allows custom relationship types and retains the `foreignKey` default |
 
 Run `packata contract list` to see the bundled revisions and the default.
-Both ODCS validation profiles default to `v3.2.0-20261117` for contracts
+ODCS validation defaults to `v3.2.0-20261117` for contracts
 declaring `apiVersion: v3.2.0`.
 
 ```bash
@@ -84,6 +84,18 @@ packata contract validate contract.odcs.yaml --schema-revision v3.2.0-20260908
 combined validation. Include `--schema` to run only schema checks. Validation
 reports show the selected revision, and historical revisions pin only the schema
 assertions. Semantic checks still use the current Packata version.
+
+An explicit revision requires schema validation and an ODCS descriptor with the
+matching `apiVersion`. Unknown revisions fail without fallback or downloads.
+Application callers can enumerate `DescriptorProfiles.OdcsSchemaSnapshots` and
+pass `schemaRevision` to `DescriptorValidation.Validate`. VS Code can set
+`packata.validation.schemaRevision` for explicitly selected schema checks. Reports
+include the selected revision, pinned source, checksum and active extensions.
+
+Explicit revision selection uses the official artifact and any explicitly enabled
+RFC profiles. Automatic selection also applies Packata's existing key/value tag
+preview. To reproduce semantic checks and experimental profile behavior, pin the
+Packata version and profile settings used for the run.
 
 ### ODCS key/value tag preview
 
