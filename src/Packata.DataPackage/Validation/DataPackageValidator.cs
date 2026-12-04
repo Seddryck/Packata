@@ -61,7 +61,7 @@ public static class DataPackageValidator
         ICollection<DataPackageValidationIssue> issues)
     {
         var hasPaths = resource.Paths.Count > 0;
-        var hasData = resource.Data is not null;
+        var hasData = resource.HasData;
         if (hasPaths && hasData)
             Add(issues, path, "A resource cannot define both path and data.");
         if (string.Equals(resource.Type, "table", StringComparison.OrdinalIgnoreCase) && !hasPaths && !hasData)

@@ -16,6 +16,10 @@ internal sealed class InlineReaderProvider : IDataEndpointReaderProvider
         var location = (InlineLocation)endpoint.Location;
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (location.UnmaterializedJson is { } json)
+                return ValueTask.FromResult<IDataReader>(new Tabular.InlineJsonDataReader(json, context.Schema, endpoint.Id));
+
             var table = Tabular.InlineDataReader.CreateTable(location.Value, context.Schema);
             return ValueTask.FromResult<IDataReader>(new OwnedDataReader(table.CreateDataReader(), table));
         }

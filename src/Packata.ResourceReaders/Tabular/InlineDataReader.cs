@@ -95,7 +95,7 @@ internal static class InlineDataReader
         return false;
     }
 
-    private static object ConvertValue(object? value, Type targetType)
+    internal static object ConvertValue(object? value, Type targetType)
     {
         if (value is null or DBNull) return DBNull.Value;
         if (targetType == typeof(object) || targetType.IsInstanceOfType(value)) return value;

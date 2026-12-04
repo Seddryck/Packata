@@ -13,7 +13,7 @@ internal class ResourcesConverterTests : AbstractConverterTests<ResourcesConvert
     { }
 
     protected override ResourcesConverter CreateConverter()
-        => new("c:\\");
+        => new("c:\\", []);
 
     [Test]
     public void ReadJson_ValidJsonString_ReturnsCorrectCategoryList()

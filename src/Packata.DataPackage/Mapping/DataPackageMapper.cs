@@ -114,9 +114,12 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
             location = new PathLocation(resource.Paths.Select(path => path.Value).ToArray());
             kind = EndpointKind.File;
         }
-        else if (resource.Data is not null)
+        else if (resource.HasData)
         {
-            location = new InlineLocation(NormalizeInlineValue(resource.Data));
+            // Access through Resource.Data exposes mutable rows. Map those rows if already materialized.
+            location = resource.InlineJson is { IsMaterialized: false } json
+                ? new InlineLocation(json, NormalizeInlineValue)
+                : new InlineLocation(NormalizeInlineValue(resource.Data));
             kind = EndpointKind.Inline;
         }
         else

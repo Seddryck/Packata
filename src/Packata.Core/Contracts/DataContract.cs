@@ -167,7 +167,40 @@ public sealed record ConnectionLocation(
     string? ConnectionUrl = null,
     string? Catalog = null) : DataLocation;
 
-public sealed record InlineLocation(object? Value) : DataLocation;
+public sealed record InlineLocation(object? Value) : DataLocation
+{
+    private readonly object? _value = Value;
+    private readonly Lazy<object?>? _mappedValue;
+
+    public object? Value
+    {
+        get => _mappedValue is { } mapped ? mapped.Value : _value;
+        init
+        {
+            _value = value;
+            _mappedValue = null;
+            JsonPayload = null;
+        }
+    }
+
+    internal DeferredInlineJson? JsonPayload { get; private init; }
+    internal DeferredInlineJson? UnmaterializedJson => _mappedValue is { IsValueCreated: false } ? JsonPayload : null;
+
+    internal InlineLocation(DeferredInlineJson payload, Func<object?, object?> map)
+        : this((object?)null)
+    {
+        JsonPayload = payload;
+        _mappedValue = new(() => map(payload.Materialize()));
+    }
+
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        if (base.PrintMembers(builder)) builder.Append(", ");
+        if (JsonPayload is null) builder.Append("Value = ").Append(_value);
+        else builder.Append("Inline JSON");
+        return builder.Length > 0;
+    }
+}
 
 public sealed record DataFormat(
     string? Name,
