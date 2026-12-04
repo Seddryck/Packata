@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Packata.Core.Contracts;
+using Packata.Application.Resolution;
 using Packata.OpenDataContract.Mapping;
 
 namespace Packata.Application.Validation;
@@ -187,6 +188,7 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
     {
         var type = Text(property[LogicalTypeToken]);
         PropertyType(property, path, type);
+        if (options.EnableImportsRfc0032) DefinitionReferences(property, path);
         if (property.ContainsKey("unit") && (!options.EnableUcumUnits || Text(property["unit"]) is null))
         {
             Error("SEM_UNIT", At(path, "unit"), options.EnableUcumUnits
@@ -197,13 +199,46 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
         Containers(property, path, type);
     }
 
+    private void DefinitionReferences(JsonObject property, string path)
+    {
+        if (property["authoritativeDefinitions"] is not JsonArray links) return;
+        var count = 0;
+        for (var index = 0; index < links.Count; index++)
+        {
+            if (links[index] is not JsonObject link || Text(link["type"]) != DefinitionLocator.LinkType) continue;
+            if (++count == 2)
+                ImportWarning(At(path, "authoritativeDefinitions"), "Declare only one semanticDefinition link per property.");
+            try { DefinitionLocator.Parse(Text(link["url"])); }
+            catch (DefinitionResolutionException error) when (error.Code == "RES_LOCATOR")
+            {
+                ImportWarning(At(path, "authoritativeDefinitions", index, "url"), error.Message);
+            }
+            catch (DefinitionResolutionException) { } // Other locator routes are syntactically valid declarations.
+        }
+    }
+
+    private void ImportWarning(string path, string message) => findings.Add(new(ValidationLayers.Semantic,
+        "SEM_IMPORT", MappingSeverity.Warning, path, message));
+
     private static readonly HashSet<string?> LogicalTypes = ["string", IntegerToken, NumberToken, DecimalToken, DateToken, TimestampToken, TimeToken, "boolean", "object", ArrayToken, MapToken, VectorToken];
+    internal static ValidationFinding? FirstPropertyTypeIssue(JsonObject property, OdcsMappingOptions options)
+    {
+        var findings = new List<ValidationFinding>();
+        var validation = new OdcsSemanticValidation(property, findings, options);
+        var type = Text(property[LogicalTypeToken]);
+        validation.PropertyType(property, "$", type);
+        validation.Enumeration(property, "$", type);
+        return findings.FirstOrDefault();
+    }
+
+    internal static bool IsSupportedLogicalType(string? type, OdcsMappingOptions options)
+        => LogicalTypes.Contains(type) || (options.EnableSpatialRfc0048 && type is "geometry" or "geography");
+
     private static bool PositiveInteger(JsonNode? node) => Number(node) is { } n && n > 0 && decimal.Truncate(n) == n;
 
     private void PropertyType(JsonObject property, string path, string? type)
     {
-        if (property.ContainsKey(LogicalTypeToken) && !LogicalTypes.Contains(type)
-            && !(options.EnableSpatialRfc0048 && type is "geometry" or "geography"))
+        if (property.ContainsKey(LogicalTypeToken) && !IsSupportedLogicalType(type, options))
             Error("SEM_TYPE", At(path, LogicalTypeToken), "Unsupported logical type.");
         if (property.ContainsKey(SemanticTypeToken) && Text(property[SemanticTypeToken]) is not ("column" or "measure" or "dimension"))
             Error("SEM_TYPE", At(path, SemanticTypeToken), "Expected column, measure or dimension.");

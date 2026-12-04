@@ -287,9 +287,10 @@ public static class DescriptorValidation
 
     private static JsonObject Read(SyntaxValidationResult syntaxCheck)
     {
-        return syntaxCheck.JsonRoot ?? Convert((syntaxCheck.Syntax ?? throw new FormatException()).Root) as JsonObject
-            ?? throw new FormatException("A mapping is required.");
+        return syntaxCheck.JsonRoot ?? ProjectYaml((syntaxCheck.Syntax ?? throw new FormatException()).Root);
     }
+
+    internal static JsonObject ProjectYaml(YamlMappingNode root) => (JsonObject)Convert(root)!;
 
     private static JsonNode? Convert(YamlNode node) => node switch
     {

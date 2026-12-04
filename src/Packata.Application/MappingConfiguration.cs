@@ -9,6 +9,7 @@ internal static class MappingConfiguration
     private const string OdcsPrefix = "mapping.odcs.";
     private const string SpatialProfileKey = OdcsPrefix + "enableSpatialRfc0048";
     private const string UnitsProfileKey = OdcsPrefix + "enableUcumUnits";
+    private const string ImportsProfileKey = OdcsPrefix + "enableImportsRfc0032";
     private const string LegacySlaUnitsKey = OdcsPrefix + "allowLegacySlaUnits";
     private const string DefaultValueKey = "mapping.datapackage.field.defaultValue";
     private const string DefaultExpressionKey = "mapping.datapackage.field.defaultExpression";
@@ -18,6 +19,7 @@ internal static class MappingConfiguration
         SpatialProfileKey,
         UnitsProfileKey,
         LegacySlaUnitsKey,
+        ImportsProfileKey,
         OdcsPrefix + "schema.allowAdditionalProperties",
         OdcsPrefix + "schema.enforcePropertyOrder",
         OdcsPrefix + "schema.categoryFieldMap",
@@ -58,6 +60,7 @@ internal static class MappingConfiguration
             EnableSpatialRfc0048 = ReadFlag(settings, SpatialProfileKey),
             EnableUcumUnits = ReadFlag(settings, UnitsProfileKey),
             AllowLegacySlaUnits = ReadFlag(settings, LegacySlaUnitsKey),
+            EnableImportsRfc0032 = ReadFlag(settings, ImportsProfileKey),
             Schema = new()
             {
                 AllowAdditionalProperties = ReadOdcs(settings, OdcsPrefix + "schema.allowAdditionalProperties"),
@@ -103,7 +106,7 @@ internal static class MappingConfiguration
 
     internal static (object Effective, object BuiltIn) Describe(string key, IReadOnlyDictionary<string, string> settings)
     {
-        if (key is SpatialProfileKey or UnitsProfileKey or LegacySlaUnitsKey) return (ReadFlag(settings, key), false);
+        if (key is SpatialProfileKey or UnitsProfileKey or LegacySlaUnitsKey or ImportsProfileKey) return (ReadFlag(settings, key), false);
         var name = key[(key.LastIndexOf('.') + 1)..];
         if (!key.StartsWith(OdcsPrefix, StringComparison.Ordinal)) return (ReadProperty(settings, key) ?? name, name);
         var replacement = ReadOdcs(settings, key);
