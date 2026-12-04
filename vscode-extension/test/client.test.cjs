@@ -226,7 +226,7 @@ function validationUiFixture(saved, catalog = validationOptions()) {
   const document = { uri, version: 1 };
   const values = new Map(saved ? [['validationChecks.v1.odcs', saved]] : []);
   const picks = [], calls = [], messages = [], summaries = [], commands = new Map();
-  const controls = { cancelProgress: false, failValidation: false, profile: undefined };
+  const controls = { cancelProgress: false, failValidation: false, profile: undefined, schemaRevision: undefined };
   const disposable = () => ({ dispose() {} });
   const status = { show() {}, hide() {}, dispose() {} };
   const mock = { Uri, StatusBarAlignment: { Right: 1 }, ProgressLocation: { Notification: 1 },
@@ -236,7 +236,8 @@ function validationUiFixture(saved, catalog = validationOptions()) {
       dispose() {}
     },
     commands: { registerCommand: (name, handler) => { commands.set(name, handler); return disposable(); } },
-    workspace: { textDocuments: [document], openTextDocument: async () => document, asRelativePath: () => uri.path },
+    workspace: { textDocuments: [document], openTextDocument: async () => document, asRelativePath: () => uri.path,
+      getConfiguration: () => ({ get: key => key === 'validation.schemaRevision' ? controls.schemaRevision : undefined }) },
     window: { activeTextEditor: { document }, onDidChangeActiveTextEditor: disposable,
       createStatusBarItem: () => status,
       createOutputChannel: () => ({ clear: () => summaries.length = 0, appendLine: text => summaries.push(text), show() {}, dispose() {} }),
@@ -256,6 +257,7 @@ function validationUiFixture(saved, catalog = validationOptions()) {
     if (command === 'packata.validation.options') return catalog;
     if (controls.failValidation) throw new Error('Sensitive transport payload');
     return { schemaVersion: 1, uri: uri.toString(), version: 1, valid: true, format: 'odcs', diagnostics: [], profile: controls.profile,
+      schemaRevision: args.schemaRevision ? { id: args.schemaRevision, sha256: 'checksum' } : undefined,
       checks: catalog.validators.map(option => ({ id: option.id, label: option.label,
         state: args.checks.includes(option.id) ? 'Passed' : 'NotSelected', errors: 0 })) };
   };
@@ -270,6 +272,15 @@ test('validation output identifies the exact profile returned by the server', as
   f.controls.profile = { uri: 'https://example.invalid/profile.json', label: 'Recipe profile', format: 'datapackage' };
   await f.ui.run(undefined, false);
   assert.ok(f.summaries.includes('Profile: Recipe profile (https://example.invalid/profile.json)'));
+  f.ui.dispose();
+});
+
+test('configured revision is sent and reported for an ODCS schema check', async () => {
+  const f = validationUiFixture(['schema']);
+  f.controls.schemaRevision = 'v3.2.0-20260908';
+  await f.ui.run(undefined, false);
+  assert.equal(f.calls.find(call => call.command === 'packata.contract.validate').args.schemaRevision, 'v3.2.0-20260908');
+  assert.ok(f.summaries.includes('Schema revision: v3.2.0-20260908 (SHA-256 checksum)'));
   f.ui.dispose();
 });
 

@@ -13,13 +13,17 @@ public static class SelectedValidation
         new ValidatorOption("semantic", "Semantic", "Check consistency, references and supported contract rules. Blocked if selected schema checks fail.", ["odcs", DataPackageFormat], [SchemaId])
     });
 
-    public static ValidationOptions Options(DocumentSnapshot snapshot) => new(1, Format(snapshot), Validators);
+    public static ValidationOptions Options(DocumentSnapshot snapshot)
+    {
+        var format = Format(snapshot);
+        return new(1, format, Validators) { SchemaRevisions = format == "odcs" ? DescriptorProfiles.OdcsSchemaRevisions : [] };
+    }
 
     public static ValidationResult Validate(DocumentSnapshot snapshot, IReadOnlyList<string>? selected = null, CancellationToken cancellationToken = default)
         => Validate(snapshot, selected, cancellationToken, ContractMappingOptions.Default);
 
     internal static ValidationResult Validate(DocumentSnapshot snapshot, IReadOnlyList<string>? selected,
-        CancellationToken cancellationToken, ContractMappingOptions mappingOptions)
+        CancellationToken cancellationToken, ContractMappingOptions mappingOptions, string? schemaRevision = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         selected ??= [SchemaId, "semantic"];
@@ -35,11 +39,15 @@ public static class SelectedValidation
                     Reason: "Document exceeds the 4 MiB size limit.")).ToArray(), Format(snapshot));
         }
 
-        var report = DescriptorValidation.Validate(snapshot.Text, "auto", layers, new Uri(snapshot.Uri, "."), cancellationToken, mappingOptions);
+        var report = DescriptorValidation.Validate(snapshot.Text, "auto", layers, new Uri(snapshot.Uri, "."), cancellationToken, mappingOptions, schemaRevision);
         var diagnostics = Diagnostics(report);
         var checks = Validators.Select(option => Check(option, selected, report)).ToArray();
         var format = report.Format ?? DescriptorFormat.Recover(snapshot.Text, snapshot.Uri);
-        return new(1, snapshot.Uri.AbsoluteUri, snapshot.Version, report.Valid, diagnostics, checks, format, report.Profile);
+        return new(1, snapshot.Uri.AbsoluteUri, snapshot.Version, report.Valid, diagnostics, checks, format, report.Profile)
+        {
+            BaseProfile = report.BaseProfile, Extensions = report.Extensions, OfficialSchemaValid = report.OfficialSchemaValid,
+            AllowLegacySlaUnits = report.AllowLegacySlaUnits, SchemaRevision = report.SchemaRevision
+        };
     }
 
     private static bool ValidSelection(IReadOnlyList<string> selected)

@@ -38,16 +38,26 @@ internal static class ServiceCommitmentMapper
         ["endOfLife"] = CommitmentKind.EndOfLife, ["el"] = CommitmentKind.EndOfLife
     };
 
+    internal static bool IsDuration(string? property) => property is not null && PropertyKinds.GetValueOrDefault(property)
+        is CommitmentKind.Freshness or CommitmentKind.Latency or CommitmentKind.Frequency or CommitmentKind.Retention;
+
     internal sealed record Result(Sla? Sla, Lifecycle? Lifecycle,
         IReadOnlyList<ServiceLevelAgreementProperty> Unmapped);
 
-    internal static Result Map(DataContract document, ICollection<MappingDiagnostic> diagnostics)
+    internal static Result Map(DataContract document, ICollection<MappingDiagnostic> diagnostics, OdcsMappingOptions options)
     {
-        var commitments = new Commitments();
+        var commitments = new Commitments(options);
         var unmapped = new List<ServiceLevelAgreementProperty>();
         for (var index = 0; index < document.SlaProperties.Count; index++)
         {
             var source = document.SlaProperties[index];
+            if (options.EnableUcumUnits && IsDuration(source.Property) && source.Unit is { } unit
+                && SlaDurationUnits.Issue(unit, options.AllowLegacySlaUnits) is { } issue)
+            {
+                unmapped.Add(source);
+                diagnostics.Add(new("ODCS_SLA_UNIT", MappingSeverity.Error, $"slaProperties/{index}", issue));
+                continue;
+            }
             try
             {
                 if (commitments.Add(source, document))
@@ -66,7 +76,7 @@ internal static class ServiceCommitmentMapper
         return commitments.Build(unmapped);
     }
 
-    private sealed class Commitments
+    private sealed class Commitments(OdcsMappingOptions options)
     {
         private readonly Dictionary<CommitmentKind, List<DurationCommitment>> _durations = [];
         private readonly Dictionary<CommitmentKind, DateTimeOffset> _milestones = [];
@@ -101,10 +111,10 @@ internal static class ServiceCommitmentMapper
         {
             if (source.ValueExt is not null)
                 throw new FormatException("Extended duration bounds are not supported.");
-            var duration = ParseDuration(source.Value, source.Unit);
+            var duration = ParseDuration(source.Value, source.Unit, options, out var declaration);
             if (!_durations.TryGetValue(kind, out var list))
                 _durations[kind] = list = [];
-            list.Add(new(duration, elements, source.Description));
+            list.Add(new(duration, elements, source.Description) { DeclaredDuration = declaration });
         }
 
         private void AddMilestone(ServiceLevelAgreementProperty source, CommitmentKind kind, IReadOnlyList<ElementReference> elements)
@@ -161,13 +171,25 @@ internal static class ServiceCommitmentMapper
 
     private static string Text(object value) => Convert.ToString(value, Invariant) ?? "";
 
-    private static ContractDuration ParseDuration(object value, string? unit)
+    private static ContractDuration ParseDuration(object value, string? unit, OdcsMappingOptions options, out DurationDeclaration? declaration)
     {
         var number = decimal.Parse(Text(value), NumberStyles.Float, Invariant);
+        declaration = null;
+        if (options.EnableUcumUnits)
+        {
+            var code = SlaDurationUnits.Resolve(unit, options.AllowLegacySlaUnits);
+            declaration = new(number, unit!);
+            return ParseDuration(number, code);
+        }
+        var legacy = unit?.Trim().ToLowerInvariant();
+        return ParseDuration(number, legacy is "a" or "wk" ? null : legacy);
+    }
+
+    internal static ContractDuration ParseDuration(decimal number, string? normalized)
+    {
         if (number < 0)
             throw new FormatException("Durations cannot be negative.");
-        var normalized = unit?.Trim().ToLowerInvariant();
-        if (normalized is "y" or "yr" or "yrs" or "year" or "years")
+        if (normalized is "a" or "y" or "yr" or "yrs" or "year" or "years")
             return CalendarDuration(number * 12);
         if (normalized is "mo" or "month" or "months")
             return CalendarDuration(number);
@@ -186,7 +208,7 @@ internal static class ServiceCommitmentMapper
 
     private static decimal TicksPerUnit(string? unit) => unit switch
     {
-        "w" or "week" or "weeks" => 7m * TimeSpan.TicksPerDay,
+        "wk" or "w" or "week" or "weeks" => 7m * TimeSpan.TicksPerDay,
         "d" or "day" or "days" => TimeSpan.TicksPerDay,
         "h" or "hr" or "hrs" or "hour" or "hours" => TimeSpan.TicksPerHour,
         "m" or "min" or "mins" or "minute" or "minutes" => TimeSpan.TicksPerMinute,

@@ -1,7 +1,17 @@
 #requires -Version 7.0
+param([string]$Revision)
+
 # Generate the documentation inventory from schema objects, never instance examples.
 $repositoryRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$schemaPath = Join-Path $repositoryRoot 'src/Packata.Application/Validation/Schemas/odcs-v3.2.0.json'
+$schemaRoot = Join-Path $repositoryRoot 'src/Packata.Application/Validation/Schemas'
+$registry = Get-Content -LiteralPath (Join-Path $schemaRoot 'odcs-revisions.json') -Raw | ConvertFrom-Json
+$snapshot = if ($Revision) { $registry | Where-Object { $_.revision.id -ceq $Revision } }
+    else { $registry | Sort-Object { $_.revision.snapshotDate } | Select-Object -Last 1 }
+if (!$snapshot) { throw "Unknown bundled ODCS schema revision '$Revision'." }
+$schemaPath = Join-Path $schemaRoot $snapshot.file
+if ((Get-FileHash -LiteralPath $schemaPath -Algorithm SHA256).Hash -ne $snapshot.revision.sha256) {
+    throw "The schema checksum differs from the registry for '$($snapshot.revision.id)'."
+}
 $destination = Join-Path $repositoryRoot 'docs/odcs-schema-assertions.tsv'
 $keywords = @('type', 'enum', 'const', 'required', 'pattern', 'format', 'minimum', 'maximum',
     'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems', 'uniqueItems', 'minLength',

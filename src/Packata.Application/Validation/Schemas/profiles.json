@@ -24,6 +24,20 @@
     "dialect": "draft2019-09"
   },
   {
+    "id": "odcs-units-rfc0069",
+    "uri": "https://seddryck.github.io/Packata/profiles/odcs-units-rfc0069/1.0",
+    "label": "Packata ODCS units RFC-0069 proposal profile",
+    "format": "odcs",
+    "file": "odcs-units-rfc0069.json",
+    "dialect": "draft2019-09"
+  },
+  {
+    "id": "odcs-imports-rfc0032",
+    "uri": "https://seddryck.github.io/Packata/profiles/odcs-imports-rfc0032/1.0",
+    "label": "Packata ODCS imports RFC-0032 proposal profile",
+    "format": "odcs"
+  },
+  {
     "id": "odcs",
     "uri": "https://raw.githubusercontent.com/bitol-io/open-data-contract-standard/f0bdad95346905d500be5ef4b2c2d9b1d95223b7/schema/odcs-json-schema-v3.2.0.json",
     "label": "ODCS v3.2.0 with Packata key/value tag preview",

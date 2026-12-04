@@ -388,7 +388,7 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
         for (var index = 0; index < context.Asset.Schema!.Relationships.Count; index++)
         {
             var relationship = context.Asset.Schema.Relationships[index];
-            if (!relationship.Kind.Equals("foreignKey", StringComparison.OrdinalIgnoreCase)) continue;
+            if (relationship.Kind != "foreignKey") continue;
             if (!TryResolveForeignKey(context, relationship, out var target,
                 out var targetIdentity, out var sourceColumns, out var targetColumns, out var error))
             {

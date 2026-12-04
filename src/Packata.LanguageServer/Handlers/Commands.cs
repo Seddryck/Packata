@@ -6,7 +6,7 @@ using Newtonsoft.Json.Linq;
 namespace Packata.LanguageServer.Handlers;
 
 public sealed record DocumentRequest(string Uri, int SchemaVersion = 1);
-public sealed record ValidationRequest(string Uri, int SchemaVersion = 1, string[]? Checks = null);
+public sealed record ValidationRequest(string Uri, int SchemaVersion = 1, string[]? Checks = null, string? SchemaRevision = null);
 public sealed record DiscoveryRequest(string[] WorkspaceFolders, int SchemaVersion = 1);
 public sealed record SchemaGenerationOptionsRequest(string Uri, string? SelectionKey = null, int SchemaVersion = 1);
 
@@ -84,7 +84,7 @@ public sealed class ValidateHandler(ContractService contracts, DiagnosticPublish
 {
     public override async Task<ValidationResult> Handle(ValidationRequest request, CancellationToken cancellationToken)
     {
-        var result = await ProtocolVersion.RunAsync(request.SchemaVersion, () => contracts.ValidateAsync(WorkspaceUri.Parse(request.Uri), cancellationToken, request.Checks));
+        var result = await ProtocolVersion.RunAsync(request.SchemaVersion, () => contracts.ValidateAsync(WorkspaceUri.Parse(request.Uri), cancellationToken, request.Checks, request.SchemaRevision));
         cancellationToken.ThrowIfCancellationRequested();
         publisher.Publish(result.Uri, result.Version, result.Diagnostics, explicitValidation: true);
         return result;

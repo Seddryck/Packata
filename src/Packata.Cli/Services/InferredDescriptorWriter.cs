@@ -52,6 +52,7 @@ internal static class InferredDescriptorWriter
         var type = OdcsLogicalType(field, path, warnings);
         var result = FieldMetadata(field, "logicalType", type);
         result["required"] = field.Required;
+        if (field.Unit is not null) result["unit"] = field.Unit;
         if (field.Nullable) Warn(warnings, path, "ODCS v3.2 omits value nullability and retains the non-null type.");
         AddOdcsConstraints(result, field, type, path, warnings);
         if (field.Children.Count > 0)
@@ -172,6 +173,7 @@ internal static class InferredDescriptorWriter
     private static Dictionary<string, object?> DataPackageField(DataField field, bool allRequired, ICollection<string> warnings)
     {
         var result = FieldMetadata(field, "type", field.LogicalType);
+        if (field.Unit is not null) Warn(warnings, field.Name, "Data Package cannot represent the declared unit as field metadata.");
         if (field.Format is not null && field.LogicalType is not ("date" or "datetime" or "time"))
             result["format"] = field.Format;
         if (field.Required && !allRequired)

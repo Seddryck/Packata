@@ -24,6 +24,21 @@ public sealed class SelectedValidationTests
     }
 
     [Test]
+    public async Task DatedSelectionUsesApplicationRegistryAndReportsMetadataAsync()
+    {
+        const string text = "apiVersion: v3.2.0\nkind: DataContract\nid: contract\nversion: 1.0.0\nstatus: draft\nschema: []";
+        var store = new DocumentStore();
+        store.Update(Uri, text, 21);
+        var service = new ContractService(store);
+        var options = await service.ValidationOptionsAsync(Uri, CancellationToken.None);
+        var revision = options.SchemaRevisions.First();
+        var result = await service.ValidateAsync(Uri, CancellationToken.None, ["schema"], revision.Id);
+        Assert.That(result.Valid, Is.True);
+        Assert.That(result.SchemaRevision, Is.EqualTo(revision));
+        Assert.That(result.OfficialSchemaValid, Is.True);
+    }
+
+    [Test]
     public async Task BackgroundSyntax_UsesUnsavedBuffersWithoutEnablingValidationLayersAsync()
     {
         const string text = "apiVersion: unsupported\nkind: DataContract\nschema: still-editing\n";

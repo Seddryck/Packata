@@ -18,6 +18,8 @@ The existing `packata infer` command remains available.
 | Command | Reference |
 | --- | --- |
 | `contract validate` | [Validate](#validate-a-contract) |
+| `contract schema-revisions` | [List ODCS schema revisions](#list-odcs-schema-revisions) |
+| `contract resolve` | [Resolve property definitions](#resolve-odcs-property-definitions) |
 | `contract inspect` | [Inspect](#inspect-the-canonical-contract) |
 | `contract diff` | [Factual differences](#compare-two-contract-versions) |
 | `contract compare` | [Consumer compatibility](#assess-consumer-compatibility) |
@@ -314,7 +316,8 @@ for the dialect-only workflow.
 | Option / alias | Values / default | Meaning |
 | --- | --- | --- |
 | `--input-format <FORMAT>` | `auto`, `odcs`, `datapackage`; `auto` | Source standard; locations remain command-specific |
-| `--schema` | Selected with `--semantic` by default | Official source-descriptor JSON Schema validation |
+| `--schema` | Selected with `--semantic` by default | Source-descriptor JSON Schema validation |
+| `--schema-revision <REVISION>` | Latest bundled revision for the contract’s API version | Pin an exact ODCS snapshot when schema validation is selected |
 | `--semantic` | Selected with `--schema` by default | Declaration consistency and Packata binding checks |
 | `--output-format <FORMAT>` | `text`, `json`; `text` | Result representation |
 | `--output <PATH>`, `-o <PATH>` | Stdout when omitted | New destination file; existing files are protected |
@@ -382,6 +385,45 @@ are redacted. Redirected output has no ANSI styling.
 Exit codes for these new commands: `0` success, `1` invalid document or operation,
 `2` invocation error, `3` I/O failure, and `130` cancellation. These do not change
 the existing `infer` command's exit-code contract.
+
+<!-- cli:contract schema-revisions -->
+## List ODCS schema revisions
+
+`packata contract schema-revisions [OPTIONS]`
+
+| Option / alias | Values / default | Meaning |
+| --- | --- | --- |
+| `--output-format <FORMAT>` | `text`, `json`; `text` | Result representation |
+| `--output <PATH>`, `-o <PATH>` | Stdout when omitted | New destination file |
+
+The command lists the bundled official ODCS schema snapshots and their checksums
+without reading a descriptor. The JSON result also includes source provenance.
+
+```console
+packata contract schema-revisions --output-format json
+packata contract validate contract.odcs.yaml --schema --schema-revision v3.2.0-20260908
+```
+
+<!-- cli:contract resolve -->
+## Resolve ODCS property definitions
+
+`packata contract resolve <SOURCE> [OPTIONS]`
+
+| Option / alias | Values / default | Meaning |
+| --- | --- | --- |
+| `--input-format <FORMAT>` | `auto`, `odcs`; `auto` | Select or detect an ODCS source |
+| `--output <PATH>`, `-o <PATH>` | Stdout when omitted | Write a new YAML or JSON file |
+| `--strict` | Off | Block output if a targeted link cannot be resolved |
+| `--without-provenance` | Off | Remove only successfully resolved definition links |
+| `--schema-revision <REVISION>` | Latest bundled revision for the contract’s API version | Validate output against an exact ODCS snapshot |
+
+The source must be a local ODCS contract. The experimental resolver materializes
+local property definitions and preserves authored values. Unresolved links are
+retained with warnings unless strict mode is selected. [Descriptor validation]({{ '/standards/validation/' | relative_url }}#experimental-rfc-0032-definition-resolution)
+
+```console
+packata contract resolve source.odcs.yaml --output resolved.odcs.yaml --strict
+```
 
 <!-- cli:contract inspect -->
 ## Inspect the canonical contract
