@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Newtonsoft.Json;
@@ -17,52 +18,10 @@ internal sealed record JsonDescriptor(string Metadata, IReadOnlyList<DeferredInl
             CommentHandling = JsonCommentHandling.Skip,
             AllowTrailingCommas = true
         });
-        var payloads = new List<DeferredInlineJson>();
-        StringBuilder? metadata = null;
-        var copied = 0;
+        var payloadRanges = new List<Range>();
         try
         {
-            reader.Read();
-            if (reader.TokenType != JsonTokenType.StartObject)
-                throw new JsonSerializationException("The JSON descriptor must be an object.");
-
-            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
-            {
-                var resources = IsProperty(ref reader, "resources");
-                reader.Read();
-                if (!resources || reader.TokenType != JsonTokenType.StartArray)
-                {
-                    reader.Skip();
-                    continue;
-                }
-
-                while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
-                {
-                    if (reader.TokenType != JsonTokenType.StartObject)
-                    {
-                        reader.Skip();
-                        continue;
-                    }
-
-                    while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
-                    {
-                        var inline = IsProperty(ref reader, "data");
-                        reader.Read();
-                        var start = (int)reader.TokenStartIndex;
-                        var isNull = reader.TokenType == JsonTokenType.Null;
-                        reader.Skip();
-                        if (!inline || isNull) continue;
-
-                        // Replace only the payload in the metadata passed to the existing converters.
-                        metadata ??= new StringBuilder();
-                        metadata.Append(Encoding.UTF8.GetString(source.AsSpan(copied, start - copied)));
-                        metadata.Append(payloads.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                        copied = (int)reader.BytesConsumed;
-                        payloads.Add(new DeferredInlineJson(source, start, copied - start, Materialize));
-                    }
-                }
-            }
-
+            ReadDescriptor(ref reader, payloadRanges);
             // Force validation of trailing input as well as all of the skipped values.
             reader.Read();
         }
@@ -71,8 +30,68 @@ internal sealed record JsonDescriptor(string Metadata, IReadOnlyList<DeferredInl
             throw new JsonSerializationException(error.Message, error);
         }
 
-        metadata?.Append(Encoding.UTF8.GetString(source.AsSpan(copied)));
-        return new JsonDescriptor(metadata?.ToString() ?? text, payloads);
+        return payloadRanges.Count == 0 ? new JsonDescriptor(text, []) : BuildMetadata(source, payloadRanges);
+    }
+
+    private static void ReadDescriptor(ref Utf8JsonReader reader, List<Range> payloadRanges)
+    {
+        reader.Read();
+        if (reader.TokenType != JsonTokenType.StartObject)
+            throw new JsonSerializationException("The JSON descriptor must be an object.");
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            var isResources = IsProperty(ref reader, "resources");
+            reader.Read();
+            if (isResources && reader.TokenType == JsonTokenType.StartArray)
+                ReadResources(ref reader, payloadRanges);
+            else
+                reader.Skip();
+        }
+    }
+
+    private static void ReadResources(ref Utf8JsonReader reader, List<Range> payloadRanges)
+    {
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType == JsonTokenType.StartObject)
+                ReadResource(ref reader, payloadRanges);
+            else
+                reader.Skip();
+        }
+    }
+
+    private static void ReadResource(ref Utf8JsonReader reader, List<Range> payloadRanges)
+    {
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            var isData = IsProperty(ref reader, "data");
+            reader.Read();
+            var start = (int)reader.TokenStartIndex;
+            var hasPayload = isData && reader.TokenType != JsonTokenType.Null;
+            reader.Skip();
+            if (hasPayload)
+                payloadRanges.Add(start..(int)reader.BytesConsumed);
+        }
+    }
+
+    private static JsonDescriptor BuildMetadata(byte[] source, List<Range> payloadRanges)
+    {
+        var metadata = new StringBuilder();
+        var payloads = new DeferredInlineJson[payloadRanges.Count];
+        var copied = 0;
+        for (var index = 0; index < payloadRanges.Count; index++)
+        {
+            var (offset, length) = payloadRanges[index].GetOffsetAndLength(source.Length);
+            // Replace only the payload in the metadata passed to the existing converters.
+            metadata.Append(Encoding.UTF8.GetString(source.AsSpan(copied, offset - copied)));
+            metadata.Append(index.ToString(CultureInfo.InvariantCulture));
+            payloads[index] = new DeferredInlineJson(source, offset, length, Materialize);
+            copied = offset + length;
+        }
+
+        metadata.Append(Encoding.UTF8.GetString(source.AsSpan(copied)));
+        return new JsonDescriptor(metadata.ToString(), payloads);
     }
 
     private static bool IsProperty(ref Utf8JsonReader reader, string name)
