@@ -180,7 +180,16 @@ public partial class Resource
     /// <value>
     /// Inline data for the resource.
     /// </value>
-    public object? Data { get; set; }
+    public object? Data
+    {
+        get => _data is Core.Contracts.DeferredInlineJson json ? json.Value : _data;
+        set => _data = value;
+    }
+
+    private object? _data;
+    internal bool HasData => _data is not null;
+    internal Core.Contracts.DeferredInlineJson? InlineJson => _data as Core.Contracts.DeferredInlineJson;
+    internal void SetInlineJson(Core.Contracts.DeferredInlineJson payload) => _data = payload;
 
     /// <summary>
     /// A schema for the resource.

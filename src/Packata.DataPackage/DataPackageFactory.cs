@@ -48,6 +48,9 @@ public class DataPackageFactory
         return dataPackage;
     }
 
+    internal DataPackage LoadFromJson(JsonDescriptor descriptor, IDocumentContainer container)
+        => DataPackageSerializer.Deserialize(descriptor, container, _provider);
+
     public DataPackage LoadFromFile(string path)
     {
         if (!File.Exists(path))

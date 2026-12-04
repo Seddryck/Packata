@@ -53,6 +53,8 @@ internal sealed class PreviewCommand : AsyncCommand<PreviewSettings>
             diagnostic = diagnostic with { Message = $"Unable to preview asset '{assetId}' at endpoint '{endpoint.Id}' (format '{endpoint.Format?.Name ?? "auto"}'). Check the reader provider, format, binding, and resource access." };
         return exception switch
         {
+            InlineJsonRowException row => diagnostic with
+            { Message = $"Inline data is invalid at row {row.RowNumber}. Check the row shape, field count, and schema types." },
             StagingLimitExceededException staging => diagnostic with { Code = "CLI132", Message = staging.Message },
             CategoryDecodingNotSupportedException unsupported => diagnostic with { Message = unsupported.Message },
             CategoryTableDecodingException category => diagnostic with { Message = category.Message },

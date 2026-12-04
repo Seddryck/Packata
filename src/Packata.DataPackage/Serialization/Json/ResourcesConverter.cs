@@ -1,21 +1,11 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using Packata.Core.Storage;
-using YamlDotNet.Core;
+using Packata.Core.Contracts;
 
 namespace Packata.DataPackage.Serialization.Json;
-internal class ResourcesConverter : JsonConverter
+
+internal sealed class ResourcesConverter(string rootPath, IReadOnlyList<DeferredInlineJson> payloads) : JsonConverter
 {
-    private string RootPath { get; }
-
-    public ResourcesConverter(string rootPath)
-        => RootPath = rootPath;
-
     public override bool CanConvert(Type objectType)
         => typeof(List<Resource>).IsAssignableFrom(objectType);
 
@@ -25,8 +15,12 @@ internal class ResourcesConverter : JsonConverter
         var list = new List<Resource>();
         foreach (var resource in resources)
         {
-            var obj = new Resource(RootPath);
-            serializer.Populate(resource.CreateReader(), obj);
+            var obj = new Resource(rootPath);
+            using var metadata = resource.CreateReader();
+            serializer.Populate(metadata, obj);
+            // The descriptor scan replaced each non-null resource data value with its payload index.
+            if (obj.Data is long index)
+                obj.SetInlineJson(payloads[checked((int)index)]);
             list.Add(obj);
         }
         return list;

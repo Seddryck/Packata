@@ -2,6 +2,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
+using Packata.Core.Contracts;
 
 using System.Text.RegularExpressions;
 
@@ -26,11 +27,29 @@ public static class ContractJson
             "$1=[redacted]", RegexOptions.None, TimeSpan.FromSeconds(1));
     }
 
-    public static JToken RedactedJson(object value)
+    public static JToken RedactedJson(object value) => RedactedJson(value, includeInlineData: true);
+
+    internal static JToken RedactedJson(object value, bool includeInlineData)
     {
-        var token = JToken.FromObject(value, JsonSerializer.Create(CreateSettings()));
+        var settings = CreateSettings();
+        if (!includeInlineData) settings.ContractResolver = new InspectionContractResolver();
+        var token = JToken.FromObject(value, JsonSerializer.Create(settings));
         Scrub(token);
         return token;
+    }
+
+    private sealed class InspectionContractResolver : DefaultContractResolver
+    {
+        public InspectionContractResolver() => NamingStrategy = new CamelCaseNamingStrategy(
+            processDictionaryKeys: true, overrideSpecifiedNames: true);
+
+        protected override JsonProperty CreateProperty(System.Reflection.MemberInfo member, MemberSerialization serialization)
+        {
+            var property = base.CreateProperty(member, serialization);
+            if (member.DeclaringType == typeof(InlineLocation) && member.Name == nameof(InlineLocation.Value))
+                property.ShouldSerialize = location => ((InlineLocation)location).JsonPayload is null;
+            return property;
+        }
     }
 
     private static void Scrub(JToken token)

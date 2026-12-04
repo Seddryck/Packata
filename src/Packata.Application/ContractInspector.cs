@@ -13,7 +13,7 @@ public static class ContractInspector
         CancellationToken cancellationToken = default, ContractInspectionOptions? options = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Inspect(ContractSyntax.Parse(text), format, baseUri, cancellationToken, options);
+        return Inspect(ContractDocument.Parse(text, format, baseUri), cancellationToken, options);
     }
 
     public static ContractInspection Inspect(ContractSyntax syntax, string format = "auto", Uri? baseUri = null,

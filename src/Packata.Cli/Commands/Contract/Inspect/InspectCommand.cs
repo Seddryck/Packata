@@ -12,7 +12,9 @@ internal sealed class InspectCommand : AsyncCommand<InspectSettings>
             using var source = await ContractSource.LoadAsync(settings.Source, settings.InputFormat, cancellationToken).ConfigureAwait(false);
             var mapped = ContractInspector.Inspect(source.Document!, cancellationToken, new(settings.Asset)).Mapping;
             var contract = mapped.Value ?? throw new ContractOperationException("CLI012", "$", "The contract could not be mapped to the canonical model.");
-            var result = CommandOutput.RedactedJson(new { schemaVersion = 1, source = settings.Source, contract, diagnostics = mapped.Diagnostics });
+            var result = ContractJson.RedactedJson(
+                new { schemaVersion = 1, source = settings.Source, contract, diagnostics = mapped.Diagnostics },
+                includeInlineData: false);
             using var output = new OutputDestination(settings.Output);
             if (settings.OutputFormat == "json")
             {
