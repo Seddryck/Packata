@@ -4,6 +4,8 @@ namespace Packata.Database;
 
 internal static class DatabaseIdentifierRenderer
 {
+    public static bool IsSqlite(IDialect dialect) => dialect.GetType().FullName == "DubUrl.Provider.Sqlite.Sql.SqliteDialect";
+
     public static string Render(IDialect dialect, string value)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Contains('\0'))
@@ -11,7 +13,7 @@ internal static class DatabaseIdentifierRenderer
         // Legacy DubUrl formatters do not escape closing delimiters. Obtain the provider's
         // delimiter using a name requiring quoting, then escape before calling its renderer.
         // Its SQLite renderer leaves identifiers unquoted, so use SQLite's ANSI identifier syntax.
-        if (dialect.GetType().FullName == "DubUrl.Provider.Sqlite.Sql.SqliteDialect")
+        if (IsSqlite(dialect))
             return $"\"{value.Replace("\"", "\"\"")}\"";
         var probe = dialect.Renderer.Render("Packata identifier", "identity");
         if (probe.StartsWith('[') && probe.EndsWith(']'))

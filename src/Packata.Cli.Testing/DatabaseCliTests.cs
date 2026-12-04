@@ -412,6 +412,82 @@ public sealed class DatabaseCliTests
     }
 
     [Test]
+    public async Task Sla_latency_pushes_its_half_open_timestamp_window_into_sqlite()
+    {
+        var pack = ConfigurePack(standalone: true);
+        using (var connectors = new CliConnectors(Configuration, new HttpClient(new Downloads(pack.Bytes))))
+            await connectors.InstallAsync(pack.Entry.Provider, CancellationToken.None);
+        Configuration.Set("connectors.offline", "true");
+        using var database = new SqliteConnection("Data Source=" + Path.Combine(_root, "warehouse.db") + ";Pooling=false");
+        database.Open();
+        using var command = database.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE orders(event_at TEXT, delivered_at TEXT, extra TEXT);
+            WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM rows WHERE n < 100001)
+            INSERT INTO orders SELECT 'unreadable', '2026-11-27T09:59:59.9999999Z', NULL FROM rows;
+            INSERT INTO orders VALUES
+              ('2026-11-27T09:59:00Z', '2026-11-27T12:00:00+02:00', NULL),
+              ('2026-11-28T09:52:59.9999999Z', '2026-11-28 07:59:59.9999999-02:00', NULL),
+              ('unreadable', '2026-11-28 08:00:00-02:00', NULL),
+              ('unreadable', '2026-11-28T10:00:00.0000001Z', NULL);
+            """;
+        command.ExecuteNonQuery();
+        var source = Path.Combine(_root, "orders.odcs.yaml");
+        File.WriteAllText(source, """
+            apiVersion: v3.2.0
+            kind: DataContract
+            id: orders
+            version: '1.0.0'
+            status: active
+            servers:
+              - server: production
+                type: custom
+                database: warehouse.db
+                endpointUrl: sqlite://./warehouse.db?Pooling=false
+            schema:
+              - name: orders
+                physicalName: orders
+                physicalType: table
+            slaProperties:
+              - property: latency
+                element: orders
+                value: 15
+                unit: minutes
+                customProperties:
+                  - vendor: packata
+                    property: evidence
+                    value:
+                      file: ./orders.sla.yaml
+                      entry: delivery
+            """);
+        File.WriteAllText(Path.Combine(_root, "orders.sla.yaml"), """
+            evidence:
+              delivery:
+                source:
+                  window:
+                    timestampField: delivered_at
+                    lookback: '1.00:00:00'
+                maxTimestampDifference:
+                  startTimestampField: event_at
+                  endTimestampField: delivered_at
+            """);
+        var args = new[] { "sla", "check", source, "--as-of", "2026-11-28T10:00:00Z", "--output-format", "json" };
+
+        var result = Run(args);
+
+        Assert.That(result.ExitCode, Is.Zero, result.Output + result.Error);
+        using var report = JsonDocument.Parse(result.Output);
+        Assert.That(report.RootElement.GetProperty("results")[0].GetProperty("measuredValue").GetProperty("elapsed").GetString(),
+            Is.EqualTo("00:07:00"));
+
+        command.CommandText = "INSERT INTO orders VALUES ('2026-11-28T09:53:00Z', NULL, NULL)";
+        command.ExecuteNonQuery();
+        var incomplete = Run(args);
+        Assert.That(incomplete.ExitCode, Is.EqualTo(4), incomplete.Output + incomplete.Error);
+        Assert.That(incomplete.Output, Does.Contain("SLA_TIMESTAMP_MISSING_OR_INVALID"));
+    }
+
+    [Test]
     public async Task Quality_run_dispatches_sql_and_library_against_offline_sqlite_and_blocks_writes()
     {
         var pack = ConfigurePack(standalone: true);
