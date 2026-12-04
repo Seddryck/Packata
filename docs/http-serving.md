@@ -27,7 +27,7 @@ Selection and bind failures produce no readiness record.
 `--formats ndjson,avro,arrow` controls enabled encoders (all three by default).
 `--batch-size 128` bounds rows per flush/block/batch and
 `--maximum-buffer-bytes 1048576` bounds logical row/block/batch buffers. Existing
-`--connector`, `--connection-env` and `--staging-maximum-bytes` options apply to
+`--connector`, `--connection-env`, `--access-token-file-env` and `--staging-maximum-bytes` options apply to
 source readers. The source format is independent of the response format. The CLI
 registers CSV/TSV/PSV, Excel, Parquet, inline and database readers; embedded hosts
 can supply other readers. Source capability limitations are advertised without

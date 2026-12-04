@@ -22,6 +22,7 @@ internal sealed class InferCommand : AsyncCommand<InferSettings>
             using var document = await ContractDocument.LoadAsync(settings.Source, settings.InputFormat, cancellationToken).ConfigureAwait(false);
             var outputDocument = settings.Output is null ? document : StandaloneInferenceOutput.Prepare(document);
             CliDatabase.ResolveOverrides(document.Contract.Endpoints, settings.ConnectionEnvironment);
+            var tokenOverrides = CliDatabase.ResolveTokenOverrides(document.Contract.Endpoints, settings.AccessTokenFileEnvironment);
             CliDatabase.ParsePairs(settings.Connectors, "--connector");
             var asset = InferenceService.SelectAsset(document.Contract, settings.Asset!);
             var endpoint = InferenceService.SelectEndpoint(document.Contract, asset);
@@ -31,7 +32,7 @@ internal sealed class InferCommand : AsyncCommand<InferSettings>
                 EndpointKind.File => await InferenceService.InferFileAsync(document, asset, endpoint, settings,
                     context.Arguments, cancellationToken).ConfigureAwait(false),
                 EndpointKind.Database => await InferenceService.InferDatabaseAsync(
-                    document, asset, endpoint, settings, cancellationToken).ConfigureAwait(false),
+                    document, asset, endpoint, settings, tokenOverrides, cancellationToken).ConfigureAwait(false),
                 _ => throw new NotSupportedException(
                     $"Asset '{asset.Id}' is not bound to a supported file or database endpoint.")
             };

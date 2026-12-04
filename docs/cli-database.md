@@ -218,7 +218,7 @@ packata schema infer contract.yaml --asset customers --connector postgresql=post
 packata schema infer contract.yaml --asset customers --connection-env warehouse=WAREHOUSE_URL
 ```
 
-Both options can be repeated. Use `--connector` to override a persisted connector preference
+Use `--connector` to override a persisted connector preference
 for this invocation. Use `--connection-env` to name a database endpoint and the environment
 variable holding its runtime connection URL.
 
@@ -226,8 +226,27 @@ The URL replaces connection details while retaining the object's namespace and a
 Duplicate or unknown endpoint overrides, missing variables and malformed URLs fail before
 acquisition. Runtime URLs are not saved in the enriched contract or user configuration.
 
+For SQL Server through the native SqlClient connector, use `--access-token-file-env ENDPOINT=VARIABLE`
+to select Entra access token authentication for an endpoint. The environment variable holds the
+path to a UTF-8 JSON credential file with a non-empty `access_token` string and an `expires_on`
+ISO 8601 timestamp with seconds and an explicit offset (`Z` or `±HH:mm`).
+
+```sh
+export WAREHOUSE_TOKEN_FILE=/run/secrets/sqlserver-token.json
+packata schema infer orders.odcs.yaml --asset orders \
+  --connection-env warehouse=WAREHOUSE_URL \
+  --access-token-file-env warehouse=WAREHOUSE_TOKEN_FILE
+```
+
+Each invocation option can be repeated for distinct keys. The effective database URL supplies the
+target and must be free of other authentication settings, including user credentials and integrated
+authentication. Packata keeps the credential file path and token in memory for the invocation.
+The credential writer should replace the file atomically with a fresh token and expiry. SqlClient
+reads the current file when it invokes the callback. A pooled connection can be reused without
+calling it again.
+
 The invocation-owned database context also supplies reader factories using the same service and
 runtime overrides. `packata data preview` uses this context for database endpoints, including the
-same `--connector` and `--connection-env` options and configured offline policy. File previews keep
+same invocation options and configured offline policy. File previews keep
 their existing readers and do not initialize database configuration. Provisioning remains tracked
 separately in #476.

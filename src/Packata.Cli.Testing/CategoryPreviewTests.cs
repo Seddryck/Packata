@@ -118,7 +118,9 @@ public class CategoryPreviewTests
     {
         var result = await CliWorkspace.Run("data", "preview", "--help");
         Assert.That(result.ExitCode, Is.Zero);
-        Assert.That(result.Output, Does.Contain("--decode-categories").And.Contain("PocketCsvReader"));
+        // Narrow help tables can wrap within words as well as between them.
+        var help = string.Concat(result.Output.Where(character => !char.IsWhiteSpace(character)));
+        Assert.That(help, Does.Contain("--decode-categories").And.Contain("PocketCsvReaderCSV/TSV/PSVonly"));
     }
 
     private const string Package = """

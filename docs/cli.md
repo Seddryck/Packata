@@ -832,6 +832,7 @@ packata data pull https://example.org/dataset/datapackage.yaml --output-dir ./da
 | `--output <PATH>`, `-o <PATH>` | Stdout when omitted | New destination file; existing files are protected |
 | `--connector <SCHEME=ID>` | Repeatable; persisted preference otherwise | Invocation connector preference |
 | `--connection-env <ENDPOINT=VARIABLE>` | Repeatable; omitted by default | Runtime database URL from environment; never persisted |
+| `--access-token-file-env <ENDPOINT=VARIABLE>` | Repeatable; omitted by default | SQL Server Entra credential file path from a named environment variable |
 
 All shown positional arguments are required. Use `--help` for command help.
 
