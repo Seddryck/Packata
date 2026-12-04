@@ -33,11 +33,11 @@ internal static class CliApplication
             Console.Error.WriteLine("Removed schema syntax. Use schema export --output-format <format> or schema generate --target <target> --language <language>; use --asset for selection.");
             return ExitCodes.Invocation;
         }
-        if (args.Length == 1 && args[0] is "contract" or "data" or "schema" or "config" or "connector" or "dialect" or "quality") args = [args[0], "--help"];
+        if (args.Length == 1 && args[0] is "contract" or "data" or "schema" or "config" or "connector" or "dialect" or "quality" or "sla") args = [args[0], "--help"];
         var app = new CommandApp<RootCommand>();
         app.Configure(configuration =>
         {
-            if (args.FirstOrDefault() == "schema") configuration.UseStrictParsing();
+            if (args.FirstOrDefault() is "schema" or "sla") configuration.UseStrictParsing();
             configuration.SetApplicationName("packata");
             configuration.SetApplicationVersion(ApplicationVersion.Value);
             configuration.ConfigureConsole(AnsiConsole.Create(new AnsiConsoleSettings
@@ -52,6 +52,7 @@ internal static class CliApplication
             LineageCommands.Configure(configuration);
             DataCommands.Configure(configuration);
             QualityCommands.Configure(configuration);
+            SlaCheckCommand.Configure(configuration);
             configuration.AddCommand<InferCommand>("infer")
                 .WithDescription("Alias for schema infer, including JSON Schema inference.")
                 .WithExample(["infer", "datapackage.json", "--asset", "customers"]);

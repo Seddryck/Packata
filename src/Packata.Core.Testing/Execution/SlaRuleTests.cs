@@ -221,8 +221,31 @@ public sealed class SlaRuleTests
         var sla = new Sla(Latency: [new(Hours(1), Orders)]);
         var binding = Binding(SlaCommitmentKind.Latency, SlaMeasurementPolicy.MaximumPairedDeliveryLatency);
         var source = Source(request => [Interval(request.Window.Start.AddMinutes(-minutes), request.Window.Start)]);
-        Assert.That((await Run(sla, binding, source)).Outcome, Is.EqualTo(expected));
+        var result = await Run(sla, binding, source);
+        Assert.That(result.Outcome, Is.EqualTo(expected));
+        if (expected == RuleOutcome.Inconclusive)
+            CheckInconclusive(result, "SLA_INVALID_PAIR");
         Assert.That(Compile(sla, binding with { EndTimestampField = null }).Diagnostics.Single().Kind, Is.EqualTo(CompilationFindingKind.MissingBinding));
+    }
+
+    [TestCase("before start")]
+    [TestCase("at end")]
+    [TestCase("after end")]
+    public async Task ObservationsOutsideTheRequestedDeliveryWindowAreIncomplete(string position)
+    {
+        var sla = new Sla(Latency: [new(Hours(1), Orders)]);
+        var binding = Binding(SlaCommitmentKind.Latency, SlaMeasurementPolicy.MaximumPairedDeliveryLatency);
+        var source = Source(request =>
+        {
+            var delivery = position switch
+            {
+                "before start" => request.Window.Start.AddTicks(-1),
+                "at end" => request.Window.End,
+                _ => request.Window.End.AddTicks(1)
+            };
+            return [Interval(delivery.AddMinutes(-10), delivery)];
+        });
+        CheckInconclusive(await Run(sla, binding, source), "SLA_OUT_OF_WINDOW_TIMESTAMP");
     }
 
     [TestCase(0, RuleOutcome.Passed)]

@@ -7,6 +7,7 @@ using DubUrl.Authentication.SqlServer;
 using DubUrl.Core.ProviderPacks;
 using DubUrl.Mapping;
 using DubUrl.Parsing;
+using DubUrl.Querying.Parametrizing;
 using Microsoft.Data.SqlClient;
 using Packata.Core.Contracts;
 
@@ -27,7 +28,16 @@ public interface IConnectorAvailabilityService
 }
 
 /// <summary>The caller owns Connection and must dispose it, including after command failures.</summary>
-public sealed record DatabaseConnectionSession(IDbConnection Connection, Func<string, string> RenderIdentifier);
+public sealed record DatabaseConnectionSession(IDbConnection Connection, Func<string, string> RenderIdentifier)
+{
+    /// <summary>Creates the provider's command parameter binder.</summary>
+    /// <value>A factory for this connection's parameter syntax and binding rules.</value>
+    public Func<IParametrizer> CreateParametrizer { get; init; } = static () => new NamedParametrizer();
+
+    /// <summary>Indicates whether timestamps use SQLite storage and comparison semantics.</summary>
+    /// <value>True for a SQLite connection.</value>
+    public bool UsesSqlite { get; init; }
+}
 
 /// <summary>Host-owned secrets and provider options, kept outside canonical contracts.</summary>
 public sealed record DatabaseRuntimeOptions(string? Username = null, string? Password = null,
@@ -343,7 +353,11 @@ public sealed class DubUrlConnectionService : IDatabaseConnectionService, IConne
                 else { cancellationToken.ThrowIfCancellationRequested(); connection.Open(); }
             }
             cancellationToken.ThrowIfCancellationRequested();
-            return new(connection, value => DatabaseIdentifierRenderer.Render(dialect, value));
+            return new(connection, value => DatabaseIdentifierRenderer.Render(dialect, value))
+            {
+                CreateParametrizer = () => connectionUrl.Parametrizer,
+                UsesSqlite = DatabaseIdentifierRenderer.IsSqlite(dialect)
+            };
         }
         catch (OperationCanceledException) { connection?.Dispose(); throw; }
         catch (ProviderRegistrationException) { connection?.Dispose(); throw; }
