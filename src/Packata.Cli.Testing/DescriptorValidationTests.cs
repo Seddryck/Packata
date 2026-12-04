@@ -144,6 +144,18 @@ public sealed class DescriptorValidationTests
         Assert.That(result.Diagnostics.Any(d => d.Code == code && d.Severity == MappingSeverity.Error), Is.True, string.Join(";", result.Diagnostics));
     }
 
+    [TestCase("""{"type":"sql","query":"select 1","mustBeGreaterThan":0,"mustBeLessThan":10}""")]
+    [TestCase("""{"type":"library","metric":"rowCount","mustBeGreaterThan":0,"mustBeLessThan":10}""")]
+    public void QualityRules_AcceptMultipleComparisonOperators(string declaration)
+    {
+        var root = JsonNode.Parse(Minimal)!;
+        root["schema"]![0]!["quality"] = new JsonArray(JsonNode.Parse(declaration));
+
+        var result = DescriptorValidation.Validate(root.ToJsonString());
+
+        Assert.That(result.Valid, Is.True, string.Join("; ", result.Diagnostics));
+    }
+
     [Test]
     public void QualityRanges_AreValidatedWithoutExecutingSql()
     {
@@ -162,7 +174,7 @@ public sealed class DescriptorValidationTests
         Assert.That(DescriptorValidation.Validate(root.ToJsonString(), "odcs", ValidationLayers.Semantic).Diagnostics.Any(d => d.Code == "VAL_VERSION"), Is.False);
     }
 
-    [TestCase("odcs-v3.2.0.json", "EDB41F33EC46E84780E99872AB2BD67F074959D2BF3E9C9FC54E61F8982B0D93")]
+    [TestCase("odcs-v3.2.0.json", "015669375144F70D5B961DCFA0FDAAD4A7F6C07E4CEAD34BD57402E5D466762D")]
     [TestCase("datapackage.json", "A9EF0FC168B3402AE7AA7D22BBCB798E0DB6B639E7EE15FF4AA177463CEA7112")]
     public void OfficialArtifacts_ArePinnedVerbatim(string name, string expectedHash)
     {

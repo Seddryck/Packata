@@ -12,7 +12,7 @@ only for the corresponding spatial logical types.
 
 | File | Source | SHA-256 |
 | --- | --- | --- |
-| `odcs-v3.2.0.json` | `bitol-io/open-data-contract-standard`, release commit `f0bdad95346905d500be5ef4b2c2d9b1d95223b7`, `schema/odcs-json-schema-v3.2.0.json` | `edb41f33ec46e84780e99872ab2bd67f074959d2bf3e9c9fc54e61f8982b0d93` |
+| `odcs-v3.2.0.json` | `bitol-io/open-data-contract-standard`, 2026-10-29 snapshot, commit `a8632613269c53f5f6b08f37951ee9d8c85ea87b`, `schema/odcs-json-schema-v3.2.0-20261029.json` | `015669375144f70d5b961dcfa0fdaad4a7f6c07e4cead34bd57402e5d466762d` |
 | `datapackage.json` | `https://datapackage.org/profiles/2.0/datapackage.json`, retrieved 2026-10-30 | `a9ef0fc168b3402ae7aa7d22bbcb798e0db6b639e7ee15ff4aa177463cea7112` |
 
 ODCS is Copyright The Linux Foundation and contributors, Apache-2.0
