@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using System.Text.Json;
 using Json.Schema;
+using Packata.OpenDataContract.Mapping;
 
 namespace Packata.Application.Validation;
 
@@ -14,19 +16,54 @@ public static class DescriptorProfiles
     public static string OdcsUri => Registrations["odcs"].Profile.Uri;
     public static string OdcsSpatialRfc0048Uri => Registrations["odcs-spatial-rfc0048"].Profile.Uri;
 
+    public static string OdcsUnitsRfc0069Uri => Registrations["odcs-units-rfc0069"].Profile.Uri;
+
     private sealed record Registration(DescriptorProfile Profile, Lazy<JsonSchema> Artifact);
+    private sealed record Extension(string Id, Func<OdcsMappingOptions, bool> Enabled, Action<JsonObject> Apply);
     private sealed record Definition(string Id, string Uri, string Label, string Format, string File, string Dialect);
     private static readonly IReadOnlyDictionary<string, Registration> Registrations = ReadRegistry();
 
-    internal static DescriptorProfile? Select(JsonObject root, bool odcs, bool spatialRfc0048 = false)
+    private static readonly Extension[] OdcsExtensions =
+    [
+        new("odcs-spatial-rfc0048", options => options.EnableSpatialRfc0048, AddSpatialProfile),
+        new("odcs-units-rfc0069", options => options.EnableUcumUnits, AddUnitsProfile)
+    ];
+    private static readonly ConcurrentDictionary<string, JsonSchema> ExtendedSchemas = new(StringComparer.Ordinal);
+    private static readonly Lazy<JsonSchema> OfficialOdcs = new(() => BuildOdcs(ReadResource("odcs-v3.2.0.json")));
+    internal static JsonSchema OfficialOdcsSchema => OfficialOdcs.Value;
+
+    internal static DescriptorProfile? Select(JsonObject root, bool odcs)
     {
-        string? uri = DataPackageUri;
-        if (odcs) uri = spatialRfc0048 ? OdcsSpatialRfc0048Uri : OdcsUri;
-        else if (root.ContainsKey("$schema")) uri = DescriptorValidation.Text(root["$schema"]);
-        return Registrations.Values.FirstOrDefault(item => item.Profile.Uri == uri)?.Profile;
+        string? uri = odcs ? OdcsUri : DataPackageUri;
+        if (!odcs && root.ContainsKey("$schema")) uri = DescriptorValidation.Text(root["$schema"]);
+        return Registrations.Values.FirstOrDefault(item => item.Profile.Uri == uri && (odcs || item.Profile.Format == "datapackage"))?.Profile;
     }
 
-    internal static JsonSchema Schema(DescriptorProfile profile) => Registrations.Values.Single(item => item.Profile == profile).Artifact.Value;
+    internal static IReadOnlyList<DescriptorProfile> SelectExtensions(OdcsMappingOptions options)
+        => Array.AsReadOnly(OdcsExtensions.Where(item => item.Enabled(options)).Select(item => Registrations[item.Id].Profile).ToArray());
+
+    internal static DescriptorProfile EffectiveProfile(DescriptorProfile baseProfile, IReadOnlyList<DescriptorProfile> extensions)
+        => extensions.Count switch
+        {
+            0 => baseProfile,
+            1 => extensions[0],
+            _ => new(baseProfile.Uri + "#extensions=" + string.Join(",", extensions.Select(item => Uri.EscapeDataString(item.Uri))),
+                "Packata ODCS proposal profiles", "odcs")
+        };
+
+    internal static JsonSchema Schema(DescriptorProfile profile, IReadOnlyList<DescriptorProfile> extensions)
+    {
+        if (extensions.Count == 0) return Registrations.Values.Single(item => item.Profile == profile).Artifact.Value;
+        return ExtendedSchemas.GetOrAdd(profile.Uri, _ =>
+        {
+            var schema = OdcsPreview(ReadResource("odcs-v3.2.0.json"));
+            foreach (var extension in OdcsExtensions.Where(item => extensions.Contains(Registrations[item.Id].Profile)))
+                extension.Apply(schema);
+            return BuildOdcs(schema.ToJsonString());
+        });
+    }
+
+    private static JsonSchema BuildOdcs(string text) => JsonSchema.FromText(text, new BuildOptions { Dialect = Dialect.Draft201909 });
 
     private static IReadOnlyDictionary<string, Registration> ReadRegistry()
     {
@@ -52,10 +89,12 @@ public static class DescriptorProfiles
             properties["fieldsMatch"] = RequireNode(properties, "fieldsMatch", "item").DeepClone();
             return package.ToJsonString();
         }
-        if (definition.Id is not ("odcs" or "odcs-spatial-rfc0048")) return text;
+        return definition.Id == "odcs" ? OdcsPreview(text).ToJsonString() : text;
+    }
 
-        // The pinned ODCS artifact stays verbatim. Only consumers of the shared Tags
-        // definition get the proposed extension, including through nested references.
+    private static JsonObject OdcsPreview(string text)
+    {
+        // Preserve the existing key/value tag preview without modifying the official artifact.
         var schema = JsonNode.Parse(text)?.AsObject() ?? throw new InvalidOperationException("The pinned schema must be an object.");
         RequireNode(schema, "$defs", "Tags")["items"] = JsonNode.Parse("""
             {
@@ -71,20 +110,27 @@ public static class DescriptorProfiles
               ]
             }
             """);
-        if (definition.Id == "odcs-spatial-rfc0048")
-        {
-            schema["$id"] = definition.Uri;
-            AddSpatialProfile(schema);
-        }
-        return schema.ToJsonString();
+        return schema;
+    }
+
+    private static void AddUnitsProfile(JsonObject schema)
+    {
+        var properties = RequireNode(schema, "$defs", "SchemaBaseProperty", "properties").AsObject();
+        if (properties.ContainsKey("unit"))
+            throw new InvalidOperationException("RFC-0069 conflicts with an existing schema property unit assertion.");
+        properties.Add("unit", JsonNode.Parse(ReadResource("odcs-units-rfc0069.json")));
     }
 
     private static void AddSpatialProfile(JsonObject schema)
     {
         var field = RequireNode(schema, "$defs", "SchemaBaseProperty");
         var types = RequireNode(field, "properties", "logicalType", "enum").AsArray();
-        types.Add("geometry");
-        types.Add("geography");
+        foreach (var type in new[] { "geometry", "geography" })
+        {
+            if (types.Any(item => DescriptorValidation.Text(item) == type))
+                throw new InvalidOperationException($"RFC-0048 conflicts with an existing logical type '{type}'.");
+            types.Add(type);
+        }
         var rules = RequireNode(field, "allOf").AsArray();
         var encodingRule = JsonNode.Parse("""
             {

@@ -85,6 +85,34 @@ ordered entries through `TagEntries`, and its existing `Tags` properties expose
 plain labels. Canonical mapping preserves the mixed entries in ODCS extension
 metadata. The bundled official schema remains pinned verbatim.
 
+### Experimental ODCS profiles
+
+RFC-0048 spatial types and RFC-0069 property units are independently opt-in
+and can be enabled together. The same mapping options apply to schema
+validation, semantic validation and canonical mapping.
+
+```csharp
+var mapping = ContractMappingOptions.Default.WithSpatialTypes().WithUcumUnits();
+```
+
+The declarative equivalents are `Odcs.EnableSpatialRfc0048` and
+`Odcs.EnableUcumUnits`. CLI and editor hosts that use Packata's user
+configuration read `mapping.odcs.enableSpatialRfc0048` and
+`mapping.odcs.enableUcumUnits` as booleans. For example, run
+`packata config set mapping.odcs.enableUcumUnits true`.
+
+With RFC-0069 enabled, schema properties (including nested properties) can
+declare an optional string `unit`, such as `kW.h`, `EUR`, or `persons per household`.
+UCUM and ISO 4217 codes are recommendations. Packata preserves exact spelling
+and case, so `MW` and `mW` are distinct. A unit does not affect the logical,
+physical or CLR type, and Packata does not convert values. Compatibility checks
+treat adding, removing or changing the unit of an existing field as breaking.
+
+Reports include the base profile and the ordered extension identities. The
+existing `profile` identity is preserved for a single extension.
+`officialSchemaValid` reports the unmodified ODCS JSON Schema result, while
+the schema layer reports the configured profile's result.
+
 ## Semantic checks
 
 This is the implementation matrix for ODCS 3.2.0. “ODCS” refers to declaration

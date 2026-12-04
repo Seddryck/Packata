@@ -60,6 +60,30 @@ public sealed class JsonSchemaInferenceTests
     }
 
     [Test]
+    public async Task UnitAnnotationRoundTripsThroughNativeOdcs()
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("config.json", """{"mapping.odcs.enableUcumUnits":"true"}""");
+        var environment = new Dictionary<string, string?> { ["PACKATA_CONFIG_HOME"] = workspace.Path };
+        var source = workspace.Write("energy.json", """
+            {"type":"object","properties":{"a":{"type":"number","x-packata-unit":"MW"},"b":{"type":"number","x-packata-unit":"mW"}}}
+            """);
+        var target = Path.Combine(workspace.Path, "energy.odcs.yaml");
+        var output = Path.Combine(workspace.Path, "roundtrip.json");
+        var inference = await CliWorkspace.RunWithEnvironment(environment, "schema", "infer", source,
+            "--input-format", "json-schema", "--output-format", "odcs", "--output", target);
+        Assert.That(inference.ExitCode, Is.Zero, inference.Output + inference.Error);
+        var validation = await CliWorkspace.RunWithEnvironment(environment, "contract", "validate", target, "--schema");
+        Assert.That(validation.ExitCode, Is.Zero, validation.Output + validation.Error);
+        var export = await CliWorkspace.RunWithEnvironment(environment, "schema", "export", target, "--asset", "dataset",
+            "--output-format", "json-schema", "--output", output);
+        Assert.That(export.ExitCode, Is.Zero, export.Output + export.Error);
+        var fields = JObject.Parse(File.ReadAllText(output))["properties"]!;
+        Assert.That((string?)fields["a"]!["x-packata-unit"], Is.EqualTo("MW"));
+        Assert.That((string?)fields["b"]!["x-packata-unit"], Is.EqualTo("mW"));
+    }
+
+    [Test]
     public async Task Infer_WritesValidDataPackageAndReportsProjectionLoss()
     {
         using var workspace = new CliWorkspace();

@@ -49,6 +49,8 @@ public static class JsonSchemaInference
                     throw Error(path, "Expected a non-nullable object item schema.");
                 title ??= ReadText(schema, "title", path);
                 description ??= ReadText(schema, "description", path);
+                if (schema.ContainsKey(JsonSchemaExport.UnitAnnotation))
+                    Warn(path + "/" + JsonSchemaExport.UnitAnnotation, "Unit annotations apply to fields, so the record-level unit is omitted.");
                 Warn("$", "The outer array is treated as a collection of records and is omitted from the inferred record schema.");
             }
 
@@ -79,7 +81,10 @@ public static class JsonSchemaInference
                 Description: ReadText(schema, "description", path), Constraints: constraints,
                 Children: type == "object" ? ReadProperties(schema, path) : [],
                 Items: type == "array" && schema.TryGetValue("items", out var item)
-                    ? ReadField("item", item, path + "/items", required: false) : null);
+                    ? ReadField("item", item, path + "/items", required: false) : null)
+            {
+                Unit = ReadText(schema, JsonSchemaExport.UnitAnnotation, path)
+            };
         }
 
         private DataField[] ReadProperties(IReadOnlyDictionary<string, JsonElement> schema, string path)
@@ -125,6 +130,10 @@ public static class JsonSchemaInference
                     case "minimum" or "maximum" or "exclusiveMinimum" or "exclusiveMaximum" or "multipleOf":
                     case "minLength" or "maxLength" or "pattern" or "enum":
                     case "minItems" or "maxItems" or "uniqueItems" or "minProperties" or "maxProperties":
+                        break;
+                    case JsonSchemaExport.UnitAnnotation:
+                        if (documentRoot) Warn(keywordPath, "Unit annotations apply to fields, so the dataset-level unit is omitted.");
+                        _ = ReadText(schema, keyword, path);
                         break;
                     case "title" or "description":
                         _ = ReadText(schema, keyword, path);

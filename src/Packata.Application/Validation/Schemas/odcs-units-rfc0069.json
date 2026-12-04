@@ -1,0 +1,4 @@
+{
+  "type": "string",
+  "description": "Optional unit of the property values. UCUM and ISO 4217 codes are recommended; free text is allowed."
+}

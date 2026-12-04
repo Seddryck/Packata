@@ -34,7 +34,8 @@ internal static class JsonSchemaInferenceCommand
             var (content, warnings) = InferredDescriptorWriter.Create(result.Contract.Assets.Single(), format);
             foreach (var warning in warnings)
                 InferencePresenter.WriteDiagnostic("Warning", "JSI003", warning, null);
-            var validation = DescriptorValidation.Validate(content, format, cancellationToken: token);
+            var validation = DescriptorValidation.Validate(content, format, DescriptorValidation.DefaultLayers,
+                baseUri: null, cancellationToken: token, mappingOptions: new CliConfiguration().MappingOptions());
             if (!validation.Valid)
             {
                 foreach (var diagnostic in validation.Diagnostics)
