@@ -50,6 +50,49 @@ public sealed class ValidateCommandTests
         });
     }
 
+    [TestCase("v3.2.0-20260908", "--schema")]
+    [TestCase("v3.2.0-20261029", "--schema")]
+    [TestCase("v3.2.0-20261029", "--semantic|--schema")]
+    public async Task SchemaRevisionMatchesApplicationSelection(string revision, string flags)
+    {
+        using var workspace = new CliWorkspace();
+        var path = workspace.Write("contract.yaml", CliWorkspace.Odcs);
+        var arguments = new[] { "contract", "validate", path, "--schema-revision", revision, "--output-format", "json" }
+            .Concat(flags.Split('|')).ToArray();
+        var result = await CliWorkspace.RunWithEnvironment(new Dictionary<string, string?> { ["PACKATA_CONFIG_HOME"] = workspace.Path }, arguments);
+        var json = JObject.Parse(result.Output);
+        var application = Packata.Application.Validation.DescriptorProfiles.OdcsSchemaRevisions.Single(item => item.Id == revision);
+        Assert.That(result.ExitCode, Is.Zero, result.Error);
+        Assert.That(json["schemaRevision"]!.Value<string>("id"), Is.EqualTo(application.Id));
+        Assert.That(json["schemaRevision"]!.Value<string>("sha256"), Is.EqualTo(application.Sha256));
+        Assert.That((bool?)json["officialSchemaValid"], Is.True);
+    }
+
+    [Test]
+    public async Task RevisionDiscoveryAndRejections()
+    {
+        using var workspace = new CliWorkspace();
+        var contract = workspace.Write("contract.odcs.yaml", CliWorkspace.Odcs);
+        var package = workspace.Write("datapackage.json", CliWorkspace.PackageJson);
+        var environment = new Dictionary<string, string?> { ["PACKATA_CONFIG_HOME"] = workspace.Path };
+        var listing = await CliWorkspace.RunWithEnvironment(environment, "contract", "schema-revisions", "--output-format", "json");
+        Assert.That(listing.ExitCode, Is.Zero, listing.Error);
+        Assert.That(JObject.Parse(listing.Output)["revisions"]!.Select(item => item.Value<string>("id")),
+            Is.EqualTo(Packata.Application.Validation.DescriptorProfiles.OdcsSchemaRevisions.Select(item => item.Id)));
+
+        var wrongScope = await CliWorkspace.RunWithEnvironment(environment, "contract", "validate", contract,
+            "--semantic", "--schema-revision", "v3.2.0-20260908");
+        Assert.That(wrongScope.ExitCode, Is.EqualTo(2));
+        Assert.That(wrongScope.Error + wrongScope.Output, Does.Contain("requires schema validation"));
+        foreach (var (source, revision) in new[] { (package, "v3.2.0-20260908"), (contract, "v3.2.0-20261117") })
+        {
+            var unsupported = await CliWorkspace.RunWithEnvironment(environment, "contract", "validate", source,
+                "--schema", "--schema-revision", revision, "--output-format", "json");
+            Assert.That(unsupported.ExitCode, Is.EqualTo(1));
+            Assert.That(JObject.Parse(unsupported.Output)["diagnostics"]![0]!.Value<string>("code"), Is.EqualTo("VAL_SCHEMA_REVISION"));
+        }
+    }
+
     [Test]
     public async Task Validate_ReportsStructuredDiagnosticsForInvalidPackage()
     {

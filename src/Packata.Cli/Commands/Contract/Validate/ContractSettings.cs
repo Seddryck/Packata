@@ -28,10 +28,23 @@ internal class ContractSettings : ContractSourceSettings
 internal sealed class ValidateSettings : ContractSettings
 {
     [CommandOption("--schema")]
-    [Description("Validate the original descriptor against its official JSON Schema.")]
+    [Description("Validate the original descriptor against its selected JSON Schema profile.")]
     public bool Schema { get; init; }
 
     [CommandOption("--semantic")]
     [Description("Validate declaration semantics without accessing datasets or endpoints.")]
     public bool Semantic { get; init; }
+
+    [CommandOption("--schema-revision <REVISION>")]
+    [Description("Select a bundled ODCS schema revision. See 'packata contract schema-revisions'.")]
+    public string? SchemaRevision { get; init; }
+
+    public override ValidationResult Validate()
+    {
+        var validation = base.Validate();
+        if (!validation.Successful || SchemaRevision is null) return validation;
+        if (Semantic && !Schema) return ValidationResult.Error("--schema-revision requires schema validation. Add --schema or omit --semantic.");
+        if (InputFormat == "datapackage") return ValidationResult.Error("--schema-revision is supported only for ODCS descriptors.");
+        return validation;
+    }
 }

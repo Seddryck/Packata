@@ -37,7 +37,7 @@ internal sealed record RelationalDdlCapabilities(bool Tables = true, bool Unique
         CheckKey(dialect, asset.Id, options, diagnostics, (ContractConstraintOptions.PrimaryKey, schema.PrimaryKey.Count > 0, true, "PRIMARY KEY"));
         CheckKey(dialect, asset.Id, options, diagnostics, (ContractConstraintOptions.Unique, HasUnique(schema, options), Unique, "UNIQUE"));
         CheckKey(dialect, asset.Id, options, diagnostics, (ContractConstraintOptions.ForeignKeys,
-            schema.Relationships.Any(r => r.Kind.Equals("foreignKey", StringComparison.OrdinalIgnoreCase)), ForeignKeys, "FOREIGN KEY"));
+            schema.Relationships.Any(r => r.Kind == "foreignKey"), ForeignKeys, "FOREIGN KEY"));
         if (!Checks && options.Constraints.HasFlag(ContractConstraintOptions.Checks)
             && schema.Fields.Any(f => f.Constraints.Any(c => IsCheck(c.Kind))))
         {

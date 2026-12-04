@@ -23,6 +23,8 @@ internal static class ContractCommands
             contract.AddCommand<ValidateCommand>("validate")
                 .WithDescription("Validate an ODCS or Data Package v2 contract.")
                 .WithExample(BranchName, "validate", "contract.yaml", "--output-format", "json");
+            contract.AddCommand<SchemaRevisionsCommand>("schema-revisions")
+                .WithDescription("List bundled official ODCS schema revisions.");
             contract.AddCommand<InspectCommand>("inspect")
                 .WithDescription("Inspect canonical contract metadata, assets, and endpoints.")
                 .WithExample(BranchName, "inspect", "contract.yaml", "--asset", "customers");

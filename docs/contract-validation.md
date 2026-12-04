@@ -45,7 +45,7 @@ numbers and unsupported explicit tags are rejected. JSON input uses JSON syntax.
 
 | Standard | Selection and pinned artifact |
 | --- | --- |
-| ODCS | Requires an explicit `apiVersion: v3.2.0`. Contract `version` is independent. Validation derives its schema from the pinned [official companion schema](https://github.com/bitol-io/open-data-contract-standard/blob/f0bdad95346905d500be5ef4b2c2d9b1d95223b7/schema/odcs-json-schema-v3.2.0.json), Draft 2019-09, with format assertions and Packata's key/value tag preview enabled. |
+| ODCS | Requires an explicit `apiVersion: v3.2.0`. Contract `version` is independent. Validation derives its schema from a bundled official revision, using Draft 2019-09 with format assertions and Packata's key/value tag preview enabled. |
 | Data Package | Defaults to the pinned v2 profile when `$schema` is absent, using Draft 7 and format assertions. Packata embeds the official profile verbatim and applies a validation correction for the string-valued `fieldsMatch` property. [Table Schema specification](https://datapackage.org/standard/table-schema/#fieldsmatch) |
 | Packata Category Tables 1.0.0 | Explicit `$schema: https://raw.githubusercontent.com/Seddryck/Packata/profile-category-tables-v1.0.0/docs/profiles/category-tables/1.0.0/datapackage.json` selects the self-contained Draft 7 compatibility profile. It adds reference objects and category field maps while retaining inline categories and other v2 assertions. See the [complete recipe example]({{ '/datapackage-categories/' | relative_url }}#category-tables-recipe). |
 
@@ -61,6 +61,42 @@ the VS Code validation output. The recipe profile checks descriptor structure;
 semantic checks additionally verify local resource/field bindings, type agreement,
 required and unique codes, unique string labels and label encoding prerequisites.
 Neither layer reads lookup rows or resolves external packages.
+
+### Dated ODCS schema revisions
+
+By default, Packata uses the newest bundled official snapshot for the declared
+`apiVersion`. List the available snapshots and select an exact revision for
+schema-only or combined validation.
+
+```console
+packata contract schema-revisions --output-format json
+packata contract validate contract.odcs.yaml --schema --schema-revision v3.2.0-20260908
+packata contract validate contract.odcs.yaml --schema-revision v3.2.0-20261029
+```
+
+| Bundled revision | Schema assertions |
+| --- | --- |
+| `v3.2.0-20260908` | Initial v3.2.0 release. Measured quality rules select one comparison operator. |
+| `v3.2.0-20261029` | Allows multiple comparison operators on one measured quality rule. Packata evaluates every declared expectation conjunctively. |
+
+The November 17 relationship correction is published on upstream's development
+branch and will be eligible for bundling once distributed on upstream `main`.
+Both bundled snapshots require the exact `foreignKey` relationship type when
+provided. ODCS native parsing and canonical mapping retain custom kinds, and
+DDL generation provisions only `foreignKey`. An omitted type defaults to
+`foreignKey`. [Upstream schema policy and changelog](https://github.com/bitol-io/open-data-contract-standard/blob/dev/schema/README.md)
+
+An explicit revision requires schema validation and an ODCS descriptor with the
+matching `apiVersion`. Unknown revisions fail without fallback or downloads.
+Application callers can enumerate `DescriptorProfiles.OdcsSchemaRevisions` and
+pass `schemaRevision` to `DescriptorValidation.Validate`. VS Code can set
+`packata.validation.schemaRevision` for explicitly selected schema checks. Reports
+include the selected revision, pinned source, checksum and active extensions.
+
+Explicit revision selection uses the official artifact and any explicitly enabled
+RFC profiles. Automatic selection also applies Packata's existing key/value tag
+preview. To reproduce semantic checks and experimental profile behavior, pin the
+Packata version and profile settings used for the run.
 
 ### ODCS key/value tag preview
 

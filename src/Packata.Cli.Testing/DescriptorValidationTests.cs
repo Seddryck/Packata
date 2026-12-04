@@ -162,6 +162,7 @@ public sealed class DescriptorValidationTests
         Assert.That(DescriptorValidation.Validate(root.ToJsonString(), "odcs", ValidationLayers.Semantic).Diagnostics.Any(d => d.Code == "VAL_VERSION"), Is.False);
     }
 
+    [TestCase("odcs-v3.2.0-20261029.json", "015669375144F70D5B961DCFA0FDAAD4A7F6C07E4CEAD34BD57402E5D466762D")]
     [TestCase("odcs-v3.2.0.json", "EDB41F33EC46E84780E99872AB2BD67F074959D2BF3E9C9FC54E61F8982B0D93")]
     [TestCase("datapackage.json", "A9EF0FC168B3402AE7AA7D22BBCB798E0DB6B639E7EE15FF4AA177463CEA7112")]
     public void OfficialArtifacts_ArePinnedVerbatim(string name, string expectedHash)
