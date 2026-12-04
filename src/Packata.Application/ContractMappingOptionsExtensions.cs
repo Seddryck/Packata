@@ -8,6 +8,12 @@ public static class ContractMappingOptionsExtensions
         return options with { Odcs = options.Odcs with { EnableSpatialRfc0048 = true } };
     }
 
+    public static ContractMappingOptions WithImports(this ContractMappingOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return options with { Odcs = options.Odcs with { EnableImportsRfc0032 = true } };
+    }
+
     public static ContractMappingOptions WithUcumUnits(this ContractMappingOptions options, Action<SlaUnitOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(options);

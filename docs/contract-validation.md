@@ -171,6 +171,46 @@ Other SLA metrics keep their existing rules. For example, availability
 takes a percentage, and custom metrics can retain UCUM, ISO 4217 or free-text
 units as metadata even when Packata has no evaluator for the metric.
 
+### Experimental RFC-0032 definition resolution
+
+Use `packata contract resolve source.odcs.yaml --output resolved.odcs.yaml`
+to materialize schema-property `semanticDefinition` links. The command reads
+local relative YAML and JSON files. A fragment such as
+`definitions.odcs.yaml@1.2.0#/schema/sales/properties/total` selects a
+property by stable ID first, then by name. Fragments can traverse nested
+properties and array items. A file without a fragment holds one standalone
+definition. A version pin asserts the file's declared version, ignoring one
+leading `v`. An unpinned reference or `@latest` uses that same local file.
+
+Materialization preserves local attributes and structure. It fills absent
+descriptions, business names, logical types and options, classification,
+critical-data flags, examples, enums, tags, custom properties, and units
+when RFC-0069 is enabled. Collections are copied whole when absent.
+Resolution follows transitive references against the path of each
+referencing file and reports cycles, ambiguous targets and invalid links.
+
+Use `--strict` to block output when any targeted declaration is unresolved.
+Without it, valid partial output retains unresolved links and reports warnings
+to stderr. `--without-provenance` removes only successfully resolved
+`semanticDefinition` links. By default retained relative links are rebased
+when `--output` moves the contract. On stdout, links remain relative to the
+source directory. A `.json` output path emits JSON. Materialization preserves
+native data and metadata. YAML comments and formatting can change when a
+document is rewritten.
+
+The command validates the materialized contract against the selected
+`--schema-revision` and active profiles before writing. It enables the
+experimental imports profile for that operation. Other hosts can set
+`Odcs.EnableImportsRfc0032` or call `WithImports()` and invoke
+`DefinitionResolutionService.ResolveAsync` explicitly. The configuration key
+`mapping.odcs.enableImportsRfc0032` enables the declaration checks and profile
+reporting. Reading, mapping and validation alone never fetch definitions.
+
+The supported subset covers relative files only, with bounded local reads
+and chain depth. Network and registry locators, OSDS document envelopes, and user-created
+symbolic links and junctions are outside this MVP. macOS system aliases for
+`/etc`, `/tmp`, and `/var` are supported when they point to the expected local directories. [RFC-0032 Option C](https://github.com/bitol-io/tsc/blob/main/rfcs/0032-imports.md#option-c--external-definition-references)
+
 ## Semantic checks
 
 This is the implementation matrix for ODCS 3.2.0. “ODCS” refers to declaration

@@ -20,6 +20,7 @@ The existing `packata infer` command remains available.
 | `contract validate` | [Validate](#validate-a-contract) |
 | `contract list` | [List ODCS schema revisions](#list-odcs-schema-revisions) |
 | `contract schema-revisions` | [Show ODCS schema provenance](#show-odcs-schema-provenance) |
+| `contract resolve` | [Resolve property definitions](#resolve-odcs-property-definitions) |
 | `contract inspect` | [Inspect](#inspect-the-canonical-contract) |
 | `contract diff` | [Factual differences](#compare-two-contract-versions) |
 | `contract compare` | [Consumer compatibility](#assess-consumer-compatibility) |
@@ -413,6 +414,27 @@ without reading a descriptor. The JSON result also includes source provenance.
 ```console
 packata contract schema-revisions --output-format json
 packata contract validate contract.odcs.yaml --schema --schema-revision v3.2.0-20260908
+```
+
+<!-- cli:contract resolve -->
+## Resolve ODCS property definitions
+
+`packata contract resolve <SOURCE> [OPTIONS]`
+
+| Option / alias | Values / default | Meaning |
+| --- | --- | --- |
+| `--input-format <FORMAT>` | `auto`, `odcs`; `auto` | Select or detect an ODCS source |
+| `--output <PATH>`, `-o <PATH>` | Stdout when omitted | Write a new YAML or JSON file |
+| `--strict` | Off | Block output if a targeted link cannot be resolved |
+| `--without-provenance` | Off | Remove only successfully resolved definition links |
+| `--schema-revision <REVISION>` | Latest bundled revision for the contract’s API version | Validate output against an exact ODCS snapshot |
+
+The source must be a local ODCS contract. The experimental resolver materializes
+local property definitions and preserves authored values. Unresolved links are
+retained with warnings unless strict mode is selected. [Descriptor validation]({{ '/standards/validation/' | relative_url }}#experimental-rfc-0032-definition-resolution)
+
+```console
+packata contract resolve source.odcs.yaml --output resolved.odcs.yaml --strict
 ```
 
 <!-- cli:contract inspect -->

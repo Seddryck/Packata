@@ -50,6 +50,10 @@ public sealed record OdcsMappingOptions
     /// <value>True to accept unambiguous aliases when the units profile is enabled.</value>
     public bool AllowLegacySlaUnits { get; init; }
 
+    /// <summary>Enables the experimental RFC-0032 definition resolution capability.</summary>
+    /// <value>True to enable declaration checks and allow explicit resolution.</value>
+    public bool EnableImportsRfc0032 { get; init; }
+
     public OdcsFieldBindings Field { get; init; } = new();
 
     public OdcsServerBindings Server { get; init; } = new();

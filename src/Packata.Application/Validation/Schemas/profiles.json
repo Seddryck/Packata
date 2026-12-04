@@ -29,5 +29,11 @@
     "format": "odcs",
     "file": "odcs-units-rfc0069.json",
     "dialect": "draft2019-09"
+  },
+  {
+    "id": "odcs-imports-rfc0032",
+    "uri": "https://seddryck.github.io/Packata/profiles/odcs-imports-rfc0032/1.0",
+    "label": "Packata ODCS imports RFC-0032 proposal profile",
+    "format": "odcs"
   }
 ]
