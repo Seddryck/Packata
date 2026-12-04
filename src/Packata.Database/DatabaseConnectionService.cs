@@ -2,8 +2,12 @@ using System.Data;
 using System.Data.Common;
 using DubUrl;
 using DubUrl.Application;
+using DubUrl.Authentication;
+using DubUrl.Authentication.SqlServer;
 using DubUrl.Core.ProviderPacks;
 using DubUrl.Mapping;
+using DubUrl.Parsing;
+using Microsoft.Data.SqlClient;
 using Packata.Core.Contracts;
 
 namespace Packata.Database;
@@ -29,6 +33,11 @@ public sealed record DatabaseConnectionSession(IDbConnection Connection, Func<st
 public sealed record DatabaseRuntimeOptions(string? Username = null, string? Password = null,
     IReadOnlyDictionary<string, string>? Options = null)
 {
+    internal ConnectionAuthentication? SqlServerTokenAuthentication { get; private init; }
+
+    public static DatabaseRuntimeOptions ForSqlServerToken(ISqlServerTokenSource source)
+        => new() { SqlServerTokenAuthentication = SqlServerAuthentication.TokenCallback(source) };
+
     public override string ToString() => "Database runtime configuration (redacted)";
 }
 
@@ -142,8 +151,80 @@ public sealed class DubUrlConnectionService : IDatabaseConnectionService, IConne
     public ConnectionUrl Resolve(ConnectionLocation location, DatabaseRuntimeOptions? options = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return new ConnectionUrl(DatabaseEndpointResolver.BuildConnectionUrl(location, options), Volatile.Read(ref _snapshot).Registry);
+        return CreateConnectionUrl(DatabaseEndpointResolver.BuildConnectionUrl(location, options), options);
     }
+
+    public async ValueTask<ConnectionUrl> ResolveAsync(DataEndpoint endpoint, CancellationToken cancellationToken = default)
+        => (await ResolveEndpointAsync(endpoint, cancellationToken).ConfigureAwait(false)).Url;
+
+    private async ValueTask<(ConnectionUrl Url, bool TokenAuthentication)> ResolveEndpointAsync(
+        DataEndpoint endpoint, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (endpoint.Location is not ConnectionLocation location)
+            throw new ArgumentException("A database endpoint requires a connection location.", nameof(endpoint));
+
+        var runtime = _runtime?.Invoke(endpoint);
+        var url = DatabaseEndpointResolver.BuildConnectionUrl(location, runtime);
+        var scheme = new Uri(url).Scheme;
+        var resolvedScheme = await EnsureAvailableAsync(scheme, cancellationToken).ConfigureAwait(false);
+        if (!Same(scheme, resolvedScheme)) url = resolvedScheme + url[url.IndexOf("://", StringComparison.Ordinal)..];
+        return (CreateConnectionUrl(url, runtime), runtime?.SqlServerTokenAuthentication is not null);
+    }
+
+    private ConnectionUrl CreateConnectionUrl(string url, DatabaseRuntimeOptions? options)
+    {
+        var registry = Volatile.Read(ref _snapshot).Registry;
+        var connection = new ConnectionUrl(url, registry);
+        if (options?.SqlServerTokenAuthentication is not { } authentication) return connection;
+
+        if (connection.ProviderName != "Microsoft.Data.SqlClient")
+        {
+            throw new DatabaseConnectionException("database-token-connector",
+                "Access token files require the native SQL Server SqlClient connector.");
+        }
+
+        connection = new ConnectionUrl(url, new SqlClientTokenRegistry(registry)).WithAuthentication(authentication);
+        try { connection.ValidateAuthentication(); }
+        catch (ConnectionAuthenticationException error) { throw TokenAuthenticationFailure(error); }
+        return connection;
+    }
+
+    // The connector owns URL mapping and discovery. SqlClient's typed callback needs the
+    // same driver assembly instance as DubUrl.Authentication.SqlServer.
+    private sealed class SqlClientTokenRegistry(ISchemeRegistry registry) : ISchemeRegistry
+    {
+        public ResolvedConnection Resolve(ConnectionUri uri)
+            => registry.Resolve(uri) with { ProviderFactory = SqlClientFactory.Instance };
+
+        public bool TryResolve(ConnectionUri uri, out ResolvedConnection? connection, out ConnectionResolutionDiagnostic? diagnostic)
+        {
+            if (!registry.TryResolve(uri, out connection, out diagnostic) || connection is null) return false;
+            connection = connection with { ProviderFactory = SqlClientFactory.Instance };
+            return true;
+        }
+
+        public IMapper GetMapper(string alias) => registry.GetMapper(alias);
+        public IMapper GetMapper(SchemeKey scheme) => registry.GetMapper(scheme);
+        public DbProviderFactory GetProviderFactory(SchemeKey scheme) => SqlClientFactory.Instance;
+        public bool TryGetCapability<TCapability>(SchemeKey scheme, out TCapability? capability)
+            where TCapability : class
+            => registry.TryGetCapability(scheme, out capability);
+        public bool CanHandle(string scheme) => registry.CanHandle(scheme);
+    }
+
+    public static DatabaseConnectionException TokenAuthenticationFailure(ConnectionAuthenticationException error)
+        => error.Code switch
+        {
+            AuthenticationDiagnosticCodes.CredentialConflict => new("database-token-conflict",
+                "Access token file authentication conflicts with credentials or authentication settings in the effective database URL."),
+            AuthenticationDiagnosticCodes.UnsupportedAuthentication => new("database-token-connector",
+                "Access token files require the native SQL Server SqlClient connector."),
+            _ => new("database-token-failed", error.Data[FileTokenSource.FailureDetailKey] as string
+                ?? "SQL Server token authentication failed. Check the access token file, server connectivity and permissions.")
+        };
 
     public DatabaseConnectorAvailability Inspect(string scheme)
     {
@@ -241,28 +322,37 @@ public sealed class DubUrlConnectionService : IDatabaseConnectionService, IConne
         ArgumentNullException.ThrowIfNull(endpoint);
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        if (endpoint.Location is not ConnectionLocation location)
+        if (endpoint.Location is not ConnectionLocation)
             throw new ArgumentException("A database endpoint requires a connection location.", nameof(endpoint));
         IDbConnection? connection = null;
         try
         {
-            var url = DatabaseEndpointResolver.BuildConnectionUrl(location, _runtime?.Invoke(endpoint));
-            var scheme = new Uri(url).Scheme;
-            var resolvedScheme = await EnsureAvailableAsync(scheme, cancellationToken).ConfigureAwait(false);
-            if (!Same(scheme, resolvedScheme)) url = resolvedScheme + url[url.IndexOf("://", StringComparison.Ordinal)..];
-            var connectionUrl = new ConnectionUrl(url, Volatile.Read(ref _snapshot).Registry);
+            var (connectionUrl, tokenAuthentication) = await ResolveEndpointAsync(endpoint, cancellationToken).ConfigureAwait(false);
             var dialect = connectionUrl.Dialect;
-            connection = connectionUrl.Connect();
-            if (connection is DbConnection asyncConnection)
+            if (tokenAuthentication)
             {
-                await asyncConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                connection = await connectionUrl.OpenAsync(cancellationToken).ConfigureAwait(false);
             }
-            else { cancellationToken.ThrowIfCancellationRequested(); connection.Open(); }
+            else
+            {
+                connection = connectionUrl.Connect();
+                if (connection is DbConnection asyncConnection)
+                {
+                    await asyncConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                }
+                else { cancellationToken.ThrowIfCancellationRequested(); connection.Open(); }
+            }
             cancellationToken.ThrowIfCancellationRequested();
             return new(connection, value => DatabaseIdentifierRenderer.Render(dialect, value));
         }
         catch (OperationCanceledException) { connection?.Dispose(); throw; }
         catch (ProviderRegistrationException) { connection?.Dispose(); throw; }
+        catch (ConnectionAuthenticationException error)
+        {
+            connection?.Dispose();
+            var failure = TokenAuthenticationFailure(error);
+            throw new DatabaseConnectionException(failure.Code, failure.Message) { EndpointId = endpoint.Id };
+        }
         catch (DatabaseConnectionException error)
         {
             connection?.Dispose();

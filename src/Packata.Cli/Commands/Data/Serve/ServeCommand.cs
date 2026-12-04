@@ -23,11 +23,12 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
             var binding = settings.Binding ?? throw new ArgumentException("An explicit source binding is required.");
             var selections = settings.Assets.Select(id => new ServedAsset(contract, id, binding)).ToArray();
             CliDatabase.ResolveOverrides(contract.Endpoints, settings.ConnectionEnvironment);
+            var tokenOverrides = CliDatabase.ResolveTokenOverrides(contract.Endpoints, settings.AccessTokenFileEnvironment);
             CliDatabase.ParsePairs(settings.Connectors, "--connector");
             var root = source.BaseUri.IsFile ? source.BaseUri.LocalPath : string.Empty;
             using var database = selections.Any(asset => asset.Request.Endpoint.Kind == EndpointKind.Database)
                 ? new CliDatabase(new CliConfiguration(), root,
-                    contract.Endpoints, settings.Connectors, settings.ConnectionEnvironment) : null;
+                    contract.Endpoints, settings.Connectors, settings.ConnectionEnvironment, tokenOverrides: tokenOverrides) : null;
             var streams = source.Archive is null ? null
                 : new PreviewService.ArchiveStreamResolver(source.Archive, source.ArchiveDescriptor
                     ?? throw new InvalidOperationException("Missing archive descriptor."));

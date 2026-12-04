@@ -74,6 +74,7 @@ queries, fragments and user information. Native `s3://` and Azure schemes are un
 | `--no-dialect-inference` | Off | Use contract dialect hints without inferring a CSV dialect; ignored for databases |
 | `--connector <SCHEME=ID>` | Repeatable; persisted preferences otherwise | Invocation-only connector preference |
 | `--connection-env <ENDPOINT=VARIABLE>` | Repeatable; no override by default | Runtime database URL from a named environment variable; not persisted |
+| `--access-token-file-env <ENDPOINT=VARIABLE>` | Repeatable; no override by default | SQL Server Entra credential file path from a named environment variable |
 
 CSV sampling and dialect options do not affect database discovery, but their supplied values
 still have to pass syntax and value validation.

@@ -17,13 +17,14 @@ internal sealed class PreviewCommand : AsyncCommand<PreviewSettings>
             foreach (var diagnostic in mapped.Diagnostics) CommandOutput.Diagnostic(diagnostic);
             if (!mapped.IsSuccessful) return ExitCodes.InvalidDocument;
             CliDatabase.ResolveOverrides(mapped.Value!.Endpoints, settings.ConnectionEnvironment);
+            var tokenOverrides = CliDatabase.ResolveTokenOverrides(mapped.Value.Endpoints, settings.AccessTokenFileEnvironment);
             CliDatabase.ParsePairs(settings.Connectors, "--connector");
             var asset = ContractSelection.Asset(mapped.Value!, settings.Asset);
             var request = PreviewService.Request(mapped.Value!, asset);
             endpoint = request.Endpoint;
             using var database = endpoint.Kind == EndpointKind.Database
                 ? new CliDatabase(new CliConfiguration(), source.BaseUri.IsFile ? source.BaseUri.LocalPath : string.Empty,
-                    mapped.Value!.Endpoints, settings.Connectors, settings.ConnectionEnvironment) : null;
+                    mapped.Value!.Endpoints, settings.Connectors, settings.ConnectionEnvironment, tokenOverrides: tokenOverrides) : null;
             var streams = source.Archive is null ? null
                 : new PreviewService.ArchiveStreamResolver(source.Archive, source.ArchiveDescriptor!);
             var factory = database?.CreateReaders(source.BaseUri, settings.DecodeCategories,
@@ -57,6 +58,8 @@ internal sealed class PreviewCommand : AsyncCommand<PreviewSettings>
             CategoryTableDecodingException category => diagnostic with { Message = category.Message },
             ReaderProviderUnavailableException unavailable => diagnostic with
             { Message = $"{diagnostic.Message} Required package: {unavailable.SuggestedPackage}; registration: {unavailable.RegistrationMethod}." },
+            Packata.Database.DatabaseConnectionException connector when connector.Code.StartsWith("database-token-", StringComparison.Ordinal)
+                => diagnostic with { Code = connector.Code, Message = connector.Message },
             Packata.Database.DatabaseConnectionException connector => diagnostic with
             { Code = connector.Code, Message = connector.Message + " Check 'packata connector list' and 'packata config list'." },
             CliException configuration => diagnostic with { Message = configuration.Message },

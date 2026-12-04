@@ -19,7 +19,8 @@ public static class DatabaseEndpointResolver
             throw new ArgumentException("Runtime credentials require both username and password.", nameof(runtime));
 
         var options = ParseOptions(uri);
-        if (runtime is null) return url;
+        if (runtime is null || (runtime.SqlServerTokenAuthentication is not null
+            && runtime.Username is null && runtime.Options is null)) return url;
         ApplyRuntimeOptions(options, runtime);
         return RenderUrl(uri, runtime, options);
     }

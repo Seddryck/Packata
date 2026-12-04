@@ -12,7 +12,8 @@ internal static class JsonSchemaInferenceCommand
     public static async Task<int> RunAsync(InferSettings settings, IReadOnlyList<string> arguments, CancellationToken token)
     {
         if (InferenceService.Options(settings, arguments).SuppliedOptions != InferenceOptions.None
-            || settings.ConnectionEnvironment.Length > 0 || settings.Connectors.Length > 0
+            || settings.ConnectionEnvironment.Length > 0 || settings.AccessTokenFileEnvironment.Length > 0
+            || settings.Connectors.Length > 0
             || arguments.Any(argument => argument == "--staging-maximum-bytes"
                 || argument.StartsWith("--staging-maximum-bytes=", StringComparison.Ordinal)))
             throw new NotSupportedException("Sampling, staging, and database options do not apply to JSON Schema inference.");
