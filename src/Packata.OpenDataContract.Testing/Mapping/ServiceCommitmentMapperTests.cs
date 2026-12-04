@@ -37,6 +37,44 @@ public class ServiceCommitmentMapperTests
         });
     }
 
+    [TestCase("s", 1, 0)]
+    [TestCase("min", 60, 0)]
+    [TestCase("h", 3600, 0)]
+    [TestCase("d", 86400, 0)]
+    [TestCase("wk", 604800, 0)]
+    [TestCase("mo", 0, 1)]
+    [TestCase("a", 0, 12)]
+    public void ProfileMapsAllStandardCodes(string code, int seconds, int months)
+    {
+        var result = new OpenDataContractMapper(new() { EnableUcumUnits = true })
+            .Map(new DataContract { Id = "test", SlaProperties = [Property("retention", 1, code)] });
+        Assert.That(result.Diagnostics, Is.Empty);
+        Assert.That(result.RequireValue().Sla!.Retention.Single().Duration, Is.EqualTo(new ContractDuration(months, TimeSpan.FromSeconds(seconds))));
+    }
+
+    [TestCase("hours", "h", 1000)]
+    [TestCase("week", "wk", 1000)]
+    [TestCase("years", "a", 1000)]
+    [TestCase("millisecond", "s", 1)]
+    public void LegacyRoundTripAndExplicitNormalization(string alias, string standard, int expectedThousandths)
+    {
+        var source = new DataContract { Id = "test", SlaProperties = [Property("retention", 1, alias)] };
+        var legacy = new OdcsMappingOptions { EnableUcumUnits = true, AllowLegacySlaUnits = true };
+        var commitment = source.ToCanonicalContract(legacy).RequireValue().Sla!.Retention.Single();
+        var original = commitment.ToOdcsDurationProperty("retention");
+        var normalized = commitment.ToOdcsDurationProperty("retention", normalizeUnit: true);
+        Assert.That(original.Unit, Is.EqualTo(alias));
+        Assert.That(source.SlaProperties[0].Unit, Is.EqualTo(alias));
+        Assert.That(normalized.Unit, Is.EqualTo(standard));
+        Assert.That(normalized.Value, Is.EqualTo(expectedThousandths / 1000m));
+        Assert.That((commitment with { DeclaredDuration = null }).ToOdcsDurationProperty("retention").Unit, Is.EqualTo(standard));
+        Assert.That(Map(normalized).Value?.Sla?.Retention.SingleOrDefault()?.Duration,
+            Is.EqualTo(standard is "wk" or "a" ? (ContractDuration?)null : commitment.Duration));
+        var strict = new OpenDataContractMapper(new() { EnableUcumUnits = true }).Map(source);
+        Assert.That(strict.Diagnostics.Single().Code, Is.EqualTo("ODCS_SLA_UNIT"));
+        Assert.That(strict.Value!.Sla, Is.Null);
+    }
+
     [Test]
     public void Calendar_years_normalize_to_months_without_assuming_a_day_count()
     {

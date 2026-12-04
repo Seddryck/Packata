@@ -16,6 +16,26 @@ public static class CanonicalMappingExtensions
         return new(properties, diagnostics);
     }
 
+    /// <summary>Projects a duration commitment into an ODCS duration property.</summary>
+    /// <remarks>Retains the mapped declaration when it still describes the duration. Otherwise uses RFC-0069 codes.</remarks>
+    public static ServiceLevelAgreementProperty ToOdcsDurationProperty(this DurationCommitment commitment, string property,
+        bool normalizeUnit = false)
+    {
+        ArgumentNullException.ThrowIfNull(commitment);
+        if (!ServiceCommitmentMapper.IsDuration(property)) throw new ArgumentException("An ODCS duration property is required.", nameof(property));
+        var declaration = !normalizeUnit && SlaDurationUnits.Matches(commitment.DeclaredDuration, commitment.Duration)
+            ? commitment.DeclaredDuration! : SlaDurationUnits.StandardDeclaration(commitment.Duration);
+        return new()
+        {
+            Property = property,
+            Value = declaration.Value,
+            Unit = declaration.Unit,
+            Description = commitment.Description,
+            Element = commitment.Elements.Count == 0 ? null : string.Join(", ", commitment.Elements.Select(item =>
+                item.Field is null ? item.Dataset : $"{item.Dataset}.{item.Field}"))
+        };
+    }
+
     public static MappingResult<Packata.Core.Contracts.DataContract> ToCanonicalContract(this Native source)
     {
         ArgumentNullException.ThrowIfNull(source);

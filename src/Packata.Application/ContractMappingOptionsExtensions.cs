@@ -8,9 +8,30 @@ public static class ContractMappingOptionsExtensions
         return options with { Odcs = options.Odcs with { EnableSpatialRfc0048 = true } };
     }
 
-    public static ContractMappingOptions WithUcumUnits(this ContractMappingOptions options)
+    public static ContractMappingOptions WithUcumUnits(this ContractMappingOptions options, Action<SlaUnitOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return options with { Odcs = options.Odcs with { EnableUcumUnits = true } };
+        var sla = new SlaUnitOptions();
+        configure?.Invoke(sla);
+        return options with
+        {
+            Odcs = options.Odcs with
+            {
+                EnableUcumUnits = true,
+                AllowLegacySlaUnits = options.Odcs.AllowLegacySlaUnits || sla.LegacyUnitsAllowed
+            }
+        };
+    }
+}
+
+/// <summary>Configures SLA duration units within the RFC-0069 profile.</summary>
+public sealed class SlaUnitOptions
+{
+    internal bool LegacyUnitsAllowed { get; private set; }
+
+    public SlaUnitOptions AllowLegacyUnits()
+    {
+        LegacyUnitsAllowed = true;
+        return this;
     }
 }

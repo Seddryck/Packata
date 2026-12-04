@@ -85,6 +85,20 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
         Governance();
         Metadata(root, "$");
         Objects(root, "slaProperties", "$");
+        if (options.EnableUcumUnits) ValidateSlaUnits(root, findings, ValidationLayers.Semantic, options.AllowLegacySlaUnits);
+    }
+
+    internal static void ValidateSlaUnits(JsonObject root, List<ValidationFinding> findings, ValidationLayers layer, bool allowLegacy)
+    {
+        if (root["slaProperties"] is not JsonArray declarations) return;
+        for (var index = 0; index < declarations.Count; index++)
+        {
+            if (declarations[index] is not JsonObject declaration || !ServiceCommitmentMapper.IsDuration(Text(declaration["property"]))
+                || !declaration.ContainsKey("unit")) continue;
+            var issue = Text(declaration["unit"]) is { } unit ? SlaDurationUnits.Issue(unit, allowLegacy) : "A duration unit must be a string.";
+            if (issue is not null)
+                findings.Add(new(layer, "ODCS_SLA_UNIT", MappingSeverity.Error, At("$/slaProperties", index, "unit"), issue));
+        }
     }
 
     private void Servers()

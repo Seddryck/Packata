@@ -113,6 +113,29 @@ existing `profile` identity is preserved for a single extension.
 `officialSchemaValid` reports the unmodified ODCS JSON Schema result, while
 the schema layer reports the configured profile's result.
 
+### SLA duration units with RFC-0069
+
+The experimental units profile also checks durations for freshness, latency,
+frequency and retention. Use the case-sensitive codes `s`, `min`, `h`, `d`,
+`wk`, `mo` and `a`. Months and years use calendar arithmetic in the
+evaluation time zone. The schema still permits omitted units, while mapping
+and semantic validation require a unit to normalize a duration.
+
+During migration, use
+`WithUcumUnits(sla => sla.AllowLegacyUnits())`, set
+`Odcs.AllowLegacySlaUnits = true`, or configure
+`mapping.odcs.allowLegacySlaUnits`. With the profile enabled, these settings
+accept unambiguous legacy aliases such as `hours`, `week` and `yr`.
+The ambiguous `m` still requires an explicit `min` or `mo`. The report
+includes the effective legacy setting as `allowLegacySlaUnits`.
+Native declarations retain their original tokens. When projecting canonical
+durations with `ToOdcsDurationProperty`, synthesized or explicitly normalized
+declarations use standard codes.
+
+Other SLA metrics keep their existing rules. For example, availability
+takes a percentage, and custom metrics can retain UCUM, ISO 4217 or free-text
+units as metadata even when Packata has no evaluator for the metric.
+
 ## Semantic checks
 
 This is the implementation matrix for ODCS 3.2.0. “ODCS” refers to declaration

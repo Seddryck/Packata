@@ -1,4 +1,6 @@
 using Packata.Core;
+using YamlDotNet.Core;
+using YamlDotNet.Serialization;
 
 namespace Packata.OpenDataContract;
 
@@ -20,6 +22,7 @@ public class ServiceLevelAgreementProperty
     public object? ValueExt { get; set; }
 
     [Label("Unit")]
+    [YamlMember(ScalarStyle = ScalarStyle.DoubleQuoted)]
     public string? Unit { get; set; }
 
     [Label("Element")]
