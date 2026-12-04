@@ -20,15 +20,15 @@
     "uri": "https://seddryck.github.io/Packata/profiles/odcs-spatial-rfc0048/1.0",
     "label": "Packata ODCS spatial RFC-0048 proposal profile",
     "format": "odcs",
-    "file": "odcs-v3.2.0.json",
+    "file": "odcs-v3.2.0-20261117.json",
     "dialect": "draft2019-09"
   },
   {
     "id": "odcs",
-    "uri": "https://raw.githubusercontent.com/bitol-io/open-data-contract-standard/a8632613269c53f5f6b08f37951ee9d8c85ea87b/schema/odcs-json-schema-v3.2.0-20261029.json",
+    "uri": "https://raw.githubusercontent.com/bitol-io/open-data-contract-standard/7c7597ee04ec58f67ea4a9cbcddab2043ff7d01f/schema/odcs-json-schema-v3.2.0-20261117.json",
     "label": "ODCS v3.2.0 with Packata key/value tag preview",
     "format": "odcs",
-    "file": "odcs-v3.2.0.json",
+    "file": "odcs-v3.2.0-20261117.json",
     "dialect": "draft2019-09"
   }
 ]

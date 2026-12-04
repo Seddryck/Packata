@@ -121,6 +121,21 @@ public sealed class DescriptorValidationTests
         Assert.That(result.Valid, Is.EqualTo(valid), string.Join(";", result.Diagnostics));
     }
 
+    [TestCase(null)]
+    [TestCase("custom")]
+    public void Relationships_AcceptDefaultAndCustomTypes(string? type)
+    {
+        var root = JsonNode.Parse(Minimal)!;
+        var relationship = new JsonObject { ["to"] = "users.id" };
+        if (type is not null)
+            relationship["type"] = type;
+        root["schema"]![0]!["properties"]![0]!["relationships"] = new JsonArray(relationship);
+
+        var result = DescriptorValidation.Validate(root.ToJsonString());
+
+        Assert.That(result.Valid, Is.True, string.Join("; ", result.Diagnostics));
+    }
+
     [Test]
     public void CompositeReferenceLengthAndTypes_AreChecked()
     {
@@ -174,7 +189,10 @@ public sealed class DescriptorValidationTests
         Assert.That(DescriptorValidation.Validate(root.ToJsonString(), "odcs", ValidationLayers.Semantic).Diagnostics.Any(d => d.Code == "VAL_VERSION"), Is.False);
     }
 
-    [TestCase("odcs-v3.2.0.json", "015669375144F70D5B961DCFA0FDAAD4A7F6C07E4CEAD34BD57402E5D466762D")]
+    [TestCase("odcs-v3.2.0-20260828.json", "4B530540C9182DB45AD879867D9C83A92FEEFC7C2D911B4B56338B0328070D7C")]
+    [TestCase("odcs-v3.2.0-20260908.json", "EDB41F33EC46E84780E99872AB2BD67F074959D2BF3E9C9FC54E61F8982B0D93")]
+    [TestCase("odcs-v3.2.0-20261029.json", "015669375144F70D5B961DCFA0FDAAD4A7F6C07E4CEAD34BD57402E5D466762D")]
+    [TestCase("odcs-v3.2.0-20261117.json", "16EBAF8E8E295ED82044D11305396DBF8E09F04CE2FD3F57A8FE2D54BECBA601")]
     [TestCase("datapackage.json", "A9EF0FC168B3402AE7AA7D22BBCB798E0DB6B639E7EE15FF4AA177463CEA7112")]
     public void OfficialArtifacts_ArePinnedVerbatim(string name, string expectedHash)
     {

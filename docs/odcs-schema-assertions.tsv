@@ -851,7 +851,6 @@ schemaPath	keyword	constraint
 /$defs/RelationshipBase/properties	properties	(subschema; see pinned artifact)
 /$defs/RelationshipBase/properties/id/type	type	"string"
 /$defs/RelationshipBase/properties/type/type	type	"string"
-/$defs/RelationshipBase/properties/type/enum	enum	["foreignKey"]
 /$defs/RelationshipBase/properties/from/oneOf	oneOf	(subschema; see pinned artifact)
 /$defs/RelationshipBase/properties/from/oneOf/0/anyOf	anyOf	(subschema; see pinned artifact)
 /$defs/RelationshipBase/properties/from/oneOf/0/anyOf/0/$ref	$ref	"#/$defs/ShorthandReference"
