@@ -17,8 +17,8 @@ public class ResourceValidator : IValidator<Resource>
 
     protected internal virtual bool IsSinglePropertySet(Resource resource, out Exception? exception)
     {
-        exception = (resource.Paths.Count > 0 && resource.Data is not null)
-                    || (resource.Paths.Count == 0 && resource.Data is null)
+        exception = (resource.Paths.Count > 0 && resource.HasData)
+                    || (resource.Paths.Count == 0 && !resource.HasData)
             ? new InvalidOperationException($"Properties 'path' and 'data' cannot be simultaneously set. At least one of them must be null.")
             : null;
         return exception is null;

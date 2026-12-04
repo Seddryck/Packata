@@ -3,6 +3,7 @@ using Packata.Core.Contracts;
 using Packata.Core.Storage;
 using Packata.DataPackage.Mapping;
 using Packata.DataPackage.Serialization;
+using Packata.DataPackage.Serialization.Json;
 using Packata.DataPackage.Validation;
 using Packata.OpenDataContract.Mapping;
 using YamlDotNet.RepresentationModel;
@@ -16,8 +17,40 @@ public sealed record ContractDocument(object NativeDocument, YamlMappingNode Roo
     public ContractMappingOptions MappingOptions { get; init; } = ContractMappingOptions.Default;
     public string Format => NativeDocument is Packata.DataPackage.DataPackage ? "datapackage" : "odcs";
 
+    private readonly YamlMappingNode _root = Root;
+    private readonly Lazy<YamlMappingNode>? _fullRoot;
+
+    public YamlMappingNode Root
+    {
+        get => _fullRoot?.Value ?? _root;
+        init
+        {
+            _root = value;
+            _fullRoot = null;
+        }
+    }
+
+    private ContractDocument(object nativeDocument, YamlMappingNode metadata, string originalText)
+        : this(nativeDocument, metadata)
+        => _fullRoot = new(() => ParseRoot(originalText));
+
     public static ContractDocument Parse(string text, string format = "auto", Uri? baseUri = null)
-        => Parse(ContractSyntax.Parse(text), format, baseUri);
+    {
+        if (format == "odcs" || !text.TrimStart().StartsWith('{'))
+            return Parse(ContractSyntax.Parse(text), format, baseUri);
+
+        var descriptor = JsonDescriptor.Parse(text);
+        var metadata = ParseRoot(descriptor.Metadata);
+        if (DescriptorFormat.Identify(metadata, format) == "odcs")
+            return Parse(ContractSyntax.Parse(text), format, baseUri);
+
+        using var context = new DescriptorContainer(baseUri ?? new Uri(Path.GetFullPath(".") + Path.DirectorySeparatorChar));
+        var native = new Packata.DataPackage.DataPackageFactory().LoadFromJson(descriptor, context);
+        var document = descriptor.Payloads.Count == 0
+            ? new ContractDocument(native, metadata)
+            : new ContractDocument(native, metadata, text);
+        return document with { BaseUri = context.BaseUri };
+    }
 
     public static ContractDocument Parse(ContractSyntax syntax, string format = "auto", Uri? baseUri = null)
     {

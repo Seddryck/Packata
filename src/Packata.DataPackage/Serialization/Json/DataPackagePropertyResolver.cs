@@ -15,10 +15,11 @@ internal class DataPackagePropertyResolver : DefaultContractResolver
     private Dictionary<string, JsonConverter> Converters { get; } = [];
     private Func<string, string> PropertyNameResolver { get; }
 
-    public DataPackagePropertyResolver(IDocumentContainer container, IStorageProvider provider)
+    public DataPackagePropertyResolver(IDocumentContainer container, IStorageProvider provider,
+        IReadOnlyList<Packata.Core.Contracts.DeferredInlineJson> payloads)
     {
         ArgumentNullException.ThrowIfNull(container);
-        Converters.Add("resources", new ResourcesConverter(container.BaseUri?.ToString() ?? string.Empty));
+        Converters.Add("resources", new ResourcesConverter(container.BaseUri?.ToString() ?? string.Empty, payloads));
         Converters.Add("path", new PathConverter(new PathFactory(container, provider)));
         Converters.Add("fields", new FieldConverter());
         Converters.Add("missingValues", new MissingValuesConverter());
