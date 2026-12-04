@@ -37,6 +37,9 @@ public sealed record DescriptorValidationReport(IReadOnlyList<LayerValidation> L
     /// </value>
     public ContractSyntax? Syntax { get; init; }
     public string? Format { get; init; }
+    public DescriptorProfile? BaseProfile { get; init; }
+    public IReadOnlyList<DescriptorProfile> Extensions { get; init; } = [];
+    public bool? OfficialSchemaValid { get; init; }
     public IReadOnlyList<SyntaxDiagnostic> SyntaxDiagnostics { get; init; } = [];
 
     public bool Valid => Layers.Count > 0 && Layers.All(layer => layer.State == ValidationState.Passed
@@ -103,10 +106,11 @@ public static class DescriptorValidation
         var results = new List<LayerValidation>();
         var odcs = DescriptorFormat.Identify(syntax.Root, format) == "odcs";
         var revisionIssue = RevisionIssue(schemaRevision, odcs, selected.Contains(ValidationLayers.Schema));
-        var profile = revisionIssue is null
-            ? DescriptorProfiles.Select(root, odcs, mappingOptions.Odcs.EnableSpatialRfc0048, schemaRevision)
-            : null;
-        var selectionIssue = revisionIssue ?? SelectionIssue(root, format, odcs, profile);
+        var profile = revisionIssue is null ? DescriptorProfiles.Select(root, odcs, schemaRevision) : null;
+        var extensions = odcs ? DescriptorProfiles.SelectExtensions(mappingOptions.Odcs) : [];
+        var effective = profile is null ? null : DescriptorProfiles.EffectiveProfile(profile, extensions);
+        bool? officialSchemaValid = null;
+        var selectionIssue = SelectionIssue(root, format, odcs, profile);
         foreach (var layer in selected)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -129,10 +133,17 @@ public static class DescriptorValidation
                 continue;
             }
             var start = findings.Count;
-            EvaluateLayer(layer, root, syntax, format, profile ?? throw new InvalidOperationException("Profile selection failed."), baseUri, findings, mappingOptions);
+            var chosen = effective ?? throw new InvalidOperationException("Profile selection failed.");
+            if (layer == ValidationLayers.Schema && profile?.SchemaRevision is { } revision)
+                officialSchemaValid = DescriptorProfiles.OfficialOdcsSchema(revision).Evaluate(JsonSerializer.SerializeToElement(root),
+                    new EvaluationOptions { RequireFormatValidation = true }).IsValid;
+            EvaluateLayer(layer, root, syntax, format, chosen, extensions, baseUri, findings, mappingOptions);
             results.Add(Outcome(layer, findings.Skip(start).ToArray()));
         }
-        return new(results.AsReadOnly(), findings.Distinct().ToArray(), profile);
+        return new(results.AsReadOnly(), findings.Distinct().ToArray(), effective)
+        {
+            BaseProfile = profile, Extensions = extensions, OfficialSchemaValid = officialSchemaValid
+        };
     }
 
     private static LayerValidation Outcome(ValidationLayers layer, ValidationFinding[] current)
@@ -163,18 +174,19 @@ public static class DescriptorValidation
     }
 
     private static void EvaluateLayer(ValidationLayers layer, JsonObject root, ContractSyntax syntax, string format,
-        DescriptorProfile profile, Uri? baseUri, List<ValidationFinding> findings, ContractMappingOptions mappingOptions)
+        DescriptorProfile profile, IReadOnlyList<DescriptorProfile> extensions, Uri? baseUri, List<ValidationFinding> findings,
+        ContractMappingOptions mappingOptions)
     {
         if (layer == ValidationLayers.Schema)
         {
-            var schema = DescriptorProfiles.Schema(profile);
+            var schema = DescriptorProfiles.Schema(profile, extensions);
             var instance = JsonSerializer.SerializeToElement(root);
             var evaluation = schema.Evaluate(instance,
                 new EvaluationOptions { OutputFormat = OutputFormat.Hierarchical, RequireFormatValidation = true });
             findings.AddRange(SchemaDiagnostics.Project(schema, evaluation, instance, profile));
             return;
         }
-        if (profile.Format == "odcs") OdcsSemanticValidation.Validate(root, findings, mappingOptions.Odcs.EnableSpatialRfc0048);
+        if (profile.Format == "odcs") OdcsSemanticValidation.Validate(root, findings, mappingOptions.Odcs);
         NativeSemantics(syntax, format, baseUri, findings, profile.Format == "odcs", mappingOptions);
     }
 

@@ -3,11 +3,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Packata.Core.Contracts;
+using Packata.OpenDataContract.Mapping;
 
 namespace Packata.Application.Validation;
 
 /// <summary>Declaration checks only. Never resolves remote references or opens dataset endpoints.</summary>
-internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFinding> findings, bool spatialRfc0048)
+internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFinding> findings, OdcsMappingOptions options)
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(100);
     private const string IdToken = "id";
@@ -55,8 +56,8 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
     private readonly Dictionary<string, JsonObject> names = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsonObject> ids = new(StringComparer.Ordinal);
 
-    internal static void Validate(JsonObject root, List<ValidationFinding> findings, bool spatialRfc0048 = false)
-        => new OdcsSemanticValidation(root, findings, spatialRfc0048).Run();
+    internal static void Validate(JsonObject root, List<ValidationFinding> findings, OdcsMappingOptions options)
+        => new OdcsSemanticValidation(root, findings, options).Run();
     private void Error(string code, string path, string message) => findings.Add(new(ValidationLayers.Semantic, code, MappingSeverity.Error, path, message));
     private static string? Text(JsonNode? node) => DescriptorValidation.Text(node);
     private static bool IsTrue(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
@@ -172,6 +173,11 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
     {
         var type = Text(property[LogicalTypeToken]);
         PropertyType(property, path, type);
+        if (property.ContainsKey("unit") && (!options.EnableUcumUnits || Text(property["unit"]) is null))
+        {
+            Error("SEM_UNIT", At(path, "unit"), options.EnableUcumUnits
+                ? "A property unit must be a string." : "Enable the experimental RFC-0069 profile to declare a property unit.");
+        }
         Enumeration(property, path, type);
         Properties(property, path);
         Containers(property, path, type);
@@ -183,7 +189,7 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
     private void PropertyType(JsonObject property, string path, string? type)
     {
         if (property.ContainsKey(LogicalTypeToken) && !LogicalTypes.Contains(type)
-            && !(spatialRfc0048 && type is "geometry" or "geography"))
+            && !(options.EnableSpatialRfc0048 && type is "geometry" or "geography"))
             Error("SEM_TYPE", At(path, LogicalTypeToken), "Unsupported logical type.");
         if (property.ContainsKey(SemanticTypeToken) && Text(property[SemanticTypeToken]) is not ("column" or "measure" or "dimension"))
             Error("SEM_TYPE", At(path, SemanticTypeToken), "Expected column, measure or dimension.");

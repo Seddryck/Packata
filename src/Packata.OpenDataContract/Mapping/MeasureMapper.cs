@@ -7,7 +7,7 @@ internal static class MeasureMapper
 {
     private const string DialectProperty = "expressionDialect";
 
-    internal static DataMeasure FromProperty(SchemaProperty property, string? resultType)
+    internal static DataMeasure FromProperty(SchemaProperty property, string? resultType, string? unit = null)
     {
         var dialect = property.CustomProperties.LastOrDefault(entry =>
             entry is { Vendor: "packata", Property: DialectProperty })?.Value as string;
@@ -18,13 +18,14 @@ internal static class MeasureMapper
             _ => resultType,
         })
         {
+            Unit = unit,
             Expressions = property.TransformLogic is { } logic ? [new(logic, dialect)] : [],
         };
     }
 
     internal static SchemaProperty ToProperty(DataMeasure measure, string path, ICollection<MappingDiagnostic> diagnostics)
     {
-        var property = new SchemaProperty { Name = measure.Name, Description = measure.Description, SemanticType = "measure" };
+        var property = new SchemaProperty { Name = measure.Name, Description = measure.Description, SemanticType = "measure", Unit = measure.Unit };
         SetResultType(property, measure.ResultType, path, diagnostics);
 
         var expression = SelectExpression(measure.Expressions, path, diagnostics);

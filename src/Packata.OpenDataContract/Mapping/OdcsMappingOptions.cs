@@ -42,6 +42,9 @@ public sealed record OdcsMappingOptions
     /// </value>
     public bool EnableSpatialRfc0048 { get; init; }
 
+    /// <summary>Enables the experimental RFC-0069 property unit declaration.</summary>
+    public bool EnableUcumUnits { get; init; }
+
     public OdcsFieldBindings Field { get; init; } = new();
 
     public OdcsServerBindings Server { get; init; } = new();

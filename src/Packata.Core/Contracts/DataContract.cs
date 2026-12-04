@@ -98,6 +98,9 @@ public sealed record DataField(
     public bool IsNullabilityKnown { get; init; } = true;
 
     public SpatialDescriptor? Spatial { get; init; }
+    /// <summary>Optional unit of the field's values, independent of their type or representation.</summary>
+    /// <value>The original case-sensitive unit token, when declared.</value>
+    public string? Unit { get; init; }
     public PhysicalTypeContext? PhysicalTypeContext { get; init; }
     public ColumnDefaultLiteral? DefaultValue { get; init; }
     public ColumnDefaultExpression? DefaultExpression { get; init; }

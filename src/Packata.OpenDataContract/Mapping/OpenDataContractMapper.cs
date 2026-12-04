@@ -8,9 +8,13 @@ namespace Packata.OpenDataContract.Mapping;
 public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
 {
     private readonly OdcsBindings bindings;
-    private readonly bool spatialRfc0048;
+    private readonly OdcsMappingOptions options;
 
-    public OpenDataContractMapper() => bindings = OdcsBindings.Default;
+    public OpenDataContractMapper()
+    {
+        bindings = OdcsBindings.Default;
+        options = OdcsMappingOptions.Default;
+    }
 
     public OpenDataContractMapper(OdcsMappingOptions options)
     {
@@ -19,7 +23,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         ArgumentNullException.ThrowIfNull(options.Field);
         ArgumentNullException.ThrowIfNull(options.Server);
         bindings = new(options);
-        spatialRfc0048 = options.EnableSpatialRfc0048;
+        this.options = options;
     }
 
     public MappingResult<CoreContract> Map(DataContract document)
@@ -116,7 +120,8 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         var rowProperties = schema.Properties.Where(property => property.SemanticType != "measure").ToArray();
         var fields = rowProperties.Select(property => MapField(property, $"schema/{schema.Name}/properties/{property.Name}", diagnostics, schema.Name, [property.Name], sourceContext)).ToArray();
         var measures = schema.Properties.Where(property => property.SemanticType == "measure")
-            .Select(property => MeasureMapper.FromProperty(property, GetLogicalTypeName(property.LogicalType))).ToArray();
+            .Select(property => MeasureMapper.FromProperty(property, GetLogicalTypeName(property.LogicalType),
+                MapUnit(property, $"schema/{schema.Name}/properties/{property.Name}", diagnostics))).ToArray();
         var primaryKey = rowProperties
             .Where(x => x.PrimaryKey)
             .OrderBy(x => x.PrimaryKeyPosition ?? int.MaxValue)
@@ -225,11 +230,20 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
                 MapField(property.Map.Value, path + "/map/value", diagnostics, assetId, [..fieldPath, "value"], sourceContext)))
         {
             Spatial = SpatialRfc0048Mapper.Map(GetLogicalTypeName(property.LogicalType), property.DeclaredLogicalTypeOptions,
-                spatialRfc0048, path, diagnostics),
+                options.EnableSpatialRfc0048, path, diagnostics),
+            Unit = MapUnit(property, path, diagnostics),
             PhysicalTypeContext = MapPhysicalTypeContext(property, sourceContext, path, diagnostics)
         };
         SpatialDeclarations.CheckPhysicalContext(mapped, path, diagnostics);
         return ApplyColumnDefault(mapped, property.CustomProperties, path, diagnostics);
+    }
+
+    private string? MapUnit(SchemaProperty property, string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (options.EnableUcumUnits || property.Unit is null) return property.Unit;
+        diagnostics.Add(new("ODCS_UNIT", MappingSeverity.Warning, path + "/unit",
+            "Property unit was retained in the native descriptor. Enable RFC-0069 to map it canonically."));
+        return null;
     }
 
     private PhysicalTypeContext? MapPhysicalTypeContext(SchemaProperty property, PhysicalTypeContext? sourceContext,

@@ -119,6 +119,12 @@ internal static class CompatibilityRules
                 || !Equal(previous.Extensions, current.Extensions)
                 || (previous.Schema is null) != (current.Schema is null))
                 Add("dataset-semantics", CompatibilityClassification.Unknown, "Schema keys, schema availability, or extension semantics require additional policy rules.");
+            var measures = (previous.Schema?.Measures ?? []).Join(current.Schema?.Measures ?? [],
+                before => before.Name, after => after.Name, (before, after) => (before, after), StringComparer.Ordinal);
+            foreach (var (before, after) in measures)
+            {
+                Unit(before.Unit, after.Unit, change.Path.Append("measures").Append(before.Name), "measure-unit");
+            }
         }
 
         private void Metadata(ContractMetadataChanged metadata)
@@ -141,6 +147,17 @@ internal static class CompatibilityRules
 
         private void Field(DataField previous, DataField current)
         {
+            Presence(previous, current);
+            Representation(previous, current);
+            var before = Index(previous.Constraints);
+            var after = Index(current.Constraints);
+            Bounds(before, after, Minimum, ExclusiveMinimum, true);
+            Bounds(before, after, Maximum, ExclusiveMaximum, false);
+            Constraints(before, after);
+        }
+
+        private void Presence(DataField previous, DataField current)
+        {
             if (previous.Required != current.Required)
             {
                 Add("requiredness", current.Required ? CompatibilityClassification.NonBreaking : CompatibilityClassification.Breaking,
@@ -152,19 +169,49 @@ internal static class CompatibilityRules
                 Add("nullability", current.Nullable ? CompatibilityClassification.Breaking : CompatibilityClassification.NonBreaking,
                     current.Nullable ? "Candidate data may contain nulls that baseline consumers did not accept." : "The candidate strengthens the non-null guarantee.", "nullable");
             }
+        }
 
+        private void Representation(DataField previous, DataField current)
+        {
             if (previous.Format != current.Format || previous.PhysicalType != current.PhysicalType || previous.PhysicalName != current.PhysicalName
                 || !Equal(previous.PhysicalTypeContext, current.PhysicalTypeContext))
                 Add("physical-representation", CompatibilityClassification.PotentiallyBreaking, "Format, physical type, or physical name changed; representation-dependent consumers may be affected.");
+            Unit(previous.Unit, current.Unit, change.Path, "field-unit");
+            if (previous.Map is { } beforeMap && current.Map is { } afterMap)
+            {
+                NestedUnits(beforeMap.Key, afterMap.Key, change.Path.Append("map").Append("key"));
+                NestedUnits(beforeMap.Value, afterMap.Value, change.Path.Append("map").Append("value"));
+            }
             if (!Equal(previous.Spatial, current.Spatial))
                 Add("spatial-semantics", CompatibilityClassification.Unknown, "Spatial model, CRS, dimensions, or encoding changed; spatial containment requires a dedicated policy.", "spatial");
             if (!Equal(previous.Extensions, current.Extensions))
                 Add("field-extensions", CompatibilityClassification.Unknown, "Source-specific field extensions changed and need a dedicated rule.", "extensions");
-            var before = Index(previous.Constraints);
-            var after = Index(current.Constraints);
-            Bounds(before, after, Minimum, ExclusiveMinimum, true);
-            Bounds(before, after, Maximum, ExclusiveMaximum, false);
-            Constraints(before, after);
+        }
+
+        private void Unit(string? previous, string? current, ContractPath path, string rule)
+        {
+            if (previous != current)
+            {
+                findings.Add(new(path.Append("unit"), CompatibilityClassification.Breaking, rule,
+                    "The declared unit was added, removed, or changed; consumers cannot assume equivalent values.", change));
+            }
+        }
+
+        private void NestedUnits(DataField previous, DataField current, ContractPath path)
+        {
+            Unit(previous.Unit, current.Unit, path, "field-unit");
+            foreach (var (before, after) in previous.Children.Join(current.Children,
+                before => before.Name, after => after.Name, (before, after) => (before, after), StringComparer.Ordinal))
+            {
+                NestedUnits(before, after, path.Append("properties").Append(before.Name));
+            }
+            if (previous.Items is { } beforeItems && current.Items is { } afterItems)
+                NestedUnits(beforeItems, afterItems, path.Append("items"));
+            if (previous.Map is { } beforeMap && current.Map is { } afterMap)
+            {
+                NestedUnits(beforeMap.Key, afterMap.Key, path.Append("map").Append("key"));
+                NestedUnits(beforeMap.Value, afterMap.Value, path.Append("map").Append("value"));
+            }
         }
 
         private void Constraints(Dictionary<string, object?> before, Dictionary<string, object?> after)

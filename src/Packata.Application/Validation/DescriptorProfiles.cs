@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using System.Text.Json;
 using Json.Schema;
+using Packata.OpenDataContract.Mapping;
 
 namespace Packata.Application.Validation;
 
@@ -19,47 +21,74 @@ public static class DescriptorProfiles
     public static string OdcsSpatialRfc0048Uri => Registrations[SpatialId].Profile.Uri;
     public static string DefaultOdcsSchemaRevision => Registrations["odcs"].Profile.SchemaRevision!;
 
+    public static string OdcsUnitsRfc0069Uri => Registrations["odcs-units-rfc0069"].Profile.Uri;
+
     private const string SpatialId = "odcs-spatial-rfc0048";
-    private sealed record Registration(DescriptorProfile Profile, Lazy<JsonSchema> Artifact);
+    private sealed record Registration(DescriptorProfile Profile, Definition Definition, Lazy<JsonSchema> Artifact);
+    private sealed record Extension(string Id, Func<OdcsMappingOptions, bool> Enabled, Action<JsonObject> Apply);
     private sealed record Definition(string Id, string Uri, string Label, string Format, string File, string Dialect, string? Revision);
     private static readonly IReadOnlyDictionary<string, Registration> Registrations = ReadRegistry();
+
+    private static readonly Extension[] OdcsExtensions =
+    [
+        new(SpatialId, options => options.EnableSpatialRfc0048, AddSpatialProfile),
+        new("odcs-units-rfc0069", options => options.EnableUcumUnits, AddUnitsProfile)
+    ];
+    private static readonly ConcurrentDictionary<(string Revision, string ProfileUri), JsonSchema> ExtendedSchemas = new();
+    private static readonly ConcurrentDictionary<string, JsonSchema> OfficialSchemas = new(StringComparer.Ordinal);
 
     public static IReadOnlyList<string> OdcsSchemaRevisions { get; } = Array.AsReadOnly(Registrations.Values
         .Select(item => item.Profile.SchemaRevision).OfType<string>()
         .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
 
-    internal static DescriptorProfile? Select(JsonObject root, bool odcs, bool spatialRfc0048 = false, string? schemaRevision = null)
+    internal static JsonSchema OfficialOdcsSchema(string revision)
+        => OfficialSchemas.GetOrAdd(revision, key => BuildOdcs(ReadResource(RevisionRegistration(key).Definition.File)));
+
+    private static Registration RevisionRegistration(string revision)
+        => Registrations.Values.Single(item => item.Profile.SchemaRevision == revision);
+
+    internal static DescriptorProfile? Select(JsonObject root, bool odcs, string? schemaRevision = null)
     {
-        if (odcs)
-        {
-            var revision = schemaRevision ?? DefaultOdcsSchemaRevision;
-            return Registrations.Values.FirstOrDefault(item => item.Profile.SchemaRevision == revision
-                && (item.Profile.Uri == OdcsSpatialRfc0048Uri) == spatialRfc0048)?.Profile;
-        }
+        if (odcs) return RevisionRegistration(schemaRevision ?? DefaultOdcsSchemaRevision).Profile;
         var uri = root.ContainsKey("$schema") ? DescriptorValidation.Text(root["$schema"]) : DataPackageUri;
         return Registrations.Values.FirstOrDefault(item => item.Profile.Format == "datapackage" && item.Profile.Uri == uri)?.Profile;
     }
 
-    internal static JsonSchema Schema(DescriptorProfile profile) => Registrations.Values.Single(item => item.Profile == profile).Artifact.Value;
+    internal static IReadOnlyList<DescriptorProfile> SelectExtensions(OdcsMappingOptions options)
+        => Array.AsReadOnly(OdcsExtensions.Where(item => item.Enabled(options)).Select(item => Registrations[item.Id].Profile).ToArray());
+
+    internal static DescriptorProfile EffectiveProfile(DescriptorProfile baseProfile, IReadOnlyList<DescriptorProfile> extensions)
+        => extensions.Count switch
+        {
+            0 => baseProfile,
+            1 => extensions[0] with { SchemaRevision = baseProfile.SchemaRevision },
+            _ => new(baseProfile.Uri + "#extensions=" + string.Join(",", extensions.Select(item => Uri.EscapeDataString(item.Uri))),
+                "Packata ODCS proposal profiles", "odcs") { SchemaRevision = baseProfile.SchemaRevision }
+        };
+
+    internal static JsonSchema Schema(DescriptorProfile profile, IReadOnlyList<DescriptorProfile> extensions)
+    {
+        if (extensions.Count == 0) return Registrations.Values.Single(item => item.Profile == profile).Artifact.Value;
+        var revision = profile.SchemaRevision ?? DefaultOdcsSchemaRevision;
+        return ExtendedSchemas.GetOrAdd((revision, profile.Uri), key =>
+        {
+            var schema = OdcsPreview(ReadResource(RevisionRegistration(key.Revision).Definition.File));
+            foreach (var extension in OdcsExtensions.Where(item => extensions.Contains(Registrations[item.Id].Profile)))
+                extension.Apply(schema);
+            return BuildOdcs(schema.ToJsonString());
+        });
+    }
+
+    private static JsonSchema BuildOdcs(string text) => JsonSchema.FromText(text, new BuildOptions { SchemaRegistry = new SchemaRegistry(), Dialect = Dialect.Draft201909 });
 
     private static IReadOnlyDictionary<string, Registration> ReadRegistry()
     {
         var definitions = JsonSerializer.Deserialize<Definition[]>(ReadResource("profiles.json"), new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidOperationException("The pinned profile registry is missing.");
-        var spatial = definitions.Single(item => item.Id == SpatialId);
-        var spatialRevisions = definitions.Where(item => item.Revision is not null)
-            .Select(item => spatial with
-            {
-                Id = item.Id == "odcs" ? SpatialId : $"{SpatialId}:{item.Revision}",
-                File = item.File,
-                Revision = item.Revision
-            });
-        return definitions.Where(item => item.Id != SpatialId).Concat(spatialRevisions)
-            .ToDictionary(item => item.Id, item => new Registration(
-                new(item.Uri, item.Label, item.Format) { SchemaRevision = item.Revision },
-                new(() => JsonSchema.FromText(SchemaText(item, item.Uri == spatial.Uri), new BuildOptions
+        return definitions.ToDictionary(item => item.Id, item => new Registration(
+                new(item.Uri, item.Label, item.Format) { SchemaRevision = item.Revision }, item,
+                new(() => JsonSchema.FromText(SchemaText(item), new BuildOptions
                 {
-                    // Spatial revisions share the profile URI, so each schema needs its own registry.
                     SchemaRegistry = new SchemaRegistry(),
                     Dialect = item.Dialect switch
                     {
@@ -70,7 +99,7 @@ public static class DescriptorProfiles
                 }))));
     }
 
-    private static string SchemaText(Definition definition, bool spatialRfc0048)
+    private static string SchemaText(Definition definition)
     {
         var text = ReadResource(definition.File);
         if (definition.Id == "datapackage")
@@ -81,10 +110,12 @@ public static class DescriptorProfiles
             properties["fieldsMatch"] = RequireNode(properties, "fieldsMatch", "item").DeepClone();
             return package.ToJsonString();
         }
-        if (definition.Format != "odcs") return text;
+        return definition.Revision is null ? text : OdcsPreview(text).ToJsonString();
+    }
 
-        // The pinned ODCS artifact stays verbatim. Only consumers of the shared Tags
-        // definition get the proposed extension, including through nested references.
+    private static JsonObject OdcsPreview(string text)
+    {
+        // Preserve the existing key/value tag preview without modifying the official artifact.
         var schema = JsonNode.Parse(text)?.AsObject() ?? throw new InvalidOperationException("The pinned schema must be an object.");
         RequireNode(schema, "$defs", "Tags")["items"] = JsonNode.Parse("""
             {
@@ -100,20 +131,27 @@ public static class DescriptorProfiles
               ]
             }
             """);
-        if (spatialRfc0048)
-        {
-            schema["$id"] = definition.Uri;
-            AddSpatialProfile(schema);
-        }
-        return schema.ToJsonString();
+        return schema;
+    }
+
+    private static void AddUnitsProfile(JsonObject schema)
+    {
+        var properties = RequireNode(schema, "$defs", "SchemaBaseProperty", "properties").AsObject();
+        if (properties.ContainsKey("unit"))
+            throw new InvalidOperationException("RFC-0069 conflicts with an existing schema property unit assertion.");
+        properties.Add("unit", JsonNode.Parse(ReadResource("odcs-units-rfc0069.json")));
     }
 
     private static void AddSpatialProfile(JsonObject schema)
     {
         var field = RequireNode(schema, "$defs", "SchemaBaseProperty");
         var types = RequireNode(field, "properties", "logicalType", "enum").AsArray();
-        types.Add("geometry");
-        types.Add("geography");
+        foreach (var type in new[] { "geometry", "geography" })
+        {
+            if (types.Any(item => DescriptorValidation.Text(item) == type))
+                throw new InvalidOperationException($"RFC-0048 conflicts with an existing logical type '{type}'.");
+            types.Add(type);
+        }
         var rules = RequireNode(field, "allOf").AsArray();
         var encodingRule = JsonNode.Parse("""
             {
