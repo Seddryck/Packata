@@ -11,10 +11,7 @@ public static class DatabaseEndpointResolver
     {
         ArgumentNullException.ThrowIfNull(location);
         var url = string.IsNullOrWhiteSpace(location.ConnectionUrl) ? BuildStructuredUrl(location) : location.ConnectionUrl;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !url.Contains("://", StringComparison.Ordinal)
-            || !string.IsNullOrEmpty(uri.Fragment))
-            throw new ArgumentException("A valid database connection URL without a fragment is required.", nameof(location));
-        ValidateEncoding(url);
+        var uri = ParseConnectionUrl(url);
         if (runtime is not null && (runtime.Username is null) != (runtime.Password is null))
             throw new ArgumentException("Runtime credentials require both username and password.", nameof(runtime));
 
@@ -23,6 +20,16 @@ public static class DatabaseEndpointResolver
             && runtime.Username is null && runtime.Options is null)) return url;
         ApplyRuntimeOptions(options, runtime);
         return RenderUrl(uri, runtime, options);
+    }
+
+    private static Uri ParseConnectionUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !url.Contains("://", StringComparison.Ordinal)
+            || !string.IsNullOrEmpty(uri.Fragment))
+            throw new ArgumentException("A valid database connection URL without a fragment is required.", "location");
+
+        ValidateEncoding(url);
+        return uri;
     }
 
     private static string BuildStructuredUrl(ConnectionLocation location)
