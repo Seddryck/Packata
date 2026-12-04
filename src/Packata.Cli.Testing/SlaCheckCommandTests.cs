@@ -101,6 +101,34 @@ public sealed class SlaCheckCommandTests
         });
     }
 
+    [TestCase(false, false, "hours", "02:00:00")]
+    [TestCase(true, false, "hours", null)]
+    [TestCase(true, true, "hours", "02:00:00")]
+    [TestCase(true, false, "wk", "14.00:00:00")]
+    public async Task ConfiguredUnitsControlWhichDurationsAreEvaluated(bool profile, bool legacy, string token, string? expected)
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("config.json", System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["mapping.odcs.enableUcumUnits"] = profile.ToString(),
+            ["mapping.odcs.allowLegacySlaUnits"] = legacy.ToString()
+        }));
+        workspace.Write("orders.csv", "loaded_at\r\n2026-11-28T08:00:00Z\r\n");
+        workspace.Write("orders.sla.yaml", Evidence);
+        var source = workspace.Write("orders.odcs.yaml", Contract.Replace("unit: hours", "unit: " + token));
+        var result = await CliWorkspace.RunWithEnvironment(new Dictionary<string, string?> { ["PACKATA_CONFIG_HOME"] = workspace.Path },
+            "sla", "check", source, "--endpoint", "production", "--output-format", "json", "--as-of", Reference);
+        Assert.That(result.ExitCode, Is.EqualTo(expected is null ? 1 : 0), result.Output + result.Error);
+        if (expected is null)
+        {
+            Assert.That(result.Error, Does.Contain("ODCS_SLA_UNIT").And.Contain("'h'"));
+            Assert.That(result.Output, Is.Empty);
+            return;
+        }
+        var report = JObject.Parse(result.Output);
+        Assert.That((string?)report["results"]!.Single()["threshold"]!["value"]!["elapsed"], Is.EqualTo(expected));
+    }
+
     [TestCase("missing", "MISSING_SLA_EVIDENCE")]
     [TestCase("ambiguous", "INVALID_SLA_EVIDENCE_REFERENCE")]
     [TestCase("unsupported", "UNSUPPORTED_SLA_COMMITMENT")]

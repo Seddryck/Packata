@@ -54,7 +54,8 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
         if (settings.OutputFormat == "json")
         {
             CommandOutput.Json(CommandOutput.RedactedJson(new { schemaVersion = 1, source = settings.Source, valid, profile, baseProfile = report?.BaseProfile,
-                extensions = report?.Extensions, officialSchemaValid = report?.OfficialSchemaValid, layers, diagnostics }), output.Writer);
+                extensions = report?.Extensions, officialSchemaValid = report?.OfficialSchemaValid,
+                allowLegacySlaUnits = report?.AllowLegacySlaUnits, layers, diagnostics }), output.Writer);
         }
         else
         {
@@ -67,6 +68,7 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
                 foreach (var extension in report.Extensions) output.Writer.WriteLine($"Extension: {extension.Uri}");
             }
             if (report?.OfficialSchemaValid is { } official) output.Writer.WriteLine($"Official ODCS schema: {(official ? "Passed" : "Failed")}");
+            if (report?.AllowLegacySlaUnits is { } legacy) output.Writer.WriteLine($"SLA duration units: {(legacy ? "Allow unambiguous legacy aliases" : "Strict")}");
             foreach (var layer in layers) output.Writer.WriteLine($"{layer.Layer}: {layer.State}{(layer.Reason is null ? "" : " — " + layer.Reason)}");
             foreach (var diagnostic in diagnostics) CommandOutput.Diagnostic(new(diagnostic.Code, diagnostic.Severity, diagnostic.SourcePath, $"[{diagnostic.Layer}] {diagnostic.Message}"));
         }

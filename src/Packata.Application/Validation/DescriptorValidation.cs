@@ -40,6 +40,7 @@ public sealed record DescriptorValidationReport(IReadOnlyList<LayerValidation> L
     public DescriptorProfile? BaseProfile { get; init; }
     public IReadOnlyList<DescriptorProfile> Extensions { get; init; } = [];
     public bool? OfficialSchemaValid { get; init; }
+    public bool? AllowLegacySlaUnits { get; init; }
     public IReadOnlyList<SyntaxDiagnostic> SyntaxDiagnostics { get; init; } = [];
 
     public bool Valid => Layers.Count > 0 && Layers.All(layer => layer.State == ValidationState.Passed
@@ -142,7 +143,8 @@ public static class DescriptorValidation
         }
         return new(results.AsReadOnly(), findings.Distinct().ToArray(), effective)
         {
-            BaseProfile = profile, Extensions = extensions, OfficialSchemaValid = officialSchemaValid
+            BaseProfile = profile, Extensions = extensions, OfficialSchemaValid = officialSchemaValid,
+            AllowLegacySlaUnits = odcs && mappingOptions.Odcs.EnableUcumUnits ? mappingOptions.Odcs.AllowLegacySlaUnits : null
         };
     }
 
@@ -184,6 +186,8 @@ public static class DescriptorValidation
             var evaluation = schema.Evaluate(instance,
                 new EvaluationOptions { OutputFormat = OutputFormat.Hierarchical, RequireFormatValidation = true });
             findings.AddRange(SchemaDiagnostics.Project(schema, evaluation, instance, profile));
+            if (profile.Format == "odcs" && mappingOptions.Odcs.EnableUcumUnits)
+                OdcsSemanticValidation.ValidateSlaUnits(root, findings, layer, mappingOptions.Odcs.AllowLegacySlaUnits);
             return;
         }
         if (profile.Format == "odcs") OdcsSemanticValidation.Validate(root, findings, mappingOptions.Odcs);

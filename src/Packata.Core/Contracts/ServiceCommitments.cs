@@ -26,7 +26,14 @@ public sealed record ElementReference(string Dataset, string? Field = null);
 public sealed record DurationCommitment(
     ContractDuration Duration,
     IReadOnlyList<ElementReference> Elements,
-    string? Description = null);
+    string? Description = null)
+{
+    /// <summary>The original quantity and unit, when retained by the source mapping.</summary>
+    /// <value>The mapped source quantity and unit or null when no declaration was retained.</value>
+    public DurationDeclaration? DeclaredDuration { get; init; }
+}
+
+public sealed record DurationDeclaration(decimal Value, string Unit);
 
 public sealed record Availability(
     IReadOnlyList<AvailabilityTarget>? Target = null,

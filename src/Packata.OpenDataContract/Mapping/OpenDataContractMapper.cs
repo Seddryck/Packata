@@ -51,7 +51,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
 
         var extensions = MapCustomProperties(document.Description?.CustomProperties, document.TagEntries);
         extensions = MapTeamTags(document.Team, extensions);
-        var commitments = ServiceCommitmentMapper.Map(document, diagnostics);
+        var commitments = ServiceCommitmentMapper.Map(document, diagnostics, options);
         if (commitments.Unmapped.Count > 0)
         {
             var values = extensions.TryGetNamespace("odcs", out var existing)
