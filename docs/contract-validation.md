@@ -71,8 +71,19 @@ Neither layer reads lookup rows or resolves external packages.
 | `v3.2.0-20261029` | Allows multiple comparison operators in a SQL or library quality rule |
 | `v3.2.0-20261117` | Allows custom relationship types and retains the `foreignKey` default |
 
-Both ODCS validation profiles use `v3.2.0-20261117` as the base for contracts
+Run `packata contract list` to see the bundled revisions and the default.
+Both ODCS validation profiles default to `v3.2.0-20261117` for contracts
 declaring `apiVersion: v3.2.0`.
+
+```bash
+packata contract list
+packata contract validate contract.odcs.yaml --schema-revision v3.2.0-20260908
+```
+
+`--schema-revision` accepts an exact bundled revision for ODCS schema-only or
+combined validation. Include `--schema` to run only schema checks. Validation
+reports show the selected revision, and historical revisions pin only the schema
+assertions. Semantic checks still use the current Packata version.
 
 ### ODCS key/value tag preview
 

@@ -27,6 +27,10 @@ internal class ContractSettings : ContractSourceSettings
 
 internal sealed class ValidateSettings : ContractSettings
 {
+    [CommandOption("--schema-revision <REVISION>")]
+    [Description("Use an exact bundled ODCS schema revision. List revisions with 'packata contract list'.")]
+    public string? SchemaRevision { get; init; }
+
     [CommandOption("--schema")]
     [Description("Validate the original descriptor against its official JSON Schema.")]
     public bool Schema { get; init; }

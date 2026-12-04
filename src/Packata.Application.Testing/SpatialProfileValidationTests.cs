@@ -29,6 +29,27 @@ public sealed class SpatialProfileValidationTests
         Assert.That(mapped.RequireValue().Assets[0].Schema!.Fields[0].Spatial, Is.Not.Null);
     }
 
+    [TestCase("v3.2.0-20260828")]
+    [TestCase("v3.2.0-20260908")]
+    [TestCase("v3.2.0-20261029")]
+    [TestCase("v3.2.0-20261117")]
+    public void SpatialProfile_AppliesToTheSelectedRevision(string revision)
+    {
+        var text = Document("geography", "{}");
+        var result = DescriptorValidation.Validate(text, "odcs", ValidationLayers.Schema, null, default, SpatialOptions, revision);
+
+        Assert.That(result.Valid, Is.True, string.Join("; ", result.Diagnostics));
+        Assert.That(result.Profile!.SchemaRevision, Is.EqualTo(revision));
+        Assert.That(result.Profile.Uri, Is.EqualTo(DescriptorProfiles.OdcsSpatialRfc0048Uri));
+
+        var root = JsonNode.Parse(text)!;
+        root["schema"]![0]!["relationships"] = JsonNode.Parse("""
+            [{"from":"places.location","to":"places.location","type":"custom"}]
+            """);
+        var customType = DescriptorValidation.Validate(root.ToJsonString(), "odcs", ValidationLayers.Schema, null, default, SpatialOptions, revision);
+        Assert.That(customType.Valid, Is.EqualTo(revision == "v3.2.0-20261117"), string.Join("; ", customType.Diagnostics));
+    }
+
     [TestCase("geometry", "{}")]
     [TestCase("geometry", "{\"crs\":\"EPSG:4326\",\"algorithm\":\"karney\"}")]
     [TestCase("geography", "{\"dimensions\":5}")]

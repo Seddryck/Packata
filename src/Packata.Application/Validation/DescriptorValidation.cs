@@ -56,6 +56,10 @@ public static class DescriptorValidation
 
     public static DescriptorValidationReport Validate(string text, string format, ValidationLayers layers,
         Uri? baseUri, CancellationToken cancellationToken, ContractMappingOptions mappingOptions)
+        => Validate(text, format, layers, baseUri, cancellationToken, mappingOptions, schemaRevision: null);
+
+    public static DescriptorValidationReport Validate(string text, string format, ValidationLayers layers,
+        Uri? baseUri, CancellationToken cancellationToken, ContractMappingOptions mappingOptions, string? schemaRevision)
     {
         ArgumentNullException.ThrowIfNull(mappingOptions);
         cancellationToken.ThrowIfCancellationRequested();
@@ -77,7 +81,7 @@ public static class DescriptorValidation
             return ParsingFailure(syntaxCheck, format, selected);
         }
 
-        var report = Execute(root, syntax, format, selected, baseUri, cancellationToken, mappingOptions);
+        var report = Execute(root, syntax, format, selected, baseUri, cancellationToken, mappingOptions, schemaRevision);
         cancellationToken.ThrowIfCancellationRequested();
         return report with { Syntax = syntax, Format = DescriptorFormat.Identify(syntax.Root, format) };
     }
@@ -92,17 +96,26 @@ public static class DescriptorValidation
         return new(results, findings) { Syntax = syntaxCheck.Syntax, SyntaxDiagnostics = syntaxCheck.Diagnostics, Format = detected };
     }
 
-    private static DescriptorValidationReport Execute(JsonObject root, ContractSyntax syntax, string format, ValidationLayers[] selected, Uri? baseUri, CancellationToken cancellationToken,
-        ContractMappingOptions mappingOptions)
+    private static DescriptorValidationReport Execute(JsonObject root, ContractSyntax syntax, string format,
+        ValidationLayers[] selected, Uri? baseUri, CancellationToken cancellationToken, ContractMappingOptions mappingOptions, string? schemaRevision)
     {
         var findings = new List<ValidationFinding>();
         var results = new List<LayerValidation>();
         var odcs = DescriptorFormat.Identify(syntax.Root, format) == "odcs";
-        var profile = DescriptorProfiles.Select(root, odcs, mappingOptions.Odcs.EnableSpatialRfc0048);
-        var selectionIssue = SelectionIssue(root, format, odcs);
+        var revisionIssue = RevisionIssue(schemaRevision, odcs, selected.Contains(ValidationLayers.Schema));
+        var profile = revisionIssue is null
+            ? DescriptorProfiles.Select(root, odcs, mappingOptions.Odcs.EnableSpatialRfc0048, schemaRevision)
+            : null;
+        var selectionIssue = revisionIssue ?? SelectionIssue(root, format, odcs, profile);
         foreach (var layer in selected)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (revisionIssue is not null)
+            {
+                findings.Add(new(layer, "VAL_SCHEMA_REVISION", MappingSeverity.Error, "$", revisionIssue));
+                results.Add(new(layer, ValidationState.Skipped, "Schema revision selection prerequisite failed."));
+                continue;
+            }
             if (layer == ValidationLayers.Semantic && results.Any(result => result.Layer == ValidationLayers.Schema && result.State != ValidationState.Passed))
             {
                 results.Add(new(layer, ValidationState.Skipped, "Schema validation failed; semantic validation requires a schema-valid descriptor."));
@@ -130,11 +143,21 @@ public static class DescriptorValidation
         { Prerequisites = prerequisiteFailed ? ValidationPrerequisiteStatus.Failed : ValidationPrerequisiteStatus.Satisfied };
     }
 
-    private static string? SelectionIssue(JsonObject root, string format, bool odcs)
+    private static string? RevisionIssue(string? schemaRevision, bool odcs, bool validatesSchema)
+    {
+        if (schemaRevision is null) return null;
+        if (!validatesSchema) return "--schema-revision requires schema validation.";
+        if (!odcs) return "--schema-revision is only supported for ODCS contracts.";
+        if (!DescriptorProfiles.OdcsSchemaRevisions.Contains(schemaRevision, StringComparer.Ordinal))
+            return "Unknown ODCS schema revision. Run 'packata contract list' to list bundled revisions.";
+        return null;
+    }
+
+    private static string? SelectionIssue(JsonObject root, string format, bool odcs, DescriptorProfile? profile)
     {
         if (format == "auto" && odcs && root.ContainsKey("resources")) return "Ambiguous contract standard; select --input-format explicitly.";
         if (odcs && Text(root["apiVersion"]) != "v3.2.0") return "An explicit apiVersion of v3.2.0 is required; other ODCS versions are unsupported.";
-        if (!odcs && DescriptorProfiles.Select(root, odcs) is null)
+        if (!odcs && profile is null)
             return "Unsupported Data Package profile URI. Select the official v2.0 profile or Packata Category Tables 1.0.0; profiles are never downloaded from the descriptor.";
         return null;
     }
