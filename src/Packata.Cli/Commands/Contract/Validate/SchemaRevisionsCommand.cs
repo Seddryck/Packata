@@ -3,11 +3,13 @@ using Spectre.Console.Cli;
 
 namespace Packata.Cli;
 
-internal sealed class SchemaRevisionsCommand : Command<SchemaRevisionsCommand.Settings>
+internal sealed class SchemaRevisionsSettings : CommandSettings
 {
-    internal sealed class Settings : CommandSettings;
+}
 
-    public override int Execute(CommandContext context, Settings settings, CancellationToken cancellationToken)
+internal sealed class SchemaRevisionsCommand : Command<SchemaRevisionsSettings>
+{
+    public override int Execute(CommandContext context, SchemaRevisionsSettings settings, CancellationToken cancellationToken)
     {
         foreach (var revision in DescriptorProfiles.OdcsSchemaRevisions)
         {
