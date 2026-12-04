@@ -1,5 +1,6 @@
 using DubUrl;
 using DubUrl.Application;
+using DubUrl.Authentication.SqlServer;
 using DubUrl.Core.ProviderPacks;
 using Packata.Core.Contracts;
 using Packata.Database;
@@ -17,13 +18,15 @@ internal sealed class CliDatabase : IDisposable
     internal IDatabaseConnectionService RuntimeConnectionsService => new RuntimeConnections(this);
 
     public CliDatabase(CliConfiguration configuration, string rootPath, IReadOnlyList<DataEndpoint> endpoints,
-        string[] preferences, string[] connectionEnvironment, HttpClient? http = null)
+        string[] preferences, string[] connectionEnvironment, HttpClient? http = null,
+        IReadOnlyDictionary<string, DatabaseRuntimeOptions>? tokenOverrides = null)
     {
         _overrides = ResolveOverrides(endpoints, connectionEnvironment);
         var options = new DatabaseConnectionServiceOptions
         {
             RootPath = rootPath, ProviderStore = configuration.Store, Catalog = configuration.Catalog(),
-            DownloadsEnabled = !configuration.Offline
+            DownloadsEnabled = !configuration.Offline,
+            RuntimeConfiguration = endpoint => tokenOverrides?.GetValueOrDefault(endpoint.Id)
         };
         var selected = configuration.Preferences();
         foreach (var pair in ParsePairs(preferences, "--connector"))
@@ -74,16 +77,34 @@ internal sealed class CliDatabase : IDisposable
     public DataEndpoint RuntimeEndpoint(DataEndpoint endpoint) => _overrides.TryGetValue(endpoint.Id, out var url)
         ? endpoint with { Location = ((ConnectionLocation)endpoint.Location) with { ConnectionUrl = url } } : endpoint;
 
-    public async Task<ConnectionUrl> ResolveAsync(DataEndpoint endpoint, CancellationToken cancellationToken)
+    internal static IReadOnlyDictionary<string, DatabaseRuntimeOptions> ResolveTokenOverrides(
+        IReadOnlyList<DataEndpoint> endpoints, IEnumerable<string> values, Func<string, string?>? environment = null)
     {
-        var location = (ConnectionLocation)RuntimeEndpoint(endpoint).Location;
-        var url = DatabaseEndpointResolver.BuildConnectionUrl(location);
-        var scheme = new Uri(url).Scheme;
-        var runtimeScheme = await Connections.EnsureAvailableAsync(scheme, cancellationToken).ConfigureAwait(false);
-        if (!scheme.Equals(runtimeScheme, StringComparison.OrdinalIgnoreCase))
-            location = location with { ConnectionUrl = runtimeScheme + url[url.IndexOf("://", StringComparison.Ordinal)..] };
-        return Connections.Resolve(location);
+        const string option = "--access-token-file-env";
+        environment ??= Environment.GetEnvironmentVariable;
+        var result = new Dictionary<string, DatabaseRuntimeOptions>(StringComparer.Ordinal);
+        foreach (var pair in ParsePairs(values, option))
+        {
+            var matches = endpoints.Where(endpoint => endpoint.Id == pair.Key).ToArray();
+            if (matches.Length != 1 || matches[0].Location is not ConnectionLocation)
+                throw new CliException($"{option} must name a unique database endpoint in the contract.");
+            var path = environment(pair.Value);
+            if (string.IsNullOrWhiteSpace(path))
+                throw new CliException($"An {option} variable is missing or empty.");
+            try
+            {
+                result.Add(pair.Key, DatabaseRuntimeOptions.ForSqlServerToken(new FileTokenSource(path)));
+            }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException)
+            {
+                throw new CliException($"An {option} variable does not contain a valid credential file path.");
+            }
+        }
+        return result;
     }
+
+    public ValueTask<ConnectionUrl> ResolveAsync(DataEndpoint endpoint, CancellationToken cancellationToken)
+        => Connections.ResolveAsync(RuntimeEndpoint(endpoint), cancellationToken);
 
     public Packata.Core.Reading.IDataEndpointReaderFactory CreateReaders(Uri? baseUri = null, bool decodeCategories = false,
         string? decodeCategoriesLanguage = null, string? decodeCategoriesLabel = null) => baseUri is not null

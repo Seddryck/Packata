@@ -1,5 +1,7 @@
+using DubUrl.Authentication;
 using Packata.Application;
 using Packata.Core.Contracts;
+using Packata.Database;
 using InferenceSelection = Packata.Application.ContractInferenceService.InferenceSelection;
 
 namespace Packata.Cli;
@@ -31,10 +33,11 @@ internal static class InferenceService
     }
 
     internal static async Task<InferenceSelection> InferDatabaseAsync(ContractDocument document, DataAsset asset,
-        DataEndpoint endpoint, InferSettings settings, CancellationToken cancellationToken)
+        DataEndpoint endpoint, InferSettings settings, IReadOnlyDictionary<string, DatabaseRuntimeOptions> tokenOverrides,
+        CancellationToken cancellationToken)
     {
         using var database = new CliDatabase(new CliConfiguration(), Path.GetDirectoryName(document.SourcePath) ?? "",
-            document.Contract.Endpoints, settings.Connectors, settings.ConnectionEnvironment);
+            document.Contract.Endpoints, settings.Connectors, settings.ConnectionEnvironment, tokenOverrides: tokenOverrides);
         try
         {
             var connection = await database.ResolveAsync(endpoint, cancellationToken).ConfigureAwait(false);
@@ -42,8 +45,15 @@ internal static class InferenceService
                 database.HasOverride(endpoint.Id), cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
-        catch (Packata.Database.DatabaseConnectionException error)
+        catch (ConnectionAuthenticationException error)
         {
+            var failure = DubUrlConnectionService.TokenAuthenticationFailure(error);
+            throw new CliException(failure.Code + ": " + failure.Message);
+        }
+        catch (DatabaseConnectionException error)
+        {
+            if (!error.Code.StartsWith("connector-", StringComparison.Ordinal))
+                throw new CliException(error.Code + ": " + error.Message);
             throw new CliException(error.Code + ": " + error.Message +
                 " Use 'packata connector list', '--connector SCHEME=ID', or 'packata config list' to check acquisition settings. Downloads require a distribution catalog with archive URLs and hashes; configure one with 'packata config set connectors.catalog <path>'.");
         }

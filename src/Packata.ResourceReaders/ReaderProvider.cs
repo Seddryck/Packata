@@ -16,6 +16,10 @@ public interface IDataEndpointReaderProvider
     /// <value>The provider’s stable binding key.</value>
     string BindingKey => GetType().FullName ?? GetType().Name;
 
+    /// <summary>Whether the reader applies a requested timestamp window at the source.</summary>
+    /// <value>True when the provider can apply the window and projection.</value>
+    bool SupportsTimestampWindow => false;
+
     /// <summary>Requests a default representation for fields with an explicit binding contract.</summary>
     Type? GetDefaultRepresentation(DataField field) => null;
 

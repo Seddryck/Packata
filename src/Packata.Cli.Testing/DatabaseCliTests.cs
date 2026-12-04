@@ -4,7 +4,10 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using DubUrl.Core.ProviderPacks;
+using DubUrl.Mapping;
+using DubUrl.Provider.SqlServer.Sql;
 using DubUrl.Provider.Sqlite.Mapping;
+using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using NUnit.Framework;
 using Packata.Core.Contracts;
@@ -143,6 +146,7 @@ public sealed class DatabaseCliTests
     [Test]
     public void Bundled_catalog_contains_pinned_distributions_without_loading_or_installing_connectors()
     {
+        Configuration.Set("connectors.store", Path.Combine(_root, "store"));
         var catalog = Configuration.Catalog();
         Assert.That(catalog.Entries, Is.Not.Empty);
         Assert.That(catalog.Entries.All(entry => entry.Version == "0.46.0"), Is.True);
@@ -357,16 +361,117 @@ public sealed class DatabaseCliTests
         Assert.That(error!.Message, Does.Not.Contain("secret"));
     }
 
-    private (ConnectorDefinition Entry, byte[] Bytes) ConfigurePack(bool standalone = false)
+    [TestCase("data", "preview")]
+    [TestCase("schema", "infer")]
+    public async Task Token_file_cli_validates_endpoint_environment_provider_and_conflicts(string command, string subcommand)
     {
-        var implementation = typeof(SqliteMapper).Assembly;
-        var driver = typeof(SqliteFactory).Assembly;
+        var source = WriteContract();
+        var endpoint = ContractDocument.Load(source).Contract.Endpoints.Single().Id;
+        var sqlite = ConfigurePack(standalone: true);
+        var sqlServer = ConfigurePack(sqlServer: true);
+        var catalog = Path.Combine(_root, "catalog.json");
+        File.WriteAllText(catalog, JsonSerializer.Serialize(new ProviderPackCatalogDocument(2, [sqlite.Entry, sqlServer.Entry]), Json));
+        using (var connectors = new CliConnectors(Configuration, new HttpClient(new Downloads(sqlite.Bytes))))
+            await connectors.InstallAsync(sqlite.Entry.Provider, CancellationToken.None);
+        using (var connectors = new CliConnectors(Configuration, new HttpClient(new Downloads(sqlServer.Bytes))))
+            await connectors.InstallAsync(sqlServer.Entry.Provider, CancellationToken.None);
+        Configuration.Set("connectors.offline", "true");
+
+        const string privatePath = "private-token-file.json";
+        const string privateValue = "private-authentication-setting";
+        var environment = new Dictionary<string, string> { ["PACKATA_TEST_TOKEN_FILE"] = privatePath };
+        var token = new[] { "--access-token-file-env", endpoint + "=PACKATA_TEST_TOKEN_FILE" };
+        string[] commandLine = [command, subcommand, source, "--asset", "customers"];
+        var invalidOverrides = new[]
+        {
+            (new[] { token[0], "unknown=PACKATA_TEST_TOKEN_FILE" }, "unique database endpoint"),
+            (new[] { token[0], endpoint + "=PACKATA_TEST_MISSING_TOKEN_FILE" }, "missing or empty"),
+            (token.Concat(token).ToArray(), "distinct KEY=VALUE pairs"),
+            (token, "native SQL Server SqlClient connector")
+        };
+        foreach (var (arguments, message) in invalidOverrides)
+            AssertFailure(RunWithEnvironment(environment, [.. commandLine, .. arguments]), message);
+
+        foreach (var conflictingUrl in new[]
+        {
+            "mssql://localhost/warehouse?Authentication=" + privateValue,
+            "mssql://localhost/warehouse?Integrated%20Security=true",
+            $"mssql://user:{privateValue}@localhost/warehouse"
+        })
+        {
+            environment["PACKATA_TEST_DATABASE_URL"] = conflictingUrl;
+            AssertFailure(RunWithEnvironment(environment, [.. commandLine, .. token,
+                "--connection-env", endpoint + "=PACKATA_TEST_DATABASE_URL"]), "conflicts with credentials");
+        }
+        Assert.That(File.ReadAllText(Path.Combine(_root, "config.json")), Does.Not.Contain(privatePath));
+        Assert.That(File.ReadAllText(source), Does.Not.Contain(privatePath));
+
+        static void AssertFailure((int ExitCode, string Output, string Error) result, string message)
+        {
+            Assert.That(result.ExitCode, Is.Not.Zero);
+            Assert.That(result.Output + result.Error, Does.Contain(message)
+                .And.Not.Contain(privatePath).And.Not.Contain(privateValue));
+        }
+    }
+
+    [Test]
+    public async Task SqlClient_callbacks_are_endpoint_scoped_and_read_rotated_credentials()
+    {
+        var pack = ConfigurePack(sqlServer: true);
+        using (var connectors = new CliConnectors(Configuration, new HttpClient(new Downloads(pack.Bytes))))
+            await connectors.InstallAsync(pack.Entry.Provider, CancellationToken.None);
+        Configuration.Set("connectors.offline", "true");
+
+        var first = ContractDocument.Load(WriteContract()).Contract.Endpoints.Single() with
+        { Location = new ConnectionLocation("mssql", ConnectionUrl: "mssql://localhost/warehouse") };
+        var second = first with { Id = "second" };
+        var withoutToken = first with { Id = "without-token" };
+        var firstPath = Path.Combine(_root, "first.json");
+        var secondPath = Path.Combine(_root, "second.json");
+        var expires = DateTimeOffset.UtcNow.AddHours(1);
+        WriteToken(firstPath, "first-token");
+        WriteToken(secondPath, "second-token");
+        DataEndpoint[] endpoints = [first, second, withoutToken];
+        var overrides = CliDatabase.ResolveTokenOverrides(endpoints, [first.Id + "=FIRST", "second=SECOND"],
+            name => name == "FIRST" ? firstPath : secondPath);
+        using var database = new CliDatabase(Configuration, _root, endpoints, [], [], tokenOverrides: overrides);
+        using var firstConnection = (SqlConnection)(await database.ResolveAsync(first, CancellationToken.None)).Connect();
+        using var secondConnection = (SqlConnection)(await database.ResolveAsync(second, CancellationToken.None)).Connect();
+        using var ordinaryConnection = (await database.ResolveAsync(withoutToken, CancellationToken.None)).Connect();
+
+        var callback = firstConnection.AccessTokenCallback!;
+        var initial = await callback(null!, CancellationToken.None);
+        Assert.That(initial.AccessToken, Is.EqualTo("first-token"));
+        Assert.That(initial.ExpiresOn, Is.EqualTo(expires));
+        Assert.That(ordinaryConnection.GetType().GetProperty(nameof(SqlConnection.AccessTokenCallback))!.GetValue(ordinaryConnection), Is.Null);
+        WriteToken(firstPath + ".next", "rotated-token");
+        File.Move(firstPath + ".next", firstPath, overwrite: true);
+        using var nextConnection = (SqlConnection)(await database.ResolveAsync(first, CancellationToken.None)).Connect();
+        Assert.That(nextConnection.AccessTokenCallback, Is.SameAs(callback));
+        Assert.That((await callback(null!, CancellationToken.None)).AccessToken, Is.EqualTo("rotated-token"));
+        Assert.That((await secondConnection.AccessTokenCallback!(null!, CancellationToken.None)).AccessToken, Is.EqualTo("second-token"));
+
+        File.WriteAllText(firstPath, """{"access_token":"invalid-token-fixture","expires_on":"missing-offset"}""");
+        var error = await Assert.CatchAsync<SqlAuthenticationProviderException>(() => callback(null!, CancellationToken.None));
+        Assert.That(error!.Message, Does.Contain("explicit offset").And.Not.Contain("invalid-token-fixture").And.Not.Contain(firstPath));
+
+        void WriteToken(string path, string value) =>
+            File.WriteAllText(path, JsonSerializer.Serialize(new { access_token = value, expires_on = expires }));
+    }
+
+    private (ConnectorDefinition Entry, byte[] Bytes) ConfigurePack(bool standalone = false, bool sqlServer = false)
+    {
+        var implementation = sqlServer ? typeof(TSqlDialect).Assembly : typeof(SqliteMapper).Assembly;
+        var driver = sqlServer ? typeof(SqlClientFactory).Assembly : typeof(SqliteFactory).Assembly;
         var entry = new ConnectorDefinition
         {
-            Provider = "sqlite-native", Version = "1.0.0", Aliases = ["sqlite"], DubUrlApiRange = "[0.60,0.61)",
+            Provider = sqlServer ? "sqlserver-sqlclient" : "sqlite-native", Version = "1.0.0",
+            Aliases = [sqlServer ? "sqlserver" : "sqlite"], DubUrlApiRange = "[0.60,1.0)",
             Assembly = Path.GetFileName(implementation.Location), ImplementationAssemblies = [Path.GetFileName(implementation.Location)],
             Driver = driver.GetName().Name!, DriverAssembly = Path.GetFileName(driver.Location),
-            Databases = [new("SQLite3", ["sqlite", "sq"])], TargetFrameworks = ["net8.0", "net9.0", "net10.0"], RuntimeIdentifiers = []
+            Databases = sqlServer ? [new("SQL Server", AttributeProviderModule.Discover([implementation])
+                .Single(mapping => mapping.ProviderInvariantName == driver.GetName().Name).Aliases)] : [new("SQLite3", ["sqlite", "sq"])],
+            TargetFrameworks = ["net8.0", "net9.0", "net10.0"], RuntimeIdentifiers = []
         };
         using var archive = new MemoryStream();
         using (var zip = new ZipArchive(archive, ZipArchiveMode.Create, true))
@@ -394,7 +499,7 @@ public sealed class DatabaseCliTests
             }
         }
         var bytes = archive.ToArray();
-        entry = entry with { DownloadUri = new("https://catalog.test/sqlite.zip"), Sha256 = Convert.ToHexString(SHA256.HashData(bytes)) };
+        entry = entry with { DownloadUri = new($"https://catalog.test/{entry.Provider}.zip"), Sha256 = Convert.ToHexString(SHA256.HashData(bytes)) };
         var path = Path.Combine(_root, "catalog.json");
         File.WriteAllText(path, JsonSerializer.Serialize(new ProviderPackCatalogDocument(2, [entry]), Json));
         Configuration.Set("connectors.catalog", path);
@@ -409,6 +514,82 @@ public sealed class DatabaseCliTests
         using var command = connection.CreateCommand();
         command.CommandText = "CREATE TABLE customers(id INTEGER NOT NULL PRIMARY KEY); INSERT INTO customers VALUES(42)";
         command.ExecuteNonQuery();
+    }
+
+    [Test]
+    public async Task Sla_latency_pushes_its_half_open_timestamp_window_into_sqlite()
+    {
+        var pack = ConfigurePack(standalone: true);
+        using (var connectors = new CliConnectors(Configuration, new HttpClient(new Downloads(pack.Bytes))))
+            await connectors.InstallAsync(pack.Entry.Provider, CancellationToken.None);
+        Configuration.Set("connectors.offline", "true");
+        using var database = new SqliteConnection("Data Source=" + Path.Combine(_root, "warehouse.db") + ";Pooling=false");
+        database.Open();
+        using var command = database.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE orders(event_at TEXT, delivered_at TEXT, extra TEXT);
+            WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM rows WHERE n < 100001)
+            INSERT INTO orders SELECT 'unreadable', '2026-11-27T09:59:59.9999999Z', NULL FROM rows;
+            INSERT INTO orders VALUES
+              ('2026-11-27T09:59:00Z', '2026-11-27T12:00:00+02:00', NULL),
+              ('2026-11-28T09:52:59.9999999Z', '2026-11-28 07:59:59.9999999-02:00', NULL),
+              ('unreadable', '2026-11-28 08:00:00-02:00', NULL),
+              ('unreadable', '2026-11-28T10:00:00.0000001Z', NULL);
+            """;
+        command.ExecuteNonQuery();
+        var source = Path.Combine(_root, "orders.odcs.yaml");
+        File.WriteAllText(source, """
+            apiVersion: v3.2.0
+            kind: DataContract
+            id: orders
+            version: '1.0.0'
+            status: active
+            servers:
+              - server: production
+                type: custom
+                database: warehouse.db
+                endpointUrl: sqlite://./warehouse.db?Pooling=false
+            schema:
+              - name: orders
+                physicalName: orders
+                physicalType: table
+            slaProperties:
+              - property: latency
+                element: orders
+                value: 15
+                unit: minutes
+                customProperties:
+                  - vendor: packata
+                    property: evidence
+                    value:
+                      file: ./orders.sla.yaml
+                      entry: delivery
+            """);
+        File.WriteAllText(Path.Combine(_root, "orders.sla.yaml"), """
+            evidence:
+              delivery:
+                source:
+                  window:
+                    timestampField: delivered_at
+                    lookback: '1.00:00:00'
+                maxTimestampDifference:
+                  startTimestampField: event_at
+                  endTimestampField: delivered_at
+            """);
+        var args = new[] { "sla", "check", source, "--as-of", "2026-11-28T10:00:00Z", "--output-format", "json" };
+
+        var result = Run(args);
+
+        Assert.That(result.ExitCode, Is.Zero, result.Output + result.Error);
+        using var report = JsonDocument.Parse(result.Output);
+        Assert.That(report.RootElement.GetProperty("results")[0].GetProperty("measuredValue").GetProperty("elapsed").GetString(),
+            Is.EqualTo("00:07:00"));
+
+        command.CommandText = "INSERT INTO orders VALUES ('2026-11-28T09:53:00Z', NULL, NULL)";
+        command.ExecuteNonQuery();
+        var incomplete = Run(args);
+        Assert.That(incomplete.ExitCode, Is.EqualTo(4), incomplete.Output + incomplete.Error);
+        Assert.That(incomplete.Output, Does.Contain("SLA_TIMESTAMP_MISSING_OR_INVALID"));
     }
 
     [Test]

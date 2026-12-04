@@ -73,6 +73,14 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         var format = _formats.Resolve(endpoint);
         var provider = _providers.FirstOrDefault(candidate => candidate.CanHandle(request, format));
 
+        if (request.TimestampWindow is not null)
+        {
+            if (request.IndexedRead is not null)
+                throw new NotSupportedException("An indexed lookup cannot be combined with a timestamp window read.");
+            if (provider?.SupportsTimestampWindow != true)
+                throw new NotSupportedException($"The reader for endpoint '{endpoint.Id}' does not support timestamp window reads.");
+        }
+
         if (request.IndexedRead is { } indexed)
             return await OpenIndexedAsync(request, indexed, provider, format, cancellationToken).ConfigureAwait(false);
 

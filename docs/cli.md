@@ -28,6 +28,7 @@ The existing `packata infer` command remains available.
 | `data pull` | [Download Data Package resources](#download-data-package-resources) |
 | `data serve` | [Serve assets over HTTP]({{ '/http-serving/' | relative_url }}) |
 | `data validate` | [Dataset validation]({{ '/dataset-validation/' | relative_url }}) |
+| `sla check` | [Observed service commitments](#check-service-commitments) |
 | `quality plan` | [Plan quality rules]({{ '/cli-quality/#plan-and-execute-quality-rules' | relative_url }}) |
 | `quality run` | [Quality execution and OORS reports]({{ '/cli-quality/' | relative_url }}) |
 | `lineage export` | [OpenLineage](#export-declared-lineage) |
@@ -43,6 +44,7 @@ Use `--help`, `-h` or `-?` for help. Root version switches are `--version` and `
 | Commands | Codes |
 | --- | --- |
 | data validate | 0 all applicable checks pass; 1 completed violations or invalid contract; 2 invocation error; 3 read/execution error; 4 incomplete/unsupported checks; 130 cancellation |
+| sla check | [0 pass, 1 violation or invalid contract, 2 invocation error, 3 contract or output I/O error, 4 incomplete, 130 cancellation](#check-service-commitments) |
 | data serve | 0 graceful shutdown; 2 startup/selection/invocation error; framework cancellation can return 130 |
 | validate, inspect, diff, schema export, dialect export, lineage export, data preview, data pull | 0 success; 1 invalid/unsupported document or operation; 2 invocation error; 3 I/O failure; 130 cancellation |
 | contract satisfies | 0 gate passes; 1 Unsatisfied or default Unknown; 2 input/invocation/I/O/cancellation/analysis error or Unknown under error policy |
@@ -57,7 +59,7 @@ Use `--help`, `-h` or `-?` for help. Root version switches are `--version` and `
 ## Shared options
 
 The CLI uses Spectre.Console.Cli. Commands are grouped under `contract`, `schema`,
-`data`, `quality`, `dialect`, `lineage`, `connector`, and `config`. `infer` remains a compatibility
+`data`, `sla`, `quality`, `dialect`, `lineage`, `connector`, and `config`. `infer` remains a compatibility
 entry point for `schema infer`. Schema export and generation require their explicit grouped commands.
 
 | Option | Meaning |
@@ -93,6 +95,97 @@ packata schema export contract.yaml --asset customers --output-format json-schem
 packata data preview datapackage.json --asset customers --output-format csv -o customers.csv
 ```
 
+
+<!-- cli:sla check -->
+## Check service commitments
+
+`packata sla check <SOURCE>` checks declared freshness and latency using data
+from the selected endpoint in an ODCS contract. For a two-hour limit on `orders.loaded_at`, an observation
+at 10:00 UTC with a latest load at 07:30 UTC reports a violation of the
+threshold with a measured age of 2 hours 30 minutes. A latest load at 08:00 UTC
+passes because the limit is inclusive.
+
+```console
+packata sla check orders.odcs.yaml --endpoint production --as-of 2026-11-28T10:00:00Z --output-format json
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--endpoint <ID>` | Select the exact endpoint ID, such as the ODCS server name. Omit it when exactly one endpoint applies. |
+| `--as-of <TIMESTAMP>` | Set the observation time in ISO 8601 with seconds and an explicit offset. The default is the current UTC time captured once at startup. |
+| `--input-format auto\|odcs\|datapackage` | Select the contract parser. The default is auto. |
+| `--output-format text\|json` | Write a readable report or JSON to stdout. The default is text. |
+
+Declare each threshold on the SLA property and link that property to its evidence entry.
+Packata resolves the referenced evidence file relative to the contract.
+
+```yaml
+slaProperties:
+  - property: freshness
+    element: orders.loaded_at
+    value: 2
+    unit: hours
+    customProperties:
+      - vendor: packata
+        property: evidence
+        value:
+          file: ./orders.sla.yaml
+          entry: ordersFreshness
+  - property: latency
+    element: orders
+    value: 15
+    unit: minutes
+    customProperties:
+      - vendor: packata
+        property: evidence
+        value:
+          file: ./orders.sla.yaml
+          entry: ordersDeliveryLatency
+```
+
+In `orders.sla.yaml`, declare one policy per referenced evidence entry:
+
+```yaml
+evidence:
+  ordersFreshness:
+    latestTimestampAge:
+      timestampField: loaded_at
+  ordersDeliveryLatency:
+    source:
+      window:
+        timestampField: delivered_at
+        lookback: '1.00:00:00'
+    maxTimestampDifference:
+      startTimestampField: event_at
+      endTimestampField: delivered_at
+```
+
+Both entries read the inherited contract endpoint and asset. If an SLA property
+omits its `element`, the selected endpoint must have a unique applicable asset.
+Freshness takes the latest timestamp in the supplied snapshot. Latency uses a
+positive lookback and selects rows whose end timestamp is at or after
+`as-of - lookback` and before `as-of`. For database endpoints, the query applies
+those bounds and returns the two timestamp columns. The policy finds the
+maximum end-minus-start duration. Each selected row must contain both
+timestamps for the same delivery. Use a stable snapshot as of
+the observation time to reproduce a result. Timestamps from text files use ISO
+8601 with seconds and an explicit offset.
+
+The report includes the endpoint, observation time, and each commitment's result
+or finding with its normalized threshold when available. Executed checks include
+the policy and any measured value and unit. JSON durations have `calendarMonths` and `elapsed`
+fields. Missing or ambiguous evidence references, unreadable or malformed evidence files,
+unsupported commitments, unavailable timestamps, and incomplete reads produce incomplete results. Each scan is
+limited to 100,000 rows and 30 seconds.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | All commitments passed. |
+| 1 | All checks completed and at least one commitment was violated, or the contract document was invalid. |
+| 2 | Invalid invocation. |
+| 3 | The contract could not be read, or report output failed. |
+| 4 | The check is incomplete, including when some commitments could not be checked and others were violated. |
+| 130 | Cancelled. |
 
 <!-- cli:lineage export -->
 ## Export declared lineage
@@ -739,6 +832,7 @@ packata data pull https://example.org/dataset/datapackage.yaml --output-dir ./da
 | `--output <PATH>`, `-o <PATH>` | Stdout when omitted | New destination file; existing files are protected |
 | `--connector <SCHEME=ID>` | Repeatable; persisted preference otherwise | Invocation connector preference |
 | `--connection-env <ENDPOINT=VARIABLE>` | Repeatable; omitted by default | Runtime database URL from environment; never persisted |
+| `--access-token-file-env <ENDPOINT=VARIABLE>` | Repeatable; omitted by default | SQL Server Entra credential file path from a named environment variable |
 
 All shown positional arguments are required. Use `--help` for command help.
 

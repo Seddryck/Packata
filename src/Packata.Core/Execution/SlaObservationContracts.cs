@@ -30,7 +30,12 @@ public enum SlaMeasurementPolicy
 public sealed record SlaEvaluationBinding(SlaCommitmentReference Commitment, QualityTarget Target,
     string EndpointId, string SourceId, SlaMeasurementPolicy Policy,
     string TimestampField, ContractDuration? Lookback = null, string? EndTimestampField = null,
-    string? AvailabilityField = null, TimeZoneInfo? SourceTimeZone = null, TimeZoneInfo? CalendarTimeZone = null);
+    string? AvailabilityField = null, TimeZoneInfo? SourceTimeZone = null, TimeZoneInfo? CalendarTimeZone = null)
+{
+    /// <summary>Use the latest timestamp over the entire source through the observation time.</summary>
+    /// <value>True for freshness observations that have no lower time bound.</value>
+    public bool ScanEntireSource { get; init; }
+}
 
 public sealed class SlaEvaluationBindings
 {
@@ -48,7 +53,11 @@ public sealed class SlaEvaluationBindings
 public readonly record struct SlaObservationWindow(DateTimeOffset Start, DateTimeOffset End);
 
 public sealed record SlaObservationRequest(SlaEvaluationBinding Binding, string SnapshotId,
-    DateTimeOffset ObservationTime, SlaObservationWindow Window);
+    DateTimeOffset ObservationTime, SlaObservationWindow Window)
+{
+    /// <summary>Interprets a typed observation timestamp using the binding's source time zone.</summary>
+    public DateTimeOffset ResolveTimestamp(object? value) => SlaObservationTime.Timestamp(value, Binding.SourceTimeZone);
+}
 
 /// <summary>
 /// An authoritative observation for the requested target and policy. Complete certifies the entire
