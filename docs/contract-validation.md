@@ -45,7 +45,7 @@ numbers and unsupported explicit tags are rejected. JSON input uses JSON syntax.
 
 | Standard | Selection and pinned artifact |
 | --- | --- |
-| ODCS | Requires an explicit `apiVersion: v3.2.0`. Contract `version` is independent. Validation derives its schema from the pinned [official companion schema](https://github.com/bitol-io/open-data-contract-standard/blob/f0bdad95346905d500be5ef4b2c2d9b1d95223b7/schema/odcs-json-schema-v3.2.0.json), Draft 2019-09, with format assertions and Packata's key/value tag preview enabled. |
+| ODCS | Requires an explicit `apiVersion: v3.2.0`. Contract `version` is independent. Validation derives its schema from the pinned [2026-11-17 companion schema snapshot from upstream dev](https://github.com/bitol-io/open-data-contract-standard/blob/7c7597ee04ec58f67ea4a9cbcddab2043ff7d01f/schema/odcs-json-schema-v3.2.0-20261117.json), Draft 2019-09, with format assertions and Packata's key/value tag preview enabled. |
 | Data Package | Defaults to the pinned v2 profile when `$schema` is absent, using Draft 7 and format assertions. Packata embeds the official profile verbatim and applies a validation correction for the string-valued `fieldsMatch` property. [Table Schema specification](https://datapackage.org/standard/table-schema/#fieldsmatch) |
 | Packata Category Tables 1.0.0 | Explicit `$schema: https://raw.githubusercontent.com/Seddryck/Packata/profile-category-tables-v1.0.0/docs/profiles/category-tables/1.0.0/datapackage.json` selects the self-contained Draft 7 compatibility profile. It adds reference objects and category field maps while retaining inline categories and other v2 assertions. See the [complete recipe example]({{ '/datapackage-categories/' | relative_url }}#category-tables-recipe). |
 
@@ -61,6 +61,29 @@ the VS Code validation output. The recipe profile checks descriptor structure;
 semantic checks additionally verify local resource/field bindings, type agreement,
 required and unique codes, unique string labels and label encoding prerequisites.
 Neither layer reads lookup rows or resolves external packages.
+
+### Bundled ODCS schema revisions
+
+| Revision | Upstream change |
+| --- | --- |
+| `v3.2.0-20260828` | Final pre-release snapshot |
+| `v3.2.0-20260908` | Initial v3.2.0 release |
+| `v3.2.0-20261029` | Allows multiple comparison operators in a SQL or library quality rule |
+| `v3.2.0-20261117` | Allows custom relationship types and retains the `foreignKey` default |
+
+Run `packata contract list` to see the bundled revisions and the default.
+Both ODCS validation profiles default to `v3.2.0-20261117` for contracts
+declaring `apiVersion: v3.2.0`.
+
+```bash
+packata contract list
+packata contract validate contract.odcs.yaml --schema-revision v3.2.0-20260908
+```
+
+`--schema-revision` accepts an exact bundled revision for ODCS schema-only or
+combined validation. Include `--schema` to run only schema checks. Validation
+reports show the selected revision, and historical revisions pin only the schema
+assertions. Semantic checks still use the current Packata version.
 
 ### ODCS key/value tag preview
 
@@ -103,7 +126,7 @@ vocabularies) are not enforced as normative requirements.
 | Enums and vectors | Nonempty enum with unique **values**, independent of metadata; non-null scalar values match the logical type without numeric/string coercion; vectors require positive integer dimensions | ODCS plus Packata's non-null enum model. Scalar range support follows the native model. |
 | Servers | Unique declarations, supported encoding placement, local directory servers require object physical names | ODCS plus Packata binding rules. Multiple servers do not acquire inferred asset bindings. No endpoint availability or authentication checks. |
 | Governance | Scoped IDs/names, team joining date ≤ leaving date, replacement identifies a different declared member | Declaration consistency. No IAM, email ownership, or organizational policy evaluation. |
-| Quality | Type-specific definition, known library metric, custom implementation presence, metric/deprecated-rule conflicts, expectations on measured rules, numeric ordering operands and ascending two-value ranges | ODCS declaration consistency. Custom adapter/normalization limitations remain warnings. No SQL/expression execution, scheduler validation or metric measurement. |
+| Quality | Type-specific definition, known library metric, custom implementation presence, metric/deprecated-rule conflicts, one or more expectations on measured rules, numeric ordering operands and ascending two-value ranges | ODCS declaration consistency. Custom adapter/normalization limitations remain warnings. No SQL/expression execution, scheduler validation or metric measurement. |
 | SLA | Existing duration/unit, availability percentage/window, element-path and lifecycle milestone normalization; invalid recognized declarations are errors | Packata normalization rules; unsupported SLA property names remain warnings and metadata. No compliance evaluation. |
 | Category tables | Retains category declarations, field-map, referenced object/property and binding checks (`ODCS006`/`ODCS007`) | **Packata extension**, declared through `vendor: packata`; no lookup dataset reads. |
 

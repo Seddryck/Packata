@@ -4,7 +4,11 @@ using Json.Schema;
 
 namespace Packata.Application.Validation;
 
-public sealed record DescriptorProfile(string Uri, string Label, string Format);
+public sealed record DescriptorProfile(string Uri, string Label, string Format)
+{
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public string? SchemaRevision { get; init; }
+}
 
 /// <summary>Explicit, offline profile selection. Source URIs never trigger downloads.</summary>
 public static class DescriptorProfiles
@@ -12,18 +16,28 @@ public static class DescriptorProfiles
     public static string DataPackageUri => Registrations["datapackage"].Profile.Uri;
     public static string CategoryTablesUri => Registrations["category-tables"].Profile.Uri;
     public static string OdcsUri => Registrations["odcs"].Profile.Uri;
-    public static string OdcsSpatialRfc0048Uri => Registrations["odcs-spatial-rfc0048"].Profile.Uri;
+    public static string OdcsSpatialRfc0048Uri => Registrations[SpatialId].Profile.Uri;
+    public static string DefaultOdcsSchemaRevision => Registrations["odcs"].Profile.SchemaRevision!;
 
+    private const string SpatialId = "odcs-spatial-rfc0048";
     private sealed record Registration(DescriptorProfile Profile, Lazy<JsonSchema> Artifact);
-    private sealed record Definition(string Id, string Uri, string Label, string Format, string File, string Dialect);
+    private sealed record Definition(string Id, string Uri, string Label, string Format, string File, string Dialect, string? Revision);
     private static readonly IReadOnlyDictionary<string, Registration> Registrations = ReadRegistry();
 
-    internal static DescriptorProfile? Select(JsonObject root, bool odcs, bool spatialRfc0048 = false)
+    public static IReadOnlyList<string> OdcsSchemaRevisions { get; } = Array.AsReadOnly(Registrations.Values
+        .Select(item => item.Profile.SchemaRevision).OfType<string>()
+        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
+
+    internal static DescriptorProfile? Select(JsonObject root, bool odcs, bool spatialRfc0048 = false, string? schemaRevision = null)
     {
-        string? uri = DataPackageUri;
-        if (odcs) uri = spatialRfc0048 ? OdcsSpatialRfc0048Uri : OdcsUri;
-        else if (root.ContainsKey("$schema")) uri = DescriptorValidation.Text(root["$schema"]);
-        return Registrations.Values.FirstOrDefault(item => item.Profile.Uri == uri)?.Profile;
+        if (odcs)
+        {
+            var revision = schemaRevision ?? DefaultOdcsSchemaRevision;
+            return Registrations.Values.FirstOrDefault(item => item.Profile.SchemaRevision == revision
+                && (item.Profile.Uri == OdcsSpatialRfc0048Uri) == spatialRfc0048)?.Profile;
+        }
+        var uri = root.ContainsKey("$schema") ? DescriptorValidation.Text(root["$schema"]) : DataPackageUri;
+        return Registrations.Values.FirstOrDefault(item => item.Profile.Format == "datapackage" && item.Profile.Uri == uri)?.Profile;
     }
 
     internal static JsonSchema Schema(DescriptorProfile profile) => Registrations.Values.Single(item => item.Profile == profile).Artifact.Value;
@@ -32,16 +46,31 @@ public static class DescriptorProfiles
     {
         var definitions = JsonSerializer.Deserialize<Definition[]>(ReadResource("profiles.json"), new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidOperationException("The pinned profile registry is missing.");
-        return definitions.ToDictionary(item => item.Id, item => new Registration(new(item.Uri, item.Label, item.Format),
-            new(() => JsonSchema.FromText(SchemaText(item), new BuildOptions { Dialect = item.Dialect switch
+        var spatial = definitions.Single(item => item.Id == SpatialId);
+        var spatialRevisions = definitions.Where(item => item.Revision is not null)
+            .Select(item => spatial with
             {
-                "draft7" => Dialect.Draft07,
-                "draft2019-09" => Dialect.Draft201909,
-                _ => throw new InvalidOperationException("Unsupported pinned schema dialect.")
-            } }))));
+                Id = item.Id == "odcs" ? SpatialId : $"{SpatialId}:{item.Revision}",
+                File = item.File,
+                Revision = item.Revision
+            });
+        return definitions.Where(item => item.Id != SpatialId).Concat(spatialRevisions)
+            .ToDictionary(item => item.Id, item => new Registration(
+                new(item.Uri, item.Label, item.Format) { SchemaRevision = item.Revision },
+                new(() => JsonSchema.FromText(SchemaText(item, item.Uri == spatial.Uri), new BuildOptions
+                {
+                    // Spatial revisions share the profile URI, so each schema needs its own registry.
+                    SchemaRegistry = new SchemaRegistry(),
+                    Dialect = item.Dialect switch
+                    {
+                        "draft7" => Dialect.Draft07,
+                        "draft2019-09" => Dialect.Draft201909,
+                        _ => throw new InvalidOperationException("Unsupported pinned schema dialect.")
+                    }
+                }))));
     }
 
-    private static string SchemaText(Definition definition)
+    private static string SchemaText(Definition definition, bool spatialRfc0048)
     {
         var text = ReadResource(definition.File);
         if (definition.Id == "datapackage")
@@ -52,7 +81,7 @@ public static class DescriptorProfiles
             properties["fieldsMatch"] = RequireNode(properties, "fieldsMatch", "item").DeepClone();
             return package.ToJsonString();
         }
-        if (definition.Id is not ("odcs" or "odcs-spatial-rfc0048")) return text;
+        if (definition.Format != "odcs") return text;
 
         // The pinned ODCS artifact stays verbatim. Only consumers of the shared Tags
         // definition get the proposed extension, including through nested references.
@@ -71,7 +100,7 @@ public static class DescriptorProfiles
               ]
             }
             """);
-        if (definition.Id == "odcs-spatial-rfc0048")
+        if (spatialRfc0048)
         {
             schema["$id"] = definition.Uri;
             AddSpatialProfile(schema);

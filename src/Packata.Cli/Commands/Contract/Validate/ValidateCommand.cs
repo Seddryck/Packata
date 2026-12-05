@@ -22,7 +22,7 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
             using var document = await ContractSource.LoadAsync(settings.Source, settings.InputFormat, cancellationToken, rawOnly: true).ConfigureAwait(false);
             var mappingOptions = selected.HasFlag(ValidationLayers.Semantic)
                 ? new CliConfiguration().MappingOptions() : ContractMappingOptions.Default;
-            var report = DescriptorValidation.Validate(document.OriginalText, settings.InputFormat, selected, document.BaseUri, cancellationToken, mappingOptions);
+            var report = DescriptorValidation.Validate(document.OriginalText, settings.InputFormat, selected, document.BaseUri, cancellationToken, mappingOptions, settings.SchemaRevision);
             diagnostics = report.Diagnostics;
             layers = report.Layers;
             profile = report.Profile;
@@ -60,6 +60,7 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
         {
             output.Writer.WriteLine(valid ? "Contract is valid." : "Contract is invalid.");
             if (profile is not null) output.Writer.WriteLine($"Profile: {profile.Label} ({profile.Uri})");
+            if (profile?.SchemaRevision is { } revision) output.Writer.WriteLine($"Schema revision: {revision}");
             foreach (var layer in layers) output.Writer.WriteLine($"{layer.Layer}: {layer.State}{(layer.Reason is null ? "" : " — " + layer.Reason)}");
             foreach (var diagnostic in diagnostics) CommandOutput.Diagnostic(new(diagnostic.Code, diagnostic.Severity, diagnostic.SourcePath, $"[{diagnostic.Layer}] {diagnostic.Message}"));
         }

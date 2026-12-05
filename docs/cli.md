@@ -18,6 +18,7 @@ The existing `packata infer` command remains available.
 | Command | Reference |
 | --- | --- |
 | `contract validate` | [Validate](#validate-a-contract) |
+| `contract list` | [List ODCS schema revisions](#list-odcs-schema-revisions) |
 | `contract inspect` | [Inspect](#inspect-the-canonical-contract) |
 | `contract diff` | [Factual differences](#compare-two-contract-versions) |
 | `contract compare` | [Consumer compatibility](#assess-consumer-compatibility) |
@@ -306,6 +307,16 @@ Use `dialect export` to export declared settings without sampling data, and `sch
 to discover fields and dialect together. See the [dialect guide]({{ '/csv-dialect-export/' | relative_url }})
 for the dialect-only workflow.
 
+<!-- cli:contract list -->
+## List ODCS schema revisions
+
+`packata contract list`
+
+Lists all bundled ODCS schema revisions and marks the default. Use a revision
+from the list with `contract validate --schema-revision`.
+
+<!-- end-cli -->
+
 <!-- cli:contract validate -->
 ## Validate a contract
 
@@ -315,6 +326,7 @@ for the dialect-only workflow.
 | --- | --- | --- |
 | `--input-format <FORMAT>` | `auto`, `odcs`, `datapackage`; `auto` | Source standard; locations remain command-specific |
 | `--schema` | Selected with `--semantic` by default | Official source-descriptor JSON Schema validation |
+| `--schema-revision <REVISION>` | Bundled revision; `v3.2.0-20261117` by default for ODCS v3.2.0 | Select the schema snapshot for ODCS schema-only or combined validation. See [List ODCS schema revisions](#list-odcs-schema-revisions). |
 | `--semantic` | Selected with `--schema` by default | Declaration consistency and Packata binding checks |
 | `--output-format <FORMAT>` | `text`, `json`; `text` | Result representation |
 | `--output <PATH>`, `-o <PATH>` | Stdout when omitted | New destination file; existing files are protected |
@@ -325,6 +337,7 @@ All shown positional arguments are required. Use `--help` for command help.
 packata contract validate contract.yaml
 packata contract validate datapackage.json --output-format json
 packata contract validate descriptor --input-format odcs
+packata contract validate contract.odcs.yaml --schema --schema-revision v3.2.0-20260908
 ```
 
 Use this command to check an ODCS 3.2.0 contract written in YAML or a Data Package v2

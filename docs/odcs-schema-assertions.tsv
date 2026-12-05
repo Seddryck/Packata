@@ -642,39 +642,39 @@ schemaPath	keyword	constraint
 /$defs/DataQualityChecks/items	items	(subschema; see pinned artifact)
 /$defs/DataQualityChecks/items/$ref	$ref	"#/$defs/DataQuality"
 /$defs/DataQualityOperators/type	type	"object"
-/$defs/DataQualityOperators/oneOf	oneOf	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/0/properties	properties	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/0/required	required	["mustBe"]
-/$defs/DataQualityOperators/oneOf/1/properties	properties	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/1/required	required	["mustNotBe"]
-/$defs/DataQualityOperators/oneOf/2/properties	properties	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/2/properties/mustBeGreaterThan/type	type	"number"
-/$defs/DataQualityOperators/oneOf/2/required	required	["mustBeGreaterThan"]
-/$defs/DataQualityOperators/oneOf/3/properties	properties	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/3/properties/mustBeGreaterOrEqualTo/type	type	"number"
-/$defs/DataQualityOperators/oneOf/3/required	required	["mustBeGreaterOrEqualTo"]
-/$defs/DataQualityOperators/oneOf/4/properties	properties	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/4/properties/mustBeLessThan/type	type	"number"
-/$defs/DataQualityOperators/oneOf/4/required	required	["mustBeLessThan"]
-/$defs/DataQualityOperators/oneOf/5/properties	properties	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/5/properties/mustBeLessOrEqualTo/type	type	"number"
-/$defs/DataQualityOperators/oneOf/5/required	required	["mustBeLessOrEqualTo"]
-/$defs/DataQualityOperators/oneOf/6/properties	properties	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/6/properties/mustBeBetween/type	type	"array"
-/$defs/DataQualityOperators/oneOf/6/properties/mustBeBetween/minItems	minItems	2
-/$defs/DataQualityOperators/oneOf/6/properties/mustBeBetween/maxItems	maxItems	2
-/$defs/DataQualityOperators/oneOf/6/properties/mustBeBetween/uniqueItems	uniqueItems	true
-/$defs/DataQualityOperators/oneOf/6/properties/mustBeBetween/items	items	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/6/properties/mustBeBetween/items/type	type	"number"
-/$defs/DataQualityOperators/oneOf/6/required	required	["mustBeBetween"]
-/$defs/DataQualityOperators/oneOf/7/properties	properties	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/7/properties/mustNotBeBetween/type	type	"array"
-/$defs/DataQualityOperators/oneOf/7/properties/mustNotBeBetween/minItems	minItems	2
-/$defs/DataQualityOperators/oneOf/7/properties/mustNotBeBetween/maxItems	maxItems	2
-/$defs/DataQualityOperators/oneOf/7/properties/mustNotBeBetween/uniqueItems	uniqueItems	true
-/$defs/DataQualityOperators/oneOf/7/properties/mustNotBeBetween/items	items	(subschema; see pinned artifact)
-/$defs/DataQualityOperators/oneOf/7/properties/mustNotBeBetween/items/type	type	"number"
-/$defs/DataQualityOperators/oneOf/7/required	required	["mustNotBeBetween"]
+/$defs/DataQualityOperators/anyOf	anyOf	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/0/properties	properties	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/0/required	required	["mustBe"]
+/$defs/DataQualityOperators/anyOf/1/properties	properties	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/1/required	required	["mustNotBe"]
+/$defs/DataQualityOperators/anyOf/2/properties	properties	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/2/properties/mustBeGreaterThan/type	type	"number"
+/$defs/DataQualityOperators/anyOf/2/required	required	["mustBeGreaterThan"]
+/$defs/DataQualityOperators/anyOf/3/properties	properties	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/3/properties/mustBeGreaterOrEqualTo/type	type	"number"
+/$defs/DataQualityOperators/anyOf/3/required	required	["mustBeGreaterOrEqualTo"]
+/$defs/DataQualityOperators/anyOf/4/properties	properties	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/4/properties/mustBeLessThan/type	type	"number"
+/$defs/DataQualityOperators/anyOf/4/required	required	["mustBeLessThan"]
+/$defs/DataQualityOperators/anyOf/5/properties	properties	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/5/properties/mustBeLessOrEqualTo/type	type	"number"
+/$defs/DataQualityOperators/anyOf/5/required	required	["mustBeLessOrEqualTo"]
+/$defs/DataQualityOperators/anyOf/6/properties	properties	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/6/properties/mustBeBetween/type	type	"array"
+/$defs/DataQualityOperators/anyOf/6/properties/mustBeBetween/minItems	minItems	2
+/$defs/DataQualityOperators/anyOf/6/properties/mustBeBetween/maxItems	maxItems	2
+/$defs/DataQualityOperators/anyOf/6/properties/mustBeBetween/uniqueItems	uniqueItems	true
+/$defs/DataQualityOperators/anyOf/6/properties/mustBeBetween/items	items	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/6/properties/mustBeBetween/items/type	type	"number"
+/$defs/DataQualityOperators/anyOf/6/required	required	["mustBeBetween"]
+/$defs/DataQualityOperators/anyOf/7/properties	properties	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/7/properties/mustNotBeBetween/type	type	"array"
+/$defs/DataQualityOperators/anyOf/7/properties/mustNotBeBetween/minItems	minItems	2
+/$defs/DataQualityOperators/anyOf/7/properties/mustNotBeBetween/maxItems	maxItems	2
+/$defs/DataQualityOperators/anyOf/7/properties/mustNotBeBetween/uniqueItems	uniqueItems	true
+/$defs/DataQualityOperators/anyOf/7/properties/mustNotBeBetween/items	items	(subschema; see pinned artifact)
+/$defs/DataQualityOperators/anyOf/7/properties/mustNotBeBetween/items/type	type	"number"
+/$defs/DataQualityOperators/anyOf/7/required	required	["mustNotBeBetween"]
 /$defs/DataQualityLibrary/type	type	"object"
 /$defs/DataQualityLibrary/allOf	allOf	(subschema; see pinned artifact)
 /$defs/DataQualityLibrary/allOf/0/$ref	$ref	"#/$defs/DataQualityOperators"
@@ -851,7 +851,6 @@ schemaPath	keyword	constraint
 /$defs/RelationshipBase/properties	properties	(subschema; see pinned artifact)
 /$defs/RelationshipBase/properties/id/type	type	"string"
 /$defs/RelationshipBase/properties/type/type	type	"string"
-/$defs/RelationshipBase/properties/type/enum	enum	["foreignKey"]
 /$defs/RelationshipBase/properties/from/oneOf	oneOf	(subschema; see pinned artifact)
 /$defs/RelationshipBase/properties/from/oneOf/0/anyOf	anyOf	(subschema; see pinned artifact)
 /$defs/RelationshipBase/properties/from/oneOf/0/anyOf/0/$ref	$ref	"#/$defs/ShorthandReference"

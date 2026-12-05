@@ -232,6 +232,8 @@ Validate and inspect ODCS or Data Package v2 contracts, then preview an asset's 
 
 ```console
 packata contract validate contract.yaml
+packata contract list
+packata contract validate contract.odcs.yaml --schema-revision v3.2.0-20260908
 packata contract inspect contract.yaml --asset customers --output-format json
 packata data preview contract.yaml --asset customers --limit 20
 ```

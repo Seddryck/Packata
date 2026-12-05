@@ -51,6 +51,69 @@ public sealed class ValidateCommandTests
     }
 
     [Test]
+    public async Task ContractList_ShowsAllBundledRevisionsAndMarksDefault()
+    {
+        var result = await CliWorkspace.Run("contract", "list");
+
+        Assert.That(result.ExitCode, Is.Zero, result.Error);
+        Assert.That(result.Output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(new[]
+        {
+            "v3.2.0-20260828",
+            "v3.2.0-20260908",
+            "v3.2.0-20261029",
+            "v3.2.0-20261117 (default)"
+        }));
+    }
+
+    [TestCase("v3.2.0-20260828", false, false)]
+    [TestCase("v3.2.0-20260908", false, false)]
+    [TestCase("v3.2.0-20261029", false, true)]
+    [TestCase("v3.2.0-20261117", true, true)]
+    [TestCase(null, true, true)]
+    public async Task Validate_UsesTheAssertionsFromTheSelectedRevision(string? revision, bool customTypeAllowed, bool multipleOperatorsAllowed)
+    {
+        using var workspace = new CliWorkspace();
+        const string prefix = """
+            {"apiVersion":"v3.2.0","kind":"DataContract","id":"c","version":"1.0.0","status":"draft",
+             "schema":[{"name":"users","properties":[{"name":"id","logicalType":"integer"}]
+            """;
+        var relationship = workspace.Write("relationship.json", prefix + """
+            ,"relationships":[{"from":"users.id","to":"users.id","type":"custom"}]}]}
+            """);
+        var quality = workspace.Write("quality.json", prefix + """
+            ,"quality":[{"type":"sql","query":"select 1","mustBeGreaterThan":0,"mustBeLessThan":10}]}]}
+            """);
+
+        foreach (var (source, expected) in new[] { (relationship, customTypeAllowed), (quality, multipleOperatorsAllowed) })
+        {
+            var args = new List<string> { "contract", "validate", source, "--output-format", "json" };
+            if (source == quality) args.Add("--schema");
+            if (revision is not null) args.AddRange(["--schema-revision", revision]);
+            var result = await CliWorkspace.Run(args.ToArray());
+            var report = JObject.Parse(result.Output);
+
+            Assert.That(result.ExitCode, Is.EqualTo(expected ? 0 : 1), result.Output + result.Error);
+            Assert.That((string?)report["profile"]!["schemaRevision"], Is.EqualTo(revision ?? "v3.2.0-20261117"));
+        }
+    }
+
+    [TestCase(CliWorkspace.Odcs, "v3.2.0-20261118", "--schema", "VAL_SCHEMA_REVISION")]
+    [TestCase(CliWorkspace.PackageJson, "v3.2.0-20261117", "--schema", "VAL_SCHEMA_REVISION")]
+    [TestCase(CliWorkspace.Odcs, "v3.2.0-20261117", "--semantic", "VAL_SCHEMA_REVISION")]
+    [TestCase("apiVersion: v3.1.0\nkind: DataContract", "v3.2.0-20261117", "--schema", "VAL_VERSION")]
+    public async Task Validate_RejectsInapplicableRevisions(string text, string revision, string layer, string expectedCode)
+    {
+        using var workspace = new CliWorkspace();
+        var path = workspace.Write("contract.yaml", text);
+        var result = await CliWorkspace.Run("contract", "validate", path, layer, "--schema-revision", revision, "--output-format", "json");
+        var report = JObject.Parse(result.Output);
+
+        Assert.That(result.ExitCode, Is.EqualTo(1));
+        Assert.That((string?)report["diagnostics"]![0]!["code"], Is.EqualTo(expectedCode));
+        Assert.That((string?)report["layers"]![0]!["state"], Is.EqualTo("Skipped"));
+    }
+
+    [Test]
     public async Task Validate_ReportsStructuredDiagnosticsForInvalidPackage()
     {
         using var workspace = new CliWorkspace();
