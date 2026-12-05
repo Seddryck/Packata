@@ -32,7 +32,7 @@ internal sealed class ValidateSettings : ContractSettings
     public string? SchemaRevision { get; init; }
 
     [CommandOption("--schema")]
-    [Description("Validate the original descriptor against its official JSON Schema.")]
+    [Description("Validate the original descriptor against its selected JSON Schema profile.")]
     public bool Schema { get; init; }
 
     [CommandOption("--semantic")]

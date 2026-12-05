@@ -12,6 +12,8 @@ public sealed class JsonSchemaDocument : Dictionary<string, object?>
 /// <summary>Converts a canonical asset to a schema for one dataset record.</summary>
 public static class JsonSchemaExport
 {
+    internal const string UnitAnnotation = "x-packata-unit";
+
     public static JsonSchemaDocument ToJsonSchema(this DataAsset asset)
     {
         ArgumentNullException.ThrowIfNull(asset);
@@ -60,6 +62,7 @@ public static class JsonSchemaExport
         var type = GetJsonType(field, path);
         if (type is not null) result["type"] = JsonTypeDeclaration(type, field);
         if (field.Description is not null) result["description"] = field.Description;
+        if (field.Unit is not null) result[UnitAnnotation] = field.Unit;
         if (type is null) return result;
 
         var format = GetJsonFormat(field);

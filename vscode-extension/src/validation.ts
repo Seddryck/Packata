@@ -4,12 +4,17 @@ import { Position } from './protocol';
 export interface ValidatorOption {
   id: string; label: string; description: string; formats: string[]; blockedBySelected: string[];
 }
-export interface ValidationOptions { schemaVersion: number; format: string; validators: ValidatorOption[] }
+export interface SchemaRevision { id: string; specificationVersion: string; snapshotDate: string; sourceUrl: string; sourceCommit: string; sha256: string }
+export interface ValidationOptions { schemaVersion: number; format: string; validators: ValidatorOption[]; schemaRevisions?: SchemaRevision[] }
 export type CheckState = 'Passed' | 'Failed' | 'NotSelected' | 'Blocked' | 'Cancelled' | 'ExecutionError';
 export interface ValidationCheck { id: string; label: string; state: CheckState; errors: number; reason?: string }
 export interface ValidationReport {
   schemaVersion: number; uri: string; version: number | null; valid: boolean; format: string;
   profile?: { uri: string; label: string; format: string };
+  extensions?: { uri: string; label: string; format: string }[];
+  schemaRevision?: SchemaRevision;
+  officialSchemaValid?: boolean;
+  allowLegacySlaUnits?: boolean;
   checks: ValidationCheck[];
   diagnostics: { code: string; severity: string; sourcePath: string; message: string; layer: string;
     range?: { start: Position; end: Position } }[];

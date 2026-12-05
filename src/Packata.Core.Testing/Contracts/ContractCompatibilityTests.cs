@@ -9,6 +9,34 @@ public class ContractCompatibilityTests
         [new("orders", "orders", null, null, AssetKind.Table, new(fields))], [], new());
     private static CompatibilityResult Compare(DataField before, DataField after) => ContractCompatibility.Compare(Contract(before), Contract(after));
 
+    [TestCase("MW", "MW", CompatibilityOutcome.Compatible)]
+    [TestCase("MW", "mW", CompatibilityOutcome.Breaking)]
+    [TestCase(null, "EUR", CompatibilityOutcome.Breaking)]
+    [TestCase("EUR", null, CompatibilityOutcome.Breaking)]
+    public void FieldUnits_CompareExactTokens(string? baseline, string? candidate, CompatibilityOutcome expected)
+    {
+        var field = new DataField("amount", "number") { Unit = baseline };
+        var result = Compare(field, field with { Unit = candidate });
+        Assert.That(result.Outcome, Is.EqualTo(expected));
+        if (baseline == candidate) Assert.That(result.Findings, Is.Empty);
+        else Assert.That(result.Findings.Single().Rule, Is.EqualTo("field-unit"));
+    }
+
+    [Test]
+    public void MeasureUnitChangesAreBreaking()
+    {
+        DataContract Measured(string unit)
+        {
+            var contract = Contract();
+            var asset = contract.Assets[0];
+            return contract with
+            { Assets = [asset with { Schema = asset.Schema! with { Measures = [new("revenue") { Unit = unit }] } }] };
+        }
+        var result = ContractCompatibility.Compare(Measured("EUR"), Measured("USD"));
+        Assert.That(result.Outcome, Is.EqualTo(CompatibilityOutcome.Breaking));
+        Assert.That(result.Findings.Single().Rule, Is.EqualTo("measure-unit"));
+    }
+
     [Test]
     public void SpatialMetadataChanges_RequireDedicatedCompatibilityPolicy()
     {

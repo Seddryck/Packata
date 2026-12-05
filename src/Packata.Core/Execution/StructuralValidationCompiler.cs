@@ -152,7 +152,7 @@ public sealed class StructuralValidationCompiler : IRuleCompiler<DataAsset>
     private RuleMeasurement Relationship(DataAsset sourceAsset, DatasetStructure source, DataRelationship relationship, DataContract? contract)
     {
         if (Unavailable(source) is { } missing) return missing;
-        if (!relationship.Kind.Equals("foreignKey", StringComparison.OrdinalIgnoreCase)) return Unknown("RELATIONSHIP_UNSUPPORTED");
+        if (relationship.Kind != "foreignKey") return Unknown("RELATIONSHIP_UNSUPPORTED");
         var targetAsset = RelationshipTarget(relationship, contract);
         if (targetAsset is null) return Unknown("RELATIONSHIP_DECLARATION_UNRESOLVED");
         var observations = relationship.TargetAsset == source.AssetId ? [source] : _observations.Where(o => o.AssetId == relationship.TargetAsset).ToArray();

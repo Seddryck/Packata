@@ -19,7 +19,7 @@ internal sealed class DdlReferences(ContractDocument document, DataContract cont
             foreach (var relationship in asset.Schema!.Relationships)
             {
                 token.ThrowIfCancellationRequested();
-                var target = relationship.Kind.Equals("foreignKey", StringComparison.OrdinalIgnoreCase)
+                var target = relationship.Kind == "foreignKey"
                     ? await ResolveTargetAsync(asset, relationship).ConfigureAwait(false) : null;
                 relationships.Add(target is null ? relationship : relationship with { TargetAsset = target.Id });
             }

@@ -592,6 +592,12 @@
           "scope": "machine",
           "description": "Optional absolute development server executable path. Empty uses the bundled self-contained server."
         },
+        "packata.validation.schemaRevision": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "Bundled ODCS schema revision for explicit schema validation. Empty selects the latest revision. Run packata contract schema-revisions to list available revisions."
+        },
         "packata.requestTimeout": {
           "type": "number",
           "default": 30000,

@@ -72,7 +72,7 @@ Neither layer reads lookup rows or resolves external packages.
 | `v3.2.0-20261117` | Allows custom relationship types and retains the `foreignKey` default |
 
 Run `packata contract list` to see the bundled revisions and the default.
-Both ODCS validation profiles default to `v3.2.0-20261117` for contracts
+ODCS validation defaults to `v3.2.0-20261117` for contracts
 declaring `apiVersion: v3.2.0`.
 
 ```bash
@@ -84,6 +84,18 @@ packata contract validate contract.odcs.yaml --schema-revision v3.2.0-20260908
 combined validation. Include `--schema` to run only schema checks. Validation
 reports show the selected revision, and historical revisions pin only the schema
 assertions. Semantic checks still use the current Packata version.
+
+An explicit revision requires schema validation and an ODCS descriptor with the
+matching `apiVersion`. Unknown revisions fail without fallback or downloads.
+Application callers can enumerate `DescriptorProfiles.OdcsSchemaSnapshots` and
+pass `schemaRevision` to `DescriptorValidation.Validate`. VS Code can set
+`packata.validation.schemaRevision` for explicitly selected schema checks. Reports
+include the selected revision, pinned source, checksum and active extensions.
+
+Explicit revision selection uses the official artifact and any explicitly enabled
+RFC profiles. Automatic selection also applies Packata's existing key/value tag
+preview. To reproduce semantic checks and experimental profile behavior, pin the
+Packata version and profile settings used for the run.
 
 ### ODCS key/value tag preview
 
@@ -107,6 +119,97 @@ verified statement tags still require strings. The ODCS .NET model exposes the
 ordered entries through `TagEntries`, and its existing `Tags` properties expose
 plain labels. Canonical mapping preserves the mixed entries in ODCS extension
 metadata. The bundled official schema remains pinned verbatim.
+
+### Experimental ODCS profiles
+
+RFC-0048 spatial types and RFC-0069 property units are independently opt-in
+and can be enabled together. The same mapping options apply to schema
+validation, semantic validation and canonical mapping.
+
+```csharp
+var mapping = ContractMappingOptions.Default.WithSpatialTypes().WithUcumUnits();
+```
+
+The declarative equivalents are `Odcs.EnableSpatialRfc0048` and
+`Odcs.EnableUcumUnits`. CLI and editor hosts that use Packata's user
+configuration read `mapping.odcs.enableSpatialRfc0048` and
+`mapping.odcs.enableUcumUnits` as booleans. For example, run
+`packata config set mapping.odcs.enableUcumUnits true`.
+
+With RFC-0069 enabled, schema properties (including nested properties) can
+declare an optional string `unit`, such as `kW.h`, `EUR`, or `persons per household`.
+UCUM and ISO 4217 codes are recommendations. Packata preserves exact spelling
+and case, so `MW` and `mW` are distinct. A unit does not affect the logical,
+physical or CLR type, and Packata does not convert values. Compatibility checks
+treat adding, removing or changing the unit of an existing field as breaking.
+
+Reports include the base profile and the ordered extension identities. The
+existing `profile` identity is preserved for a single extension.
+`officialSchemaValid` reports the unmodified ODCS JSON Schema result, while
+the schema layer reports the configured profile's result.
+
+### SLA duration units with RFC-0069
+
+The experimental units profile also checks durations for freshness, latency,
+frequency and retention. Use the case-sensitive codes `s`, `min`, `h`, `d`,
+`wk`, `mo` and `a`. Months and years use calendar arithmetic in the
+evaluation time zone. The schema still permits omitted units, while mapping
+and semantic validation require a unit to normalize a duration.
+
+During migration, use
+`WithUcumUnits(sla => sla.AllowLegacyUnits())`, set
+`Odcs.AllowLegacySlaUnits = true`, or configure
+`mapping.odcs.allowLegacySlaUnits`. With the profile enabled, these settings
+accept unambiguous legacy aliases such as `hours`, `week` and `yr`.
+The ambiguous `m` still requires an explicit `min` or `mo`. The report
+includes the effective legacy setting as `allowLegacySlaUnits`.
+Native declarations retain their original tokens. When projecting canonical
+durations with `ToOdcsDurationProperty`, synthesized or explicitly normalized
+declarations use standard codes.
+
+Other SLA metrics keep their existing rules. For example, availability
+takes a percentage, and custom metrics can retain UCUM, ISO 4217 or free-text
+units as metadata even when Packata has no evaluator for the metric.
+
+### Experimental RFC-0032 definition resolution
+
+Use `packata contract resolve source.odcs.yaml --output resolved.odcs.yaml`
+to materialize schema-property `semanticDefinition` links. The command reads
+local relative YAML and JSON files. A fragment such as
+`definitions.odcs.yaml@1.2.0#/schema/sales/properties/total` selects a
+property by stable ID first, then by name. Fragments can traverse nested
+properties and array items. A file without a fragment holds one standalone
+definition. A version pin asserts the file's declared version, ignoring one
+leading `v`. An unpinned reference or `@latest` uses that same local file.
+
+Materialization preserves local attributes and structure. It fills absent
+descriptions, business names, logical types and options, classification,
+critical-data flags, examples, enums, tags, custom properties, and units
+when RFC-0069 is enabled. Collections are copied whole when absent.
+Resolution follows transitive references against the path of each
+referencing file and reports cycles, ambiguous targets and invalid links.
+
+Use `--strict` to block output when any targeted declaration is unresolved.
+Without it, valid partial output retains unresolved links and reports warnings
+to stderr. `--without-provenance` removes only successfully resolved
+`semanticDefinition` links. By default retained relative links are rebased
+when `--output` moves the contract. On stdout, links remain relative to the
+source directory. A `.json` output path emits JSON. Materialization preserves
+native data and metadata. YAML comments and formatting can change when a
+document is rewritten.
+
+The command validates the materialized contract against the selected
+`--schema-revision` and active profiles before writing. It enables the
+experimental imports profile for that operation. Other hosts can set
+`Odcs.EnableImportsRfc0032` or call `WithImports()` and invoke
+`DefinitionResolutionService.ResolveAsync` explicitly. The configuration key
+`mapping.odcs.enableImportsRfc0032` enables the declaration checks and profile
+reporting. Reading, mapping and validation alone never fetch definitions.
+
+The supported subset covers relative files only, with bounded local reads
+and chain depth. Network and registry locators, OSDS document envelopes, and user-created
+symbolic links and junctions are outside this MVP. macOS system aliases for
+`/etc`, `/tmp`, and `/var` are supported when they point to the expected local directories. [RFC-0032 Option C](https://github.com/bitol-io/tsc/blob/main/rfcs/0032-imports.md#option-c--external-definition-references)
 
 ## Semantic checks
 

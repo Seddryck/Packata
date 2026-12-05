@@ -218,6 +218,7 @@ public static class DescriptorUpdateService
                 ? (JObject)current.DeepClone()
                 : new JObject { ["name"] = field.Name };
             node["type"] = ToDataPackageType(field.LogicalType, warnings);
+            WarnDataPackageUnit(field, warnings);
             if (field.Format is null) node.Remove(FormatProperty); else node[FormatProperty] = field.Format;
             var constraints = node["constraints"] as JObject ?? new JObject();
             constraints["required"] = field.Required;
@@ -312,6 +313,7 @@ public static class DescriptorUpdateService
             var node = byName.TryGetValue(field.Name, out var current) ? current : new YamlMappingNode();
             SetScalar(node, "name", field.Name);
             SetScalar(node, "type", ToDataPackageType(field.LogicalType, warnings));
+            WarnDataPackageUnit(field, warnings);
             Remove(node, "logicalType");
             if (field.Format is null) Remove(node, FormatProperty); else SetScalar(node, FormatProperty, field.Format);
             var constraints = CreateMapping(node, "constraints");
@@ -335,6 +337,7 @@ public static class DescriptorUpdateService
             var node = byName.TryGetValue(field.Name, out var current) ? current : new YamlMappingNode();
             SetScalar(node, "name", field.Name);
             SetScalar(node, "logicalType", ToOdcsType(field.LogicalType, warnings));
+            if (field.Unit is not null) Set(node, "unit", new YamlScalarNode(field.Unit) { Style = ScalarStyle.DoubleQuoted });
             SetScalar(node, "required", field.Required ? "true" : FalseValue);
             if (applyDatabaseFacets) ApplyOdcsDatabaseFacets(node, field, primaryKey);
             if (field.Format is not null)
@@ -425,6 +428,12 @@ public static class DescriptorUpdateService
             string.Equals(Scalar(node, "vendor"), "packata", StringComparison.OrdinalIgnoreCase)
             && string.Equals(Scalar(node, "property"), SheetNumberOption, StringComparison.OrdinalIgnoreCase)).ToArray();
         foreach (var old in oldNumbers) properties.Children.Remove(old);
+    }
+
+    private static void WarnDataPackageUnit(DataField field, ICollection<string> warnings)
+    {
+        if (field.Unit is not null)
+            warnings.Add($"Data Package cannot represent the declared unit of field '{field.Name}'.");
     }
 
     private static string ToDataPackageType(string? logicalType, ICollection<string> warnings)

@@ -99,6 +99,19 @@ public sealed class SlaRuleTests
         Assert.That(Compile(calendar, binding with { CalendarTimeZone = null }).Diagnostics.Single().Code, Is.EqualTo("MISSING_SLA_TIME_ZONE"));
     }
 
+    [Test]
+    public async Task CalendarYearSpansLeapDay()
+    {
+        var reference = new DateTimeOffset(2024, 3, 1, 12, 0, 0, TimeSpan.Zero);
+        var leapYearStart = reference.AddYears(-1);
+        var binding = FreshnessBinding with { Lookback = new(13, TimeSpan.Zero), CalendarTimeZone = TimeZoneInfo.Utc };
+        var calendar = Freshness with { Freshness = [Freshness.Freshness[0] with { Duration = new(12, TimeSpan.Zero) }] };
+        var elapsed = Freshness with { Freshness = [Freshness.Freshness[0] with { Duration = Hours(365 * 24) }] };
+        var source = Source(_ => [Row(("loaded_at", leapYearStart))]);
+        Assert.That((await Run(calendar, binding, source, reference: reference)).Outcome, Is.EqualTo(RuleOutcome.Passed));
+        Assert.That((await Run(elapsed, binding, source, reference: reference)).Outcome, Is.EqualTo(RuleOutcome.Failed));
+    }
+
     [TestCase("stale", "SLA_SNAPSHOT_MISMATCH")]
     [TestCase("wrong id", "SLA_SNAPSHOT_MISMATCH")]
     [TestCase("partial coverage", "SLA_PARTIAL_WINDOW")]

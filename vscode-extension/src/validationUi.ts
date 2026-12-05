@@ -82,7 +82,9 @@ export class ValidationUi implements vscode.Disposable {
         title: `Validate ${vscode.workspace.asRelativePath(uri)}: ${scopeLabel(options, selected)}`, cancellable: true },
       async (_, progressToken) => {
         const subscription = progressToken.onCancellationRequested(() => cancellation.cancel());
-        try { return await this.perform(key, selected, cancellation.token); }
+        const schemaRevision = options.format === 'odcs' && selected.includes('schema')
+          ? vscode.workspace.getConfiguration('packata', uri).get<string>('validation.schemaRevision') || undefined : undefined;
+        try { return await this.perform(key, selected, cancellation.token, schemaRevision); }
         finally { subscription.dispose(); }
       });
       if (!result) {
@@ -100,16 +102,24 @@ export class ValidationUi implements vscode.Disposable {
       this.tree.validation.set(key, { version: result.version, valid: result.valid, summary: message });
       this.tree.refresh();
       this.summary.clear(); this.summary.appendLine(uri.fsPath);
-      if (result.profile) this.summary.appendLine(`Profile: ${result.profile.label} (${result.profile.uri})`);
+      this.appendProfileSummary(result);
       for (const check of result.checks) this.summary.appendLine(`${check.label.padEnd(16)}${checkLabel(check)}${check.reason ? ' · ' + check.reason : ''}`);
       this.summary.show(true);
       void vscode.window.showInformationMessage(`${vscode.workspace.asRelativePath(uri)} · ${message}`);
       this.updateAction();
   }
 
-  private async perform(uri: string, selected: string[], token: vscode.CancellationToken): Promise<ValidationReport | undefined> {
+  private appendProfileSummary(result: ValidationReport): void {
+    if (result.profile) this.summary.appendLine(`Profile: ${result.profile.label} (${result.profile.uri})`);
+    if (result.schemaRevision) this.summary.appendLine(`Schema revision: ${result.schemaRevision.id} (SHA-256 ${result.schemaRevision.sha256})`);
+    for (const extension of result.extensions ?? []) this.summary.appendLine(`Extension: ${extension.uri}`);
+    if (typeof result.officialSchemaValid === 'boolean') this.summary.appendLine(`Official ODCS schema: ${result.officialSchemaValid ? 'Passed' : 'Failed'}`);
+    if (typeof result.allowLegacySlaUnits === 'boolean') this.summary.appendLine(`SLA duration units: ${result.allowLegacySlaUnits ? 'Allow unambiguous legacy aliases' : 'Strict'}`);
+  }
+
+  private async perform(uri: string, selected: string[], token: vscode.CancellationToken, schemaRevision?: string): Promise<ValidationReport | undefined> {
     try {
-      const result = await this.request<ValidationReport>('packata.contract.validate', { uri, checks: selected }, token);
+      const result = await this.request<ValidationReport>('packata.contract.validate', { uri, checks: selected, schemaRevision }, token);
       return token.isCancellationRequested ? undefined : result;
     } catch (error) {
       if (token.isCancellationRequested) return undefined;

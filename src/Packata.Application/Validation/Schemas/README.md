@@ -1,6 +1,6 @@
 # Pinned descriptor schemas
 
-These files are embedded verbatim. Validation never downloads schemas.
+Official artifacts are embedded verbatim and verified against their registered SHA-256. Validation never downloads schemas. The dated inventory, including snapshot dates and commit-pinned sources, lives in [odcs-revisions.json](odcs-revisions.json).
 
 The ODCS v3.2.0 profiles use the November 17 snapshot from upstream dev.
 
@@ -26,8 +26,10 @@ Data Package is from Frictionless Data / Open Knowledge Foundation, dedicated to
 the public domain under the Unlicense
 ([upstream license](https://github.com/frictionlessdata/datapackage/blob/da3526c4ed19563620d6a5e33ea55db6234cc411/LICENSE.md)).
 
-When updating ODCS, run `pwsh .github/scripts/export-odcs-validation-inventory.ps1`
-to regenerate `docs/odcs-schema-assertions.tsv` from schema objects (including
+When updating ODCS, verify that each retained post-release snapshot for a supported API version is present on [upstream main](https://github.com/bitol-io/open-data-contract-standard/tree/main/schema). Copy the schema bytes from a commit-pinned source, keep previous versions, and register the date, API version, commit, URL and checksum. The November 17 relationship correction remains on upstream `dev` and is excluded from the bundled official revisions.
+
+Run `pwsh .github/scripts/export-odcs-validation-inventory.ps1`
+to regenerate `docs/odcs-schema-assertions.tsv` for the latest bundled revision from schema objects (including
 definitions and applicator branches, excluding examples and defaults). It records
 every assertion, reference and applicator occurrence. Update the version policy, hashes, discrepancy matrix and
 regressions together; do not silently replace the schema with a newer `latest`.
