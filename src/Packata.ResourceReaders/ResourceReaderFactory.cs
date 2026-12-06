@@ -126,41 +126,9 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
 
         var plan = Bind(provider, request.Schema);
         var opened = new List<Stream>();
-        List<Func<Stream>>? batch = null;
         try
         {
-            if (endpoint.Location is PathLocation paths)
-            {
-                if (paths.Paths.Count == 0)
-                {
-                    throw new NotSupportedException(
-                        $"Endpoint '{endpoint.Id}' does not expose readable paths, inline data, or a connection.");
-                }
-
-                var baseDirectory = _localGlobBaseDirectory;
-                if (baseDirectory is null && _streams is DefaultEndpointStreamResolver)
-                    baseDirectory = Directory.GetCurrentDirectory();
-
-                var globs = provider is DelimitedReaderProvider && endpoint.Kind == EndpointKind.File
-                    && paths.AllowsGlobPatterns && baseDirectory is not null
-                    ? paths.Paths.Select(path => LocalFileGlob.Parse(path, baseDirectory)).ToArray()
-                    : null;
-                if (globs?.Any(glob => glob is not null) == true)
-                    batch = [];
-
-                for (var index = 0; index < paths.Paths.Count; index++)
-                {
-                    if (globs?[index] is { } glob)
-                    {
-                        batch!.AddRange(glob.Expand(endpoint.Id, cancellationToken));
-                        continue;
-                    }
-                    var stream = await _streams.OpenAsync(paths.Paths[index], cancellationToken).ConfigureAwait(false);
-                    opened.Add(stream);
-                    batch?.Add(() => stream);
-                }
-            }
-
+            var batch = await OpenPathStreamsAsync(endpoint, provider, opened, cancellationToken).ConfigureAwait(false);
             var context = new ReaderOpenContext(request, format, opened)
             {
                 FieldBindings = plan.NativeBindings,
@@ -175,6 +143,47 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
             ResourceDisposal.Run(opened.Select(stream => (Action)stream.Dispose), suppressFailures: true);
             throw;
         }
+    }
+
+    private async ValueTask<IReadOnlyList<Func<Stream>>?> OpenPathStreamsAsync(DataEndpoint endpoint,
+        IDataEndpointReaderProvider provider, List<Stream> opened, CancellationToken cancellationToken)
+    {
+        if (endpoint.Location is not PathLocation paths)
+            return null;
+        if (paths.Paths.Count == 0)
+            throw new NotSupportedException($"Endpoint '{endpoint.Id}' does not expose readable paths, inline data, or a connection.");
+
+        var globs = ResolveGlobs(endpoint, provider, paths);
+        List<Func<Stream>>? batch = globs is null ? null : [];
+        for (var index = 0; index < paths.Paths.Count; index++)
+        {
+            if (globs?[index] is { } glob)
+            {
+                batch!.AddRange(glob.Expand(endpoint.Id, cancellationToken));
+                continue;
+            }
+
+            var stream = await _streams.OpenAsync(paths.Paths[index], cancellationToken).ConfigureAwait(false);
+            opened.Add(stream);
+            batch?.Add(() => stream);
+        }
+
+        return batch;
+    }
+
+    private LocalFileGlob?[]? ResolveGlobs(DataEndpoint endpoint, IDataEndpointReaderProvider provider, PathLocation paths)
+    {
+        if (provider is not DelimitedReaderProvider || endpoint.Kind != EndpointKind.File || !paths.AllowsGlobPatterns)
+            return null;
+
+        var baseDirectory = _localGlobBaseDirectory;
+        if (baseDirectory is null && _streams is DefaultEndpointStreamResolver)
+            baseDirectory = Directory.GetCurrentDirectory();
+        if (baseDirectory is null)
+            return null;
+
+        var globs = paths.Paths.Select(path => LocalFileGlob.Parse(path, baseDirectory)).ToArray();
+        return globs.Any(glob => glob is not null) ? globs : null;
     }
 
     private void BindBinaryFields(ReaderBindingPlan plan, IDataReader reader)
