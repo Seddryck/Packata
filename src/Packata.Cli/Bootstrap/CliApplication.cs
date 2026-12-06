@@ -33,11 +33,11 @@ internal static class CliApplication
             Console.Error.WriteLine("Removed schema syntax. Use schema export --output-format <format> or schema generate --target <target> --language <language>; use --asset for selection.");
             return ExitCodes.Invocation;
         }
-        if (args.Length == 1 && args[0] is "contract" or "data" or "schema" or "config" or "connector" or "dialect" or "quality" or "sla") args = [args[0], "--help"];
+        if (args.Length == 1 && args[0] is "contract" or "data" or "schema" or "config" or "connector" or "dialect" or "quality" or "sla" or "custom") args = [args[0], "--help"];
         var app = new CommandApp<RootCommand>();
         app.Configure(configuration =>
         {
-            if (args.FirstOrDefault() is "schema" or "sla") configuration.UseStrictParsing();
+            if (args.FirstOrDefault() is "schema" or "sla" or "custom") configuration.UseStrictParsing();
             configuration.SetApplicationName("packata");
             configuration.SetApplicationVersion(ApplicationVersion.Value);
             configuration.ConfigureConsole(AnsiConsole.Create(new AnsiConsoleSettings
@@ -50,6 +50,14 @@ internal static class CliApplication
             ContractCommands.Configure(configuration);
             DialectCommands.Configure(configuration);
             LineageCommands.Configure(configuration);
+            configuration.AddBranch("custom", custom =>
+            {
+                custom.SetDescription("Run project-defined extensions.");
+                custom.AddCommand<CustomRenderCommand>("render")
+                    .WithDescription("Render a contract asset with a local .NET plugin.")
+                    .WithExample("custom", "render", "contract.yaml", "--asset", "sensor_readings",
+                        "--renderer", "\"DemoTs.Views.TimeSeriesView, DemoTs.Views\"", "--dialect", "duckdb");
+            });
             DataCommands.Configure(configuration);
             QualityCommands.Configure(configuration);
             SlaCheckCommand.Configure(configuration);
