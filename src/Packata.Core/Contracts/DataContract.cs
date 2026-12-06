@@ -101,6 +101,7 @@ public sealed record DataField(
     public bool IsNullabilityKnown { get; init; } = true;
 
     public SpatialDescriptor? Spatial { get; init; }
+    public PartitionKeyDeclaration? PartitionKey { get; init; }
     /// <summary>Optional unit of the field's values, independent of their type or representation.</summary>
     /// <value>The original case-sensitive unit token, when declared.</value>
     public string? Unit { get; init; }
@@ -118,6 +119,10 @@ public sealed record DataField(
     public IReadOnlyList<DataField> Children { get; init; } = Children ?? [];
     public ExtensionMetadata Extensions { get; init; } = Extensions ?? ExtensionMetadata.Empty;
 }
+
+/// <summary>A source field's partition-key declaration. Position is the source's one-based ordinal when supplied.</summary>
+/// <remarks>The declaration records intent only. A deployment policy supplies the physical layout.</remarks>
+public sealed record PartitionKeyDeclaration(bool? IsPartitionKey, int? Position, string? SourcePath = null);
 
 /// <summary>An explicit canonical map key/value shape, independent of target libraries.</summary>
 public sealed record DataMap(DataField Key, DataField Value);

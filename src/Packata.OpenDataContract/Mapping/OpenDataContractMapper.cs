@@ -255,6 +255,8 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
             Spatial = SpatialRfc0048Mapper.Map(GetLogicalTypeName(property.LogicalType), property.DeclaredLogicalTypeOptions,
                 options.EnableSpatialRfc0048, path, diagnostics, property.PhysicalType),
             Unit = MapUnit(property, path, diagnostics),
+            PartitionKey = property is { Partitioned: null, PartitionKeyPosition: null } ? null
+                : new(property.Partitioned, property.PartitionKeyPosition, path),
             PhysicalTypeContext = MapPhysicalTypeContext(property, sourceContext, path, diagnostics)
         };
         SpatialDeclarations.CheckPhysicalContext(mapped, path, diagnostics);

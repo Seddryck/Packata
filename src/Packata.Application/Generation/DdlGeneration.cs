@@ -74,5 +74,5 @@ internal static class DdlGeneration
 
     private static GenerationDiagnostic Diagnostic(ProvisioningDiagnostic diagnostic) => new(diagnostic.Code,
         diagnostic.Code switch { "PROV002" or "PROV003" or "PROV008" or "PROV009" => "Error", "PROV010" or "PROV012" => "Information", _ => "Warning" },
-        "$.assets/" + diagnostic.AssetId, ContractJson.Redact(diagnostic.Message));
+        diagnostic.SourcePath ?? "$.assets/" + diagnostic.AssetId, ContractJson.Redact(diagnostic.Message));
 }
