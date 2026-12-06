@@ -52,11 +52,14 @@ internal static class ServiceCommitmentMapper
         {
             var source = document.SlaProperties[index];
             if (options.EnableUcumUnits && IsDuration(source.Property) && source.Unit is { } unit
-                && SlaDurationUnits.Issue(unit, options.AllowLegacySlaUnits) is { } issue)
+                && SlaDurationUnits.Inspect(unit, options.AllowLegacySlaUnits) is { } issue)
             {
-                unmapped.Add(source);
-                diagnostics.Add(new("ODCS_SLA_UNIT", MappingSeverity.Error, $"slaProperties/{index}", issue));
-                continue;
+                diagnostics.Add(new(issue.Code, issue.Severity, $"slaProperties/{index}/unit", issue.Message));
+                if (issue.Severity == MappingSeverity.Error)
+                {
+                    unmapped.Add(source);
+                    continue;
+                }
             }
             try
             {
@@ -173,16 +176,16 @@ internal static class ServiceCommitmentMapper
 
     private static ContractDuration ParseDuration(object value, string? unit, OdcsMappingOptions options, out DurationDeclaration? declaration)
     {
-        var number = decimal.Parse(Text(value), NumberStyles.Float, Invariant);
         declaration = null;
         if (options.EnableUcumUnits)
         {
-            var code = SlaDurationUnits.Resolve(unit, options.AllowLegacySlaUnits);
+            var number = SlaDurationUnits.ParseMagnitude(Text(value));
+            var duration = SlaDurationUnits.Parse(number, unit, options.AllowLegacySlaUnits);
             declaration = new(number, unit!);
-            return ParseDuration(number, code);
+            return duration;
         }
         var legacy = unit?.Trim().ToLowerInvariant();
-        return ParseDuration(number, legacy is "a" or "wk" ? null : legacy);
+        return ParseDuration(decimal.Parse(Text(value), NumberStyles.Float, Invariant), legacy is "a" or "wk" ? null : legacy);
     }
 
     internal static ContractDuration ParseDuration(decimal number, string? normalized)

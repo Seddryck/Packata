@@ -129,6 +129,24 @@ public sealed class SlaCheckCommandTests
         Assert.That((string?)report["results"]!.Single()["threshold"]!["value"]!["elapsed"], Is.EqualTo(expected));
     }
 
+    [TestCase("250", "ms", "09:59:59.750", 0)]
+    [TestCase("0.25", "s", "09:59:59.750", 0)]
+    [TestCase("250", "ms", "09:59:59.749", 1)]
+    public async Task SubsecondThresholdsAreInclusive(string value, string unit, string time, int exit)
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("config.json", """{"mapping.odcs.enableUcumUnits":"true"}""");
+        workspace.Write("orders.csv", $"loaded_at\r\n2026-11-28T{time}Z\r\n");
+        workspace.Write("orders.sla.yaml", Evidence);
+        var source = workspace.Write("orders.odcs.yaml", Contract.Replace("value: 2", $"value: {value}")
+            .Replace("unit: hours", $"unit: {unit}"));
+        var result = await CliWorkspace.RunWithEnvironment(new Dictionary<string, string?> { ["PACKATA_CONFIG_HOME"] = workspace.Path },
+            "sla", "check", source, "--endpoint", "production", "--output-format", "json", "--as-of", Reference);
+        Assert.That(result.ExitCode, Is.EqualTo(exit), result.Output + result.Error);
+        var report = JObject.Parse(result.Output);
+        Assert.That((string?)report["results"]!.Single()["threshold"]!["value"]!["elapsed"], Is.EqualTo("00:00:00.2500000"));
+    }
+
     [TestCase("missing", "MISSING_SLA_EVIDENCE")]
     [TestCase("ambiguous", "INVALID_SLA_EVIDENCE_REFERENCE")]
     [TestCase("unsupported", "UNSUPPORTED_SLA_COMMITMENT")]

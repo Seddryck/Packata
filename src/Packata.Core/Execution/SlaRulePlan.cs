@@ -19,7 +19,10 @@ internal sealed class SlaRulePlan(RuleDescriptor descriptor, SlaEvaluationBindin
         {
             window = SlaObservationTime.Window(context.ObservationTime, binding, recurrence);
             if (duration is { } commitment)
-                limit = context.ObservationTime - SlaObservationTime.Subtract(context.ObservationTime, commitment, binding.CalendarTimeZone);
+            {
+                limit = commitment.CalendarMonths == 0 ? commitment.Elapsed
+                    : context.ObservationTime - SlaObservationTime.Subtract(context.ObservationTime, commitment, binding.CalendarTimeZone);
+            }
         }
         catch (IncompleteRuleInputException exception)
         {

@@ -96,9 +96,10 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
         {
             if (declarations[index] is not JsonObject declaration || !ServiceCommitmentMapper.IsDuration(Text(declaration["property"]))
                 || !declaration.ContainsKey("unit")) continue;
-            var issue = Text(declaration["unit"]) is { } unit ? SlaDurationUnits.Issue(unit, allowLegacy) : "A duration unit must be a string.";
+            var issue = Text(declaration["unit"]) is { } unit ? SlaDurationUnits.Inspect(unit, allowLegacy)
+                : new("ODCS_SLA_UNIT", MappingSeverity.Error, "A duration unit must be a string.");
             if (issue is not null)
-                findings.Add(new(layer, "ODCS_SLA_UNIT", MappingSeverity.Error, At("$/slaProperties", index, "unit"), issue));
+                findings.Add(new(layer, issue.Code, issue.Severity, At("$/slaProperties", index, "unit"), issue.Message));
         }
     }
 

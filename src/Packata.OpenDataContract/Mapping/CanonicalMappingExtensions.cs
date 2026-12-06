@@ -17,7 +17,7 @@ public static class CanonicalMappingExtensions
     }
 
     /// <summary>Projects a duration commitment into an ODCS duration property.</summary>
-    /// <remarks>Retains the mapped declaration when it still describes the duration. Otherwise uses RFC-0069 codes.</remarks>
+    /// <remarks>Retains the mapped declaration when it still describes the duration. Otherwise uses RFC-0070 codes for elapsed durations.</remarks>
     public static ServiceLevelAgreementProperty ToOdcsDurationProperty(this DurationCommitment commitment, string property,
         bool normalizeUnit = false)
     {
