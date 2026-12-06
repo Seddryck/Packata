@@ -119,9 +119,12 @@ packata schema infer contract.yaml --asset measurements --staging-maximum-bytes 
 
 Ordinary non-seekable HTTP access may download the entire file before the parser starts,
 even for metadata-only Parquet inference. Inference still reads only footer/schema metadata
-after staging and does not materialize rows. Preview uses its normal reader; the current
-Parquet reader eagerly materializes all row groups. A preview row limit therefore bounds
-output rows, not staging transfer or provider memory. HTTP range access is not implemented.
+after staging and does not materialize rows. Parquet preview buffers one row group at a time.
+A preview row limit bounds the output, while staging may still transfer the entire resource.
+HTTP range access is not implemented.
+
+On Alpine Linux, Parquet schema inference remains available and Parquet row reading is
+unavailable. This applies to CLI preview and library consumers using `AddParquet()`.
 
 Temporary files use the system temporary directory and unique create-new names. Provide
 enough free disk space for all concurrent copies plus any archive materialization. Files

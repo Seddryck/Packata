@@ -1,5 +1,6 @@
 using Packata.Core.Contracts;
 using Packata.ResourceReaders;
+using Packata.ResourceReaders.Parquet;
 using Packata.Storages;
 using Spectre.Console.Cli;
 
@@ -56,6 +57,7 @@ internal sealed class PreviewCommand : AsyncCommand<PreviewSettings>
             InlineJsonRowException row => diagnostic with
             { Message = $"Inline data is invalid at row {row.RowNumber}. Check the row shape, field count, and schema types." },
             StagingLimitExceededException staging => diagnostic with { Code = "CLI132", Message = staging.Message },
+            ParquetRowReaderUnavailableException unavailable => diagnostic with { Message = unavailable.Message },
             CategoryDecodingNotSupportedException unsupported => diagnostic with { Message = unsupported.Message },
             CategoryTableDecodingException category => diagnostic with { Message = category.Message },
             LocalFileGlobException glob => diagnostic with { Message = glob.Message },
