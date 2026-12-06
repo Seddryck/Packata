@@ -92,7 +92,7 @@ public sealed class ConstraintCompiler(IEnumerable<ConstraintInput> inputs,
         yield return LogicalTypePlan(input, field, prefix, parser);
 
         if (!field.Nullable)
-            yield return CellPlan(input, field, $"{prefix}:required", "non-null value", cell => cell.State is ConstraintCellState.Invalid or ConstraintCellState.Missing);
+            yield return CellPlan(input, field, $"{prefix}:required", "non-null value", cell => ViolatesRequiredness(cell, parser));
 
         foreach (var plan in DeclaredCellPlans(input, field, prefix, parser))
             yield return plan;
@@ -103,6 +103,10 @@ public sealed class ConstraintCompiler(IEnumerable<ConstraintInput> inputs,
             yield return CategoryPlan(input, field, $"{prefix}:category", domain, reference, parser.Supported);
         }
     }
+
+    private static bool ViolatesRequiredness(ConstraintCell cell, ConstraintValueParser parser)
+        => cell.State == ConstraintCellState.Missing
+            || (!parser.IsGeoPoint && cell.State == ConstraintCellState.Invalid);
 
     private IExecutableRule LogicalTypePlan(ConstraintInput input, DataField field, string prefix, ConstraintValueParser parser)
     {

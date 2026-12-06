@@ -17,6 +17,7 @@ internal sealed class ConstraintValueParser
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     private readonly string _type;
     private readonly string[] _formats;
+    private readonly GeoPointFormat? _geoPointFormat;
     private readonly HashSet<string> _missing;
     private readonly HashSet<string> _true;
     private readonly HashSet<string> _false;
@@ -28,10 +29,13 @@ internal sealed class ConstraintValueParser
         _missing = new(MissingMarkers(schema, field, dp && _type != "string"), StringComparer.Ordinal);
         (_true, _false) = BooleanMarkers(field, dp);
         _formats = Formats(field.Format, dp);
-        Supported = (HasTextValues || IsNumeric || IsTemporal || _type == "boolean")
-            && !_true.Overlaps(_false)
-            && (UsesDefaultFormat(field.Format) || _formats.Length > 0);
+        _geoPointFormat = GeoPointParser.DeclaredFormat(field.Format);
+        Supported = IsGeoPoint ? _geoPointFormat.HasValue : SupportsScalar(field.Format);
     }
+
+    private bool SupportsScalar(string? format)
+        => (HasTextValues || IsNumeric || IsTemporal || _type == "boolean")
+            && !_true.Overlaps(_false) && (UsesDefaultFormat(format) || _formats.Length > 0);
 
     private bool IsNumeric => _type is "integer" or "number" or "decimal";
     private bool IsTemporal => _type is "date" or "time" or "timestamp" or "datetime";
@@ -45,6 +49,8 @@ internal sealed class ConstraintValueParser
             new(Markers(field.Extensions, "falseValues") ?? (dataPackage ? ["false", "False", "FALSE", "0"] : ["false", "False", "FALSE"]), StringComparer.Ordinal));
 
     public bool Supported { get; }
+    internal bool IsGeoPoint => _type == "geopoint";
+
     public bool HasTextValues => _type is "string" or "any";
 
     public ConstraintCell Parse(object? raw)
@@ -52,9 +58,15 @@ internal sealed class ConstraintValueParser
         if (raw is null or DBNull || (raw is string marker && _missing.Contains(marker)))
             return new(ConstraintCellState.Missing);
         if (!Supported) return new(ConstraintCellState.Unparsed, raw);
+        if (IsGeoPoint) return ParseGeoPoint(raw);
         var value = ConvertValue(raw);
         return value is null ? new(ConstraintCellState.Invalid, raw) : Valid(raw, value);
     }
+
+    private ConstraintCell ParseGeoPoint(object raw)
+        => GeoPointParser.Decode(raw, _geoPointFormat!.Value) is { } point
+            ? new(ConstraintCellState.Value, raw, QualityValue.From(new[] { point.Longitude, point.Latitude }))
+            : new(ConstraintCellState.Invalid, raw);
 
     public QualityValue? Bound(object? raw)
     {
