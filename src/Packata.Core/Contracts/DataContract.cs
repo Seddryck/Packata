@@ -71,6 +71,9 @@ public sealed record DataSchema(
     public IReadOnlyList<IReadOnlyList<string>> UniqueKeys { get; init; } = [];
     public IReadOnlyList<DataIndex> Indexes { get; init; } = [];
     public IReadOnlyList<string> PrimaryKey { get; init; } = PrimaryKey ?? [];
+    /// <summary>Identifies the fields whose values are guaranteed within each partition.</summary>
+    /// <value>Canonical field names in partition key order.</value>
+    public IReadOnlyList<string> PartitionKeys { get; init; } = [];
     public IReadOnlyList<DataRelationship> Relationships { get; init; } = Relationships ?? [];
     public ExtensionMetadata Extensions { get; init; } = Extensions ?? ExtensionMetadata.Empty;
 }
@@ -132,7 +135,21 @@ public sealed record DataRelationship(
     public ExtensionMetadata Extensions { get; init; } = Extensions ?? ExtensionMetadata.Empty;
 }
 
-public sealed record EndpointBinding(string EndpointId, string? AssetPath = null);
+public sealed record EndpointBinding(string EndpointId, string? AssetPath = null)
+{
+    /// <summary>Describes how directories encode partition values for this binding.</summary>
+    /// <value>The layout, or null when unspecified.</value>
+    public PartitionLayout? PartitionLayout { get; init; }
+}
+
+public enum PartitionLayout
+{
+    /// <summary>Directory segments identify their keys by name, independently of key order.</summary>
+    Hive,
+
+    /// <summary>Directory levels follow the schema's partition key order.</summary>
+    Positional
+}
 
 public sealed record DataEndpoint(
     string Id,

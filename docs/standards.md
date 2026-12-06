@@ -46,6 +46,59 @@ does not establish runtime validation.
 
 SLA and lifecycle metadata **are** normalized into canonical commitments. Unknown/invalid SLA properties remain in extensions with diagnostics. See [commitments and temporal values]({{ '/concepts/commitments/' | relative_url }}).
 
+### ODCS partition declarations
+
+On an ODCS schema object, `partitioned: true` on a row property adds its logical
+name to `DataSchema.PartitionKeys`. A schema-level `partitionLayout` custom property
+sets the layout on the object's resolved endpoint bindings.
+
+```yaml
+schema:
+  - name: orders
+    customProperties:
+      - property: partitionLayout
+        value: hive
+    properties:
+      - name: country
+        logicalType: string
+        partitioned: true
+      - name: year
+        logicalType: integer
+        partitioned: true
+```
+
+Hive directories identify fields by name, so `year=2026/country=BE/` works
+with the key list `country`, `year`. With Hive or an omitted layout, fields
+with unique positive positions are ordered by position, followed by the other
+keys in declaration order. An omitted position or ODCS's `-1` leaves the
+position unspecified.
+
+```yaml
+schema:
+  - name: orders
+    customProperties:
+      - property: partitionLayout
+        value: positional
+    properties:
+      - name: country
+        logicalType: string
+        partitioned: true
+        partitionKeyPosition: 2
+      - name: year
+        logicalType: integer
+        partitioned: true
+        partitionKeyPosition: 1
+```
+
+Positional directories follow explicit key positions. Here `2026/BE/` means
+`year=2026` and `country=BE`. Every key needs a unique position, with no gaps
+starting at 1.
+
+The mapper reports invalid declarations and leaves the layout unspecified when
+it cannot apply it. If the object's binding is unresolved, the mapper retains
+the keys and the source custom property and reports how to resolve the binding.
+The ODCS field extensions also retain the original partition flags and positions.
+
 ## Export boundaries
 
 A JSON Schema export describes one record using Draft 2020-12. Required properties and

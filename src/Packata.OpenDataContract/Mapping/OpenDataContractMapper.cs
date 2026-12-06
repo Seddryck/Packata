@@ -127,6 +127,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
             .OrderBy(x => x.PrimaryKeyPosition ?? int.MaxValue)
             .Select(x => x.Name)
             .ToArray();
+        var (partitionKeys, partitionLayout) = PartitionDeclarationMapper.Map(schema, rowProperties, endpoints.Count, diagnostics);
 
         var relationships = schema.Relationships
             .Select(value => MapRelationship(value, schema.Name, null, diagnostics))
@@ -141,8 +142,8 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
             schema.Description,
             MapAssetKind(schema.PhysicalType),
             new DataSchema(fields, primaryKey, relationships, AllowAdditionalProperties: allowAdditional, EnforcePropertyOrder: enforceOrder)
-            { Indexes = IndexDeclarationMapper.Map(schema, diagnostics), Measures = measures },
-            endpoints.Select(x => new EndpointBinding(x.Id, schema.PhysicalName)).ToArray(),
+            { Indexes = IndexDeclarationMapper.Map(schema, diagnostics), Measures = measures, PartitionKeys = partitionKeys },
+            endpoints.Select(x => new EndpointBinding(x.Id, schema.PhysicalName) { PartitionLayout = partitionLayout }).ToArray(),
             QualityRules: QualityMapper.Map(schema.Quality, new QualityTarget(schema.Name), $"schema/{schema.Name}/quality", diagnostics),
             Extensions: MapCustomProperties(schema.CustomProperties, schema.TagEntries));
     }
