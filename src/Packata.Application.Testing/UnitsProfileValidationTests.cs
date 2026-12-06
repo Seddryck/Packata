@@ -28,6 +28,14 @@ public sealed class UnitsProfileValidationTests
             if (spatial) expected.Add(DescriptorProfiles.OdcsSpatialRfc0048Uri);
             if (units) expected.Add(DescriptorProfiles.OdcsUnitsRfc0069Uri);
             Assert.That(report.Extensions.Select(extension => extension.Uri), Is.EqualTo(expected));
+            if (spatial)
+            {
+                var extension = report.Extensions.Single(item => item.Uri == DescriptorProfiles.OdcsSpatialRfc0048Uri);
+                Assert.That(extension.Id, Is.EqualTo("odcs-spatial-rfc0048"));
+                Assert.That(extension.Status, Is.EqualTo("experimental"));
+                Assert.That(extension.UpstreamRevision, Is.EqualTo("8a4be1b6c52bd8f8b47ef71ef2aa53bc3aa6796d"));
+                Assert.That(extension.UpstreamUrl, Is.EqualTo("https://github.com/bitol-io/tsc/blob/8a4be1b6c52bd8f8b47ef71ef2aa53bc3aa6796d/rfcs/0048-geometry-geography.md"));
+            }
         }
     }
 

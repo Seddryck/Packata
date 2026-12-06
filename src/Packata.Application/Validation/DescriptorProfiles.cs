@@ -11,6 +11,18 @@ public sealed record DescriptorProfile(string Uri, string Label, string Format)
 {
     [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
     public string? SchemaRevision { get; init; }
+
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public string? Status { get; init; }
+
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public string? Id { get; init; }
+
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public string? UpstreamRevision { get; init; }
+
+    [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+    public string? UpstreamUrl { get; init; }
 }
 
 /// <summary>Provenance of an official, bundled ODCS schema snapshot.</summary>
@@ -34,7 +46,8 @@ public static class DescriptorProfiles
     private sealed record Extension(string Id, Func<OdcsMappingOptions, bool> Enabled, Action<JsonObject>? Apply);
     private sealed record RevisionDefinition(OdcsSchemaRevision Revision, string File);
     private sealed record RevisionArtifact(RevisionDefinition Definition, Lazy<string> Text, Lazy<JsonSchema> Official);
-    private sealed record Definition(string Id, string Uri, string Label, string Format, string? File, string? Dialect);
+    private sealed record Definition(string Id, string Uri, string Label, string Format, string? File, string? Dialect,
+        string? Status, string? UpstreamRevision, string? UpstreamUrl);
     private static readonly IReadOnlyDictionary<string, Registration> Registrations = ReadRegistry();
 
     private static readonly Extension[] OdcsExtensions =
@@ -125,7 +138,8 @@ public static class DescriptorProfiles
     {
         var definitions = JsonSerializer.Deserialize<Definition[]>(ReadResource("profiles.json"), new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidOperationException("The pinned profile registry is missing.");
-        return definitions.ToDictionary(item => item.Id, item => new Registration(new(item.Uri, item.Label, item.Format),
+        return definitions.ToDictionary(item => item.Id, item => new Registration(new(item.Uri, item.Label, item.Format)
+            { Id = item.Status is null ? null : item.Id, Status = item.Status, UpstreamRevision = item.UpstreamRevision, UpstreamUrl = item.UpstreamUrl },
             item.File is null ? null : new(() => JsonSchema.FromText(SchemaText(item.File, item.Id), new BuildOptions { Dialect = item.Dialect switch
             {
                 "draft7" => Dialect.Draft07,

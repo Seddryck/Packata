@@ -5,7 +5,7 @@ Official artifacts are embedded verbatim and verified against their registered S
 The ODCS v3.2.0 profiles use the November 17 snapshot from upstream dev.
 
 `odcs-spatial-rfc0048-options.json` is Packata's proposed spatial profile fragment,
-based on [Bitol RFC-0048](https://github.com/bitol-io/tsc/blob/main/rfcs/0048-geometry-geography.md).
+based on [Bitol RFC-0048](https://github.com/bitol-io/tsc/blob/8a4be1b6c52bd8f8b47ef71ef2aa53bc3aa6796d/rfcs/0048-geometry-geography.md).
 It is not an approved ODCS v3.2.0 artifact. `EnableSpatialRfc0048` selects a separate
 profile URI and extends the pinned schema in memory. The original artifact and default
 profile reject geometry/geography. Spatial option scalar types, subtypes, CRS,

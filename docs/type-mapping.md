@@ -107,7 +107,7 @@ particular geometry subtype or spatial model.
 
 ### Proposed ODCS RFC-0048 profile
 
-[Bitol RFC-0048](https://github.com/bitol-io/tsc/blob/main/rfcs/0048-geometry-geography.md)
+[Bitol RFC-0048](https://github.com/bitol-io/tsc/blob/8a4be1b6c52bd8f8b47ef71ef2aa53bc3aa6796d/rfcs/0048-geometry-geography.md)
 is a proposal, outside official ODCS v3.2.0. Mapping `logicalType: geometry` or
 `geography` requires `new OdcsMappingOptions { EnableSpatialRfc0048 = true }`.
 The existing ODCS mapper maps `logicalTypeOptions` into the spatial descriptor and
@@ -145,7 +145,11 @@ Its profile URI is `https://seddryck.github.io/Packata/profiles/odcs-spatial-rfc
 The profile extends the pinned schema in memory; default ODCS validation continues to
 reject these proposed types. It validates the seven geometry subtypes, CRS, dimensions,
 encoding, geography edge algorithm, bbox length, orientation and epoch. No network
-schema retrieval or general extension-validation mechanism is involved.
+schema retrieval is involved. Validation reports identify the profile as experimental
+and record its upstream commit. Pin the Packata version to reproduce older drafts.
+Encoding is a serialization hint for generic containers, and native spatial columns
+can omit it. A column's bbox describes expected contractual bounds in its own CRS.
+Dataset-level spatial extent is tracked in [#856](https://github.com/Seddryck/Packata/issues/856).
 
 Mapping diagnostics distinguish `SPATIAL_PROFILE` (missing opt-in), `SPATIAL_OPTIONS`
 (invalid RFC options), `SPATIAL_RFC0048_CONTENT` (a general GeoJSON declaration can
