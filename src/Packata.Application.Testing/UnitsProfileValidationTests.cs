@@ -17,7 +17,7 @@ public sealed class UnitsProfileValidationTests
         { Odcs = new() { EnableSpatialRfc0048 = spatial, EnableUcumUnits = units } };
         foreach (var (usesSpatial, usesUnits) in new[] { (false, false), (true, false), (false, true), (true, true) })
         {
-            var fields = usesSpatial ? """{"name":"place","logicalType":"geography"},""" : "";
+            var fields = usesSpatial ? """{"name":"place","logicalType":"geography","logicalTypeOptions":{"crs":"OGC:CRS84"}},""" : "";
             fields += usesUnits ? """{"name":"reading","logicalType":"number","unit":"kW.h"}""" : """{"name":"reading","logicalType":"number"}""";
             var report = Validate(Document(fields), options);
             Assert.That(report.Valid, Is.EqualTo((spatial || !usesSpatial) && (units || !usesUnits)),
@@ -28,6 +28,14 @@ public sealed class UnitsProfileValidationTests
             if (spatial) expected.Add(DescriptorProfiles.OdcsSpatialRfc0048Uri);
             if (units) expected.Add(DescriptorProfiles.OdcsUnitsRfc0069Uri);
             Assert.That(report.Extensions.Select(extension => extension.Uri), Is.EqualTo(expected));
+            if (spatial)
+            {
+                var extension = report.Extensions.Single(item => item.Uri == DescriptorProfiles.OdcsSpatialRfc0048Uri);
+                Assert.That(extension.Id, Is.EqualTo("odcs-spatial-rfc0048"));
+                Assert.That(extension.Status, Is.EqualTo("experimental"));
+                Assert.That(extension.UpstreamRevision, Is.EqualTo("8a4be1b6c52bd8f8b47ef71ef2aa53bc3aa6796d"));
+                Assert.That(extension.UpstreamUrl, Is.EqualTo("https://github.com/bitol-io/tsc/blob/8a4be1b6c52bd8f8b47ef71ef2aa53bc3aa6796d/rfcs/0048-geometry-geography.md"));
+            }
         }
     }
 

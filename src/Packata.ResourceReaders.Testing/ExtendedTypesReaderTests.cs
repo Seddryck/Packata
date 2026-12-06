@@ -100,6 +100,106 @@ public class ExtendedTypesReaderTests
         Assert.That(textReader.GetFieldValue<string>(0), Is.EqualTo("POINT (4 50)"));
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task HeterogeneousSpatialSetUsesGeometryAndChecksActualSubtype(bool reversed)
+    {
+        var schema = new DataSchema([new DataField("shape", "geometry")
+        {
+            Spatial = new(SpatialModel.Geometry, Crs: "EPSG:28992", Encoding: SpatialEncoding.Wkt)
+            {
+                SubTypes = reversed ? [SpatialSubtype.MultiPolygon, SpatialSubtype.Polygon] : [SpatialSubtype.Polygon, SpatialSubtype.MultiPolygon],
+                AxisLayout = SpatialAxisLayout.XY
+            }
+        }]);
+        var content = "shape,label\r\n\"POLYGON ((0 0,1 0,1 1,0 0))\",a\r\n"
+            + "\"MULTIPOLYGON (((0 0,1 0,1 1,0 0)))\",b\r\nPOINT (0 0),c\r\nGEOMETRYCOLLECTION EMPTY,d\r\n,e\r\n";
+        var missing = ExtensionMetadata.For("datapackage", new Dictionary<string, object?> { ["missingValues"] = new[] { "" } });
+        schema = schema with { Fields = [schema.Fields[0] with { Nullable = true, Extensions = missing }, new("label", "string")] };
+        var factory = ResourceReaderFactory.Create(options => options.UseNetTopologySuite(), new CsvStream(content));
+        using var reader = await factory.OpenAsync(Csv, schema);
+        Assert.That(reader.GetFieldType(0), Is.EqualTo(typeof(Geometry)));
+        Assert.That(reader.Read(), Is.True);
+        Assert.That(reader.GetValue(0), Is.TypeOf<Polygon>());
+        Assert.That(reader.GetFieldValue<Geometry>(0), Is.TypeOf<Polygon>());
+        Assert.That(reader.Read(), Is.True);
+        Assert.That(reader.GetValue(0), Is.TypeOf<MultiPolygon>());
+        Assert.That(reader.GetFieldValue<Geometry>(0), Is.TypeOf<MultiPolygon>());
+        Assert.That(reader.Read(), Is.True);
+        Assert.That(() => reader.GetFieldValue<Geometry>(0), Throws.TypeOf<FormatException>().With.Message.Contains("Point"));
+        Assert.That(reader.Read(), Is.True);
+        Assert.That(() => reader.GetValue(0), Throws.TypeOf<FormatException>().With.Message.Contains("GeometryCollection"));
+        Assert.That(reader.Read(), Is.True);
+        Assert.That(reader.GetValue(0), Is.SameAs(DBNull.Value));
+    }
+
+    [TestCase(null, null, typeof(Geometry), "POINT (0 0)", typeof(Point))]
+    [TestCase(SpatialSubtype.Polygon, null, typeof(Polygon), "POLYGON EMPTY", typeof(Polygon))]
+    [TestCase(null, new[] { SpatialSubtype.Polygon }, typeof(Polygon), "POLYGON EMPTY", typeof(Polygon))]
+    [TestCase(null, new[] { SpatialSubtype.Point, SpatialSubtype.LineString }, typeof(Geometry), "LINESTRING EMPTY", typeof(LineString))]
+    [TestCase(null, new[] { SpatialSubtype.MultiPoint, SpatialSubtype.MultiPolygon }, typeof(Geometry), "MULTIPOINT EMPTY", typeof(MultiPoint))]
+    [TestCase(null, new[] { SpatialSubtype.Polygon, SpatialSubtype.GeometryCollection }, typeof(Geometry), "GEOMETRYCOLLECTION EMPTY", typeof(GeometryCollection))]
+    [TestCase(SpatialSubtype.GeometryCollection, null, typeof(GeometryCollection), "GEOMETRYCOLLECTION EMPTY", typeof(GeometryCollection))]
+    [TestCase(null, new[] { SpatialSubtype.GeometryCollection }, typeof(GeometryCollection), "GEOMETRYCOLLECTION EMPTY", typeof(GeometryCollection))]
+    public async Task Spatial_field_type_matches_declared_subtype_domain(SpatialSubtype? scalar, SpatialSubtype[]? set,
+        Type fieldType, string encoded, Type actualType)
+    {
+        var factory = ResourceReaderFactory.Create(options => options.UseNetTopologySuite(), new CsvStream("shape\r\n" + encoded + "\r\n"));
+        var schema = new DataSchema([new DataField("shape", "geometry")
+        {
+            Spatial = new(SpatialModel.Geometry, scalar, "EPSG:28992", Encoding: SpatialEncoding.Wkt) { SubTypes = set }
+        }]);
+        using var reader = await factory.OpenAsync(Csv, schema);
+        Assert.That(reader.GetFieldType(0), Is.EqualTo(fieldType));
+        Assert.That(reader.Read(), Is.True);
+        Assert.That(reader.GetValue(0), Is.TypeOf(actualType));
+        Assert.That(reader.GetFieldValue<Geometry>(0), Is.TypeOf(actualType));
+    }
+
+    [TestCase(SpatialAxisLayout.XYM, SpatialEncoding.Wkt, "POINT M (1 2 4)", false)]
+    [TestCase(SpatialAxisLayout.XYZM, SpatialEncoding.Wkt, "POINT ZM (1 2 3 4)", true)]
+    [TestCase(SpatialAxisLayout.XYM, SpatialEncoding.Wkb, "01D1070000000000000000F03F00000000000000400000000000001040", false)]
+    [TestCase(SpatialAxisLayout.XYZM, SpatialEncoding.Wkb, "01B90B0000000000000000F03F000000000000004000000000000008400000000000001040", true)]
+    public async Task ReaderPreservesMeasuredOrdinates(SpatialAxisLayout layout, SpatialEncoding encoding, string encoded, bool hasZ)
+    {
+        var factory = ResourceReaderFactory.Create(options => options.UseNetTopologySuite(), new CsvStream("shape\r\n" + encoded + "\r\n"));
+        var schema = new DataSchema([new DataField("shape", "geometry")
+        {
+            Spatial = new(SpatialModel.Geometry, Crs: "EPSG:28992", Encoding: encoding)
+            { SubTypes = [SpatialSubtype.Point], AxisLayout = layout }
+        }]);
+        using var reader = await factory.OpenAsync(Csv, schema);
+        Assert.That(reader.GetFieldType(0), Is.EqualTo(typeof(Point)));
+        Assert.That(reader.Read(), Is.True);
+        var point = reader.GetFieldValue<Point>(0);
+        Assert.That(point.CoordinateSequence.HasZ, Is.EqualTo(hasZ));
+        Assert.That(point.CoordinateSequence.HasM, Is.True);
+        Assert.That(point.M, Is.EqualTo(4));
+        if (hasZ) Assert.That(point.Z, Is.EqualTo(3));
+    }
+
+    [TestCase(SpatialAxisLayout.XYZ, true)]
+    [TestCase(SpatialAxisLayout.XYM, false)]
+    public async Task SpatialGeoJsonPreservesZAndReportsUnsupportedMeasures(SpatialAxisLayout layout, bool supported)
+    {
+        const string json = """{"type":"Point","coordinates":[1,2,3]}""";
+        var content = $"shape,label\r\n\"{json.Replace("\"", "\"\"")}\",a\r\n";
+        var factory = ResourceReaderFactory.Create(options => options.UseNetTopologySuite(), new CsvStream(content));
+        var schema = new DataSchema([new DataField("shape", "geometry")
+        {
+            Spatial = new(SpatialModel.Geometry, Crs: "OGC:CRS84", Encoding: SpatialEncoding.GeoJson) { AxisLayout = layout }
+        }, new("label", "string")]);
+        if (!supported)
+        {
+            Assert.That(async () => await factory.OpenAsync(Csv, schema), Throws.TypeOf<NotSupportedException>().With.Message.Contains("measures"));
+            return;
+        }
+        using var reader = await factory.OpenAsync(Csv, schema);
+        Assert.That(reader.GetFieldType(0), Is.EqualTo(typeof(Geometry)));
+        Assert.That(reader.Read(), Is.True);
+        Assert.That(((Point)reader.GetFieldValue<Geometry>(0)).Z, Is.EqualTo(3));
+    }
+
     [TestCase("Feature")]
     [TestCase("FeatureCollection")]
     public async Task Reject_GeoJSON_values_that_do_not_represent_a_geometry(string kind)

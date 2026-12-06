@@ -53,7 +53,7 @@ internal sealed class CompatibilityInspection(List<CompatibilityDiagnostic> diag
         if (field.Constraints.Any(x => string.IsNullOrEmpty(x.Kind))
             || field.Constraints.Select(x => x.Kind).Distinct(StringComparer.Ordinal).Count() != field.Constraints.Count)
             diagnostics.Add(new(name, "CMP004", MappingSeverity.Error, path.Value, "Constraint kinds must be non-empty and unique."));
-        if (!CompatibilityRules.KnownType(field.LogicalType))
+        if (!CompatibilityRules.KnownType(field.LogicalType) && !SpatialDeclarations.IsRfc0048Field(field))
             Unknown(name, path.Append("type").Value, "type-coverage", "The field type is unspecified or unsupported by this policy.");
         foreach (var constraint in field.Constraints.Where(x => !CompatibilityRules.SupportedConstraintValue(x)))
             Unknown(name, path.Append("constraints").Append(constraint.Kind).Value, "constraint-coverage", "This constraint has no supported compatibility rule.");

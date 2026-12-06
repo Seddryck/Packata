@@ -52,7 +52,7 @@ public sealed class DatasetValidationService(IDataEndpointReaderFactory readers,
         if (evaluateValues)
         {
             var prerequisites = selected.SelectMany(asset => structureCompiler.RelationshipPrerequisites(asset, contract));
-            var constraints = new ConstraintCompiler(rawInputs, prerequisites);
+            var constraints = new ConstraintCompiler(rawInputs, prerequisites, SpatialGeometryDecoder.Inspect);
             compilations.AddRange(selected.Select(asset => constraints.Compile(asset, context)));
         }
 
@@ -145,7 +145,7 @@ public sealed class DatasetValidationService(IDataEndpointReaderFactory readers,
         await using var stream = await metadataStreams.OpenAsync(asset, request.Endpoint, 256L * 1024 * 1024, null, token).ConfigureAwait(false);
         var result = await new Packata.ResourceReaders.Parquet.ParquetDataContractInference().InferAsync(stream, path, token).ConfigureAwait(false);
         var schema = result.Contract.Assets.Single().Schema ?? throw new InvalidDataException("Parquet metadata has no schema.");
-        var observed = schema.Fields.Select(f => new ObservedColumn(f.Name, f.LogicalType)).ToArray();
+        var observed = schema.Fields.Select(f => new ObservedColumn(f.Name, f.LogicalType) { PhysicalType = f.PhysicalType }).ToArray();
         return new(asset.Id, path, observed, request.Endpoint.Id, TypesAvailable: true);
     }
 

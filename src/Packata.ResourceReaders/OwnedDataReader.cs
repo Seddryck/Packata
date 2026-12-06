@@ -95,13 +95,7 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     public object GetValue(int i)
     {
         if (Bound(i) is not { } field) return _inner.GetValue(i);
-        if (field.Converter is null)
-        {
-            if (field.Request.MissingValues.Count > 0 && (_inner.IsDBNull(i) || MatchesMissingMarker(i, field)))
-                return DBNull.Value;
-
-            return CheckValue(_inner.GetValue(i), field.Request.RuntimeType, field.Request.Field.Name);
-        }
+        if (field.Converter is null) return ReadNativeValue(i, field);
 
         if (_converted?.TryGetValue(i, out var cached) == true) return cached;
 
@@ -110,12 +104,31 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
         return value;
     }
 
+    private object ReadNativeValue(int ordinal, ReaderBindingPlan.ResolvedField field)
+    {
+        if (field.Request.MissingValues.Count > 0 && (_inner.IsDBNull(ordinal) || MatchesMissingMarker(ordinal, field)))
+            return DBNull.Value;
+
+        var value = _inner.GetValue(ordinal);
+        if (value is string { Length: 0 } && field.Request.ValidateValue is not null && GetRawValue(ordinal) is null)
+            return DBNull.Value;
+        return ValidateRepresentation(value, field.Request);
+    }
+
     public object? GetRawValue(int ordinal)
     {
         if (_inner is IRawDataRecord raw) return raw.GetRawValue(ordinal);
         if (_inner is not PocketCsvReader.CsvDataReader csv) return _inner.GetValue(ordinal);
-        try { return csv.IsDBNull(ordinal) ? null : csv.GetString(ordinal); }
-        catch (ArgumentOutOfRangeException) when (ordinal >= 0 && ordinal < csv.FieldCount)
+        try
+        {
+            if (csv.IsDBNull(ordinal)) return null;
+            var text = csv.GetString(ordinal);
+            // PocketCsvReader exposes a short record as an empty string in the projected column.
+            // Raw access distinguishes absent cells from explicitly supplied empty text.
+            if (text.Length == 0) _ = csv.GetRawString(ordinal);
+            return text;
+        }
+        catch (ArgumentOutOfRangeException) when (ordinal >= 0 && ordinal < (csv.Fields?.Length ?? csv.FieldCount))
         {
             // PocketCsvReader raises this when a declared header ordinal is absent from a short record.
             return null;
@@ -169,13 +182,20 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
 
         var name = field.Request.Field.Name;
         var source = CheckValue(raw, field.Binding.RuntimeType, name);
-        var converted = CheckValue(field.Converter!.Convert(source), field.Request.RuntimeType, name);
+        var converted = ValidateRepresentation(field.Converter!.Convert(source), field.Request);
         return converted switch
         {
             JsonElement json => json.Clone(),
             byte[] bytes => bytes.ToArray(),
             _ => converted
         };
+    }
+
+    private static object ValidateRepresentation(object? value, ReaderRepresentationRequest request)
+    {
+        var checkedValue = CheckValue(value, request.RuntimeType, request.Field.Name);
+        if (checkedValue is not DBNull) request.ValidateValue?.Invoke(request.Field, checkedValue);
+        return checkedValue;
     }
 
     private static object CheckValue(object? value, Type expected, string field)

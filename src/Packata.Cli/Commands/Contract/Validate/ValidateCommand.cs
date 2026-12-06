@@ -86,7 +86,12 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
         if (report is { Extensions.Count: > 0, BaseProfile: { } baseProfile })
         {
             writer.WriteLine($"Base profile: {baseProfile.Uri}");
-            foreach (var extension in report.Extensions) writer.WriteLine($"Extension: {extension.Uri}");
+            foreach (var extension in report.Extensions)
+            {
+                writer.WriteLine($"Extension: {extension.Uri}");
+                if (extension.UpstreamRevision is { } upstreamRevision)
+                    writer.WriteLine($"  {extension.Status}, upstream revision {upstreamRevision} ({extension.UpstreamUrl})");
+            }
         }
 
         if (report.SchemaRevision is { } revision)

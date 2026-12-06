@@ -133,6 +133,10 @@ internal sealed class SchemaDiagnostics(JsonElement schema, DescriptorProfile pr
     private string Assertion(EvaluationResults result, string keyword)
     {
         var definition = Resolve(result);
+        if (keyword == "enum" && result.InstanceLocation.ToString().EndsWith("/logicalTypeOptions/dimensions", StringComparison.Ordinal)
+            && Member(definition, "enum") is { ValueKind: JsonValueKind.Array } values
+            && values.EnumerateArray().Any(option => option.ValueKind == JsonValueKind.String && option.GetString() == "XYM"))
+            return "Spatial dimensions must be XY, XYZ, XYM, or XYZM. Replace legacy 2 with XY and 4 with XYZM. For 3, choose XYZ (elevation) or XYM (measure).";
         return keyword switch
         {
             "type" => $"Expected {TypeDescription(definition) ?? "the declared JSON type"}.",
