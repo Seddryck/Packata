@@ -4,6 +4,7 @@ using Packata.Core.Contracts;
 using Packata.Core.Reading;
 using Packata.ResourceReaders.Excel;
 using Packata.ResourceReaders.Parquet;
+using Packata.ResourceReaders.Parquet.Tabular;
 
 namespace Packata.ResourceReaders.Testing;
 
@@ -35,11 +36,68 @@ public class CanonicalSpreadsheetAndParquetTests
         Assert.Multiple(() =>
         {
             Assert.That(reader[0], Is.EqualTo(5.10));
+            Assert.That(reader.GetName(0), Is.EqualTo("Sepal.Length"));
             Assert.That(reader["Species"], Is.EqualTo("setosa"));
             Assert.That(reader.GetString(4), Is.EqualTo("setosa"));
             Assert.That(reader.GetFieldType(4), Is.EqualTo(typeof(string)));
         });
     }
+
+    [Test]
+    public async Task Parquet_rows_keep_nested_leaf_names_types_and_values_across_files()
+    {
+        using var first = new MemoryStream();
+        using var second = new MemoryStream();
+        await global::Parquet.Serialization.ParquetSerializer.SerializeAsync(
+            new[] { new ParquetAddressRow(new ParquetAddress(12345)), new ParquetAddressRow(null) }, first);
+        await global::Parquet.Serialization.ParquetSerializer.SerializeAsync(
+            new[] { new ParquetAddressRow(new ParquetAddress(67890)) }, second);
+        first.Position = 0;
+        second.Position = 0;
+
+        using (var reader = await ParquetDataReader.CreateAsync([first, second]))
+        {
+            Assert.That(reader.GetName(0), Is.EqualTo("Zip"));
+            Assert.That(reader.GetFieldType(0), Is.EqualTo(typeof(int)));
+            Assert.That(reader.Read(), Is.True);
+            Assert.That(reader["Zip"], Is.EqualTo(12345));
+            Assert.That(reader.Read(), Is.True);
+            Assert.That(reader.IsDBNull(0), Is.True);
+            Assert.That(reader.Read(), Is.True);
+            Assert.That(reader.GetInt32(0), Is.EqualTo(67890));
+            Assert.That(reader.Read(), Is.False);
+        }
+
+        Assert.That(first.CanRead && second.CanRead, Is.True);
+    }
+
+    public sealed record ParquetAddressRow(ParquetAddress? Address);
+    public sealed record ParquetAddress(int? Zip);
+
+    [Test]
+    public async Task Parquet_rows_keep_legacy_temporal_representations_and_decimal_values()
+    {
+        using var stream = new MemoryStream();
+        var stamp = new DateTime(2026, 12, 6, 12, 34, 56).AddTicks(123);
+        var clock = new TimeOnly(12, 34, 56);
+        await global::Parquet.Serialization.ParquetSerializer.SerializeAsync(
+            new[] { new ParquetScalarRow(new DateOnly(2026, 12, 6), stamp, clock, 320.12m) }, stream);
+        stream.Position = 0;
+        using var reader = await ParquetDataReader.CreateAsync([stream]);
+        Assert.That(reader.Read(), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(reader.GetFieldType(0), Is.EqualTo(typeof(DateTime)));
+            Assert.That(reader.GetDateTime(0), Is.EqualTo(new DateTime(2026, 12, 6, 0, 0, 0, DateTimeKind.Utc)));
+            Assert.That(reader.GetDateTime(0).Kind, Is.EqualTo(DateTimeKind.Utc));
+            Assert.That(reader.GetDateTime(1), Is.EqualTo(stamp));
+            Assert.That(reader.GetDateTime(1).Kind, Is.EqualTo(DateTimeKind.Unspecified));
+            Assert.That(reader.GetInt64(2), Is.EqualTo(clock.Ticks));
+            Assert.That(reader.GetDecimal(3), Is.EqualTo(320.12m));
+        });
+    }
+
+    public sealed record ParquetScalarRow(DateOnly Day, DateTime Stamp, TimeOnly Clock, decimal Amount);
 
     [Test]
     public async Task OpenAsync_reads_named_spreadsheet_sheet_and_headers()

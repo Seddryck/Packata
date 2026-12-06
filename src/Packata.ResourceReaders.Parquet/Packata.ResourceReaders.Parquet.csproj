@@ -7,5 +7,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Packata.ResourceReaders\Packata.ResourceReaders.csproj" />
     <PackageReference Include="Parquet.Net" Version="6.1.0" />
+    <PackageReference Include="PocketCsvReader.Parquet" Version="2.106.0" />
   </ItemGroup>
 </Project>

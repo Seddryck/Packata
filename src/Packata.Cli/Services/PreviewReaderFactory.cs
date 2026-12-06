@@ -6,6 +6,7 @@ using Packata.ResourceReaders;
 using Packata.ResourceReaders.Database;
 using Packata.ResourceReaders.Excel;
 using Packata.ResourceReaders.Parquet;
+using Packata.ResourceReaders.Parquet.Tabular;
 
 namespace Packata.Cli;
 
@@ -19,6 +20,8 @@ internal sealed class PreviewReaderFactory(Uri baseUri, IDatabaseConnectionServi
     public ValueTask<IDataReader> OpenAsync(DataEndpointReadRequest request, CancellationToken cancellationToken = default)
     {
         var format = new DataFormatResolver().Resolve(request.Endpoint);
+        if (format.Name is ("parquet" or "pqt") && request.Endpoint.Location is PathLocation && !ParquetDataReader.IsAvailable)
+            throw new ParquetRowReaderUnavailableException();
         var acquisition = new ResourceAcquisition(streams, format, stagingMaximumBytes);
         var factory = ResourceReaderFactory.Create(options =>
         {
