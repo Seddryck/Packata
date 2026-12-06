@@ -27,13 +27,13 @@ internal static class SpatialRfc0048Mapper
         var algorithm = Text(options, "algorithm", path, diagnostics);
         var orientation = Text(options, "orientation", path, diagnostics);
         var layout = AxisLayout(options, path, diagnostics);
-        var subtype = EnumOption<SpatialSubtype>(options, "subType", path, diagnostics);
+        var (subtype, subtypes) = Subtypes(options, path, diagnostics);
         var encoding = EnumOption<SpatialEncoding>(options, "encoding", path, diagnostics);
         var epoch = Number(options, "epoch", path, diagnostics);
         var bbox = BoundingBox(options, path, diagnostics);
         var spatial = new SpatialDescriptor(type == "geometry" ? SpatialModel.Geometry : SpatialModel.Geography,
             subtype, crs, Encoding: encoding, Algorithm: algorithm, Orientation: orientation, Epoch: epoch)
-        { AxisLayout = layout, BoundingBox = bbox };
+        { AxisLayout = layout, SubTypes = subtypes, BoundingBox = bbox };
         CheckCoordinates(spatial, path, diagnostics);
         CheckInterpretation(spatial, path, diagnostics);
         return spatial;
@@ -73,6 +73,36 @@ internal static class SpatialRfc0048Mapper
             && !char.IsDigit(text[0]) && text[0] != '-') return parsed;
         Error($"Spatial option '{key}' has an unsupported value.", path, diagnostics);
         return null;
+    }
+
+    private static (SpatialSubtype? Scalar, IReadOnlyList<SpatialSubtype>? Array) Subtypes(
+        IReadOnlyDictionary<string, object> options, string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (!options.TryGetValue("subType", out var value)) return default;
+        if (value is string && TrySubtype(value, out var scalar)) return (scalar, null);
+        if (value is IEnumerable sequence and not (string or IDictionary))
+        {
+            var allowed = new List<SpatialSubtype>();
+            foreach (var item in sequence)
+            {
+                if (!TrySubtype(item, out var subtype) || allowed.Contains(subtype))
+                {
+                    Error("Spatial subType arrays must contain only distinct RFC-0048 geometry subtypes.", path, diagnostics);
+                    return default;
+                }
+                allowed.Add(subtype);
+            }
+            if (allowed.Count > 0) return (null, allowed);
+        }
+        Error("Spatial subType must be an RFC-0048 geometry subtype or a non-empty array of distinct subtypes.", path, diagnostics);
+        return default;
+    }
+
+    private static bool TrySubtype(object? value, out SpatialSubtype subtype)
+    {
+        subtype = default;
+        return value is string text && Enum.TryParse(text, out subtype)
+            && Enum.IsDefined(subtype) && text == subtype.ToString();
     }
 
     private static SpatialAxisLayout? AxisLayout(IReadOnlyDictionary<string, object> options, string path,

@@ -58,6 +58,40 @@ public class DataValidateCommandTests
         });
     }
 
+    [TestCase("--structure", 0)]
+    [TestCase("--constraint", 1)]
+    [TestCase("", 1)]
+    public async Task Spatial_subtype_validation_reports_actual_geometry_and_row_evidence(string mode, int exit)
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("config.json", """{"mapping.odcs.enableSpatialRfc0048":"true"}""");
+        var source = workspace.Write("contract.yaml", Odcs.Replace("        logicalType: string", """
+                    logicalType: geometry
+                    nullable: true
+                    logicalTypeOptions: {crs: 'EPSG:28992', subType: [Polygon, MultiPolygon], dimensions: XY, encoding: wkt}
+            """));
+        workspace.Write("orders.csv", "id,name\n1,\"POLYGON ((0 0,1 0,1 1,0 0))\"\n2,\"MULTIPOLYGON (((0 0,1 0,1 1,0 0)))\"\n"
+            + "3,POINT (0 0)\n4,\"LINESTRING (0 0,1 1)\"\n5,GEOMETRYCOLLECTION EMPTY\n6\n");
+        string[] args = ["data", "validate", source, .. mode.Split(' ', StringSplitOptions.RemoveEmptyEntries)];
+        var environment = new Dictionary<string, string?> { ["PACKATA_CONFIG_HOME"] = workspace.Path };
+        var result = await CliWorkspace.RunWithEnvironment(environment, [.. args, "--output-format", "json"]);
+        Assert.That(result.ExitCode, Is.EqualTo(exit), result.Error + result.Output);
+        var report = JObject.Parse(result.Output);
+        if (mode == "--structure")
+        {
+            Assert.That(report["results"]!.All(check => Backend(check) == "packata.structure"), Is.True);
+            return;
+        }
+
+        var measurement = Check(report, ":name:spatial-subtype")["measurement"]!;
+        var evidence = measurement["evidence"]!.Select(item => item["value"]!["value"]!).ToArray();
+        Assert.That(evidence.Select(item => (long?)item.SelectToken("record.value.value")), Is.EqualTo(new long[] { 3, 4, 5 }), result.Output);
+        Assert.That(evidence.Select(item => (string?)item.SelectToken("observed.value[0].value.value")), Is.EqualTo(new[] { "Point", "LineString", "GeometryCollection" }));
+        Assert.That(evidence.Select(item => (string?)item.SelectToken("expected.value.value")), Is.All.EqualTo("Polygon, MultiPolygon"));
+        var plain = await CliWorkspace.RunWithEnvironment(environment, args);
+        Assert.That(plain.Output, Does.Contain("Violating rows: 3 of 6").And.Contain("Polygon, MultiPolygon"));
+    }
+
     [TestCase("name\nAlice\n", 4, "Inconclusive", "CONSTRAINT_COLUMN_UNAVAILABLE")]
     [TestCase("id,name\n,Alice\n", 1, "Failed", null)]
     [TestCase("id,name\ntwo,Alice\n", 1, "Failed", null)]

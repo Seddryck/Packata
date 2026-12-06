@@ -1,7 +1,12 @@
 {
   "type": "object",
   "properties": {
-    "subType": { "enum": ["Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon", "GeometryCollection"] },
+    "subType": {
+      "oneOf": [
+        { "type": "string", "enum": ["Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon", "GeometryCollection"] },
+        { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon", "GeometryCollection"] } }
+      ]
+    },
     "crs": { "type": "string", "minLength": 1 },
     "dimensions": { "enum": ["XY", "XYZ", "XYM", "XYZM"] },
     "encoding": { "enum": ["wkt", "wkb", "geojson", "ewkt", "ewkb"] },

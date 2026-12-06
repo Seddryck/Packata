@@ -38,6 +38,20 @@ public class ContractCompatibilityTests
     }
 
     [Test]
+    public void ElevationAndMeasureLayoutsAreIncompatibleDespiteEqualCoordinateCounts()
+    {
+        var before = new DataField("location", "geometry")
+        {
+            Spatial = new(SpatialModel.Geometry, Crs: "EPSG:4326", Encoding: SpatialEncoding.Wkt)
+            { AxisLayout = SpatialAxisLayout.XYZ }
+        };
+        var after = before with { Spatial = before.Spatial! with { AxisLayout = SpatialAxisLayout.XYM } };
+        Assert.That(after.Spatial!.CoordinateCount, Is.EqualTo(before.Spatial!.CoordinateCount));
+        Assert.That(Compare(before, after).Findings.Any(finding => finding.Rule == "spatial-axis-layout"
+            && finding.Classification == CompatibilityClassification.Breaking), Is.True);
+    }
+
+    [Test]
     public void SpatialMetadataChanges_RequireDedicatedCompatibilityPolicy()
     {
         var before = new DataField("location", "geometry")
@@ -48,6 +62,24 @@ public class ContractCompatibilityTests
         Assert.That(result.Outcome, Is.EqualTo(CompatibilityOutcome.Unknown));
         var physical = before with { PhysicalTypeContext = new("postgresql") };
         Assert.That(Compare(before, physical).Findings.Single(finding => finding.Rule == "physical-representation").Classification, Is.EqualTo(CompatibilityClassification.PotentiallyBreaking));
+    }
+
+    [Test]
+    public void SpatialSubtypeAlternativesAreDirectionalAndOrderIndependent()
+    {
+        var baseline = new DataField("boundary", "geometry")
+        {
+            Spatial = new(SpatialModel.Geometry, Crs: "EPSG:28992")
+            { SubTypes = [SpatialSubtype.Polygon, SpatialSubtype.MultiPolygon] }
+        };
+        var singleton = baseline with
+        {
+            Spatial = baseline.Spatial! with { SubType = SpatialSubtype.Polygon, SubTypes = null }
+        };
+        Assert.That(Compare(baseline, singleton).Findings.Single().Rule, Is.EqualTo("spatial-subtype-narrowed"));
+        Assert.That(Compare(singleton, baseline).Findings.Single().Rule, Is.EqualTo("spatial-subtype-widened"));
+        var reordered = baseline with { Spatial = baseline.Spatial! with { SubTypes = [SpatialSubtype.MultiPolygon, SpatialSubtype.Polygon] } };
+        Assert.That(Compare(baseline, reordered).Outcome, Is.EqualTo(CompatibilityOutcome.Compatible));
     }
 
     [Test]

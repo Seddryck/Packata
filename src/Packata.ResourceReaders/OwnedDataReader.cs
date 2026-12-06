@@ -114,8 +114,16 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     {
         if (_inner is IRawDataRecord raw) return raw.GetRawValue(ordinal);
         if (_inner is not PocketCsvReader.CsvDataReader csv) return _inner.GetValue(ordinal);
-        try { return csv.IsDBNull(ordinal) ? null : csv.GetString(ordinal); }
-        catch (ArgumentOutOfRangeException) when (ordinal >= 0 && ordinal < csv.FieldCount)
+        try
+        {
+            if (csv.IsDBNull(ordinal)) return null;
+            var text = csv.GetString(ordinal);
+            // PocketCsvReader exposes a short record as an empty string in the projected column.
+            // Raw access distinguishes absent cells from explicitly supplied empty text.
+            if (text.Length == 0) _ = csv.GetRawString(ordinal);
+            return text;
+        }
+        catch (ArgumentOutOfRangeException) when (ordinal >= 0 && ordinal < (csv.Fields?.Length ?? csv.FieldCount))
         {
             // PocketCsvReader raises this when a declared header ordinal is absent from a short record.
             return null;

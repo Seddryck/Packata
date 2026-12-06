@@ -72,6 +72,21 @@ public sealed class SpatialMappingTests
         Assert.That(FieldTypeResolver.Resolve(field, TypeMappingOptions.Strict).RuntimeType, Is.EqualTo(typeof(string)));
     }
 
+    [TestCase("Polygon", 1, false)]
+    [TestCase("[Polygon]", 1, true)]
+    [TestCase("[Polygon, MultiPolygon]", 2, true)]
+    [TestCase(null, 0, false)]
+    public void NativeRoundTrip_PreservesSubtypeAlternativesAndTheirShape(string? subtype, int count, bool array)
+    {
+        var options = subtype is null ? "{crs: 'OGC:CRS84'}" : $"{{crs: 'OGC:CRS84', subType: {subtype}}}";
+        var native = Load(Field("geometry", options));
+        var reloaded = Load(new DataContractSerializer().Serialize(native));
+        var spatial = reloaded.ToCanonicalContract(SpatialOptions).RequireValue().Assets[0].Schema!.Fields[0].Spatial!;
+        Assert.That(spatial.AllowedSubtypes, Has.Count.EqualTo(count));
+        Assert.That(spatial.SubTypes is not null, Is.EqualTo(array));
+        Assert.That(spatial.SingleSubtype, Is.EqualTo(count == 1 ? SpatialSubtype.Polygon : (SpatialSubtype?)null));
+    }
+
     [Test]
     public void Map_ProposedTypes_RequireOptInAndPreserveAbsentDeclarations()
     {

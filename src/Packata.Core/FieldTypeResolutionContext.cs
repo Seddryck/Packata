@@ -372,7 +372,7 @@ internal sealed class FieldTypeResolutionContext
 
     private void CheckPointRepresentation(SpatialDescriptor spatial)
     {
-        if (_type == "geopoint" && (spatial.SubType is not (null or SpatialSubtype.Point)
+        if (_type == "geopoint" && (spatial.AllowedSubtypes.Any(type => type != SpatialSubtype.Point)
             || spatial.CoordinateCount is not (null or 2)))
             Report(ConflictingSemantics, TypeMappingTarget.Source, "GeoPoint requires a two-dimensional Point representation.");
     }
