@@ -348,10 +348,13 @@ internal sealed class FieldTypeResolutionContext
 
     private void CheckSpatialCoordinates(SpatialDescriptor spatial)
     {
+        if (spatial.AxisLayout is { } layout && (!Enum.IsDefined(layout)
+            || (spatial.Dimensions is { } count && count != spatial.CoordinateCount)))
+            Report("InvalidParameter", TypeMappingTarget.Source, "Spatial axis layout conflicts with the declared coordinate count.");
         if (spatial.Dimensions is not (null or 2 or 3 or 4))
             Report("InvalidParameter", TypeMappingTarget.Source, "Spatial dimensions must be 2, 3, or 4.");
-        if (spatial.Model == SpatialModel.Geometry && string.IsNullOrWhiteSpace(spatial.Crs))
-            Report("InvalidParameter", TypeMappingTarget.Source, "Planar geometry requires an explicit CRS.");
+        if (spatial.Model is SpatialModel.Geometry or SpatialModel.Geography && string.IsNullOrWhiteSpace(spatial.Crs))
+            Report("InvalidParameter", TypeMappingTarget.Source, "Geometry and geography require an explicit CRS.");
     }
 
     private void CheckSpatialContent(SpatialDescriptor spatial)
@@ -369,8 +372,8 @@ internal sealed class FieldTypeResolutionContext
 
     private void CheckPointRepresentation(SpatialDescriptor spatial)
     {
-        if (_type == "geopoint" && (spatial.SubType is not (null or SpatialSubtype.Point)
-            || spatial.Dimensions is not (null or 2)))
+        if (_type == "geopoint" && (spatial.AllowedSubtypes.Any(type => type != SpatialSubtype.Point)
+            || spatial.CoordinateCount is not (null or 2)))
             Report(ConflictingSemantics, TypeMappingTarget.Source, "GeoPoint requires a two-dimensional Point representation.");
     }
 

@@ -107,15 +107,22 @@ particular geometry subtype or spatial model.
 
 ### Proposed ODCS RFC-0048 profile
 
-[Bitol RFC-0048](https://github.com/bitol-io/tsc/blob/main/rfcs/0048-geometry-geography.md)
+[Bitol RFC-0048](https://github.com/bitol-io/tsc/blob/8a4be1b6c52bd8f8b47ef71ef2aa53bc3aa6796d/rfcs/0048-geometry-geography.md)
 is a proposal, outside official ODCS v3.2.0. Mapping `logicalType: geometry` or
 `geography` requires `new OdcsMappingOptions { EnableSpatialRfc0048 = true }`.
 The existing ODCS mapper maps `logicalTypeOptions` into the spatial descriptor and
 also retains the original options in `Extensions["odcs"]["logicalTypeOptions"]`.
-`geometry` requires an explicit CRS. Omitted geography CRS and dimensions stay absent
-in the canonical declaration, even though the RFC defines interpretation defaults
-of EPSG:4326 and two dimensions. Three dimensions do not establish whether the third
-ordinate is Z or M; four dimensions represent XYZM.
+`dimensions` accepts `XY`, `XYZ`, `XYM`, or `XYZM`. The canonical descriptor
+retains the declared axis layout separately from coordinate count and CRS axis order.
+An omitted layout stays unspecified. To migrate numeric declarations, replace
+`2` with `XY` and `4` with `XYZM` when appropriate. For `3`, choose `XYZ` for
+elevation or `XYM` for a measure.
+
+Both `geometry` and `geography` require explicit `logicalTypeOptions.crs`, including
+native spatial columns. Use an authority code such as `EPSG:28992` or `OGC:CRS84`,
+an OGC CRS URN, or inline PROJJSON in a string. Replace legacy `srid:` and
+`projjson:` locators with one of those forms. Packata validates the declaration
+locally without resolving a CRS or assigning a default.
 
 | Canonical geometry/geography encoding | Default CLR type |
 | --- | --- |
@@ -145,7 +152,11 @@ Its profile URI is `https://seddryck.github.io/Packata/profiles/odcs-spatial-rfc
 The profile extends the pinned schema in memory; default ODCS validation continues to
 reject these proposed types. It validates the seven geometry subtypes, CRS, dimensions,
 encoding, geography edge algorithm, bbox length, orientation and epoch. No network
-schema retrieval or general extension-validation mechanism is involved.
+schema retrieval is involved. Validation reports identify the profile as experimental
+and record its upstream commit. Pin the Packata version to reproduce older drafts.
+Encoding is a serialization hint for generic containers, and native spatial columns
+can omit it. A column's bbox describes expected contractual bounds in its own CRS.
+Dataset-level spatial extent is tracked in [#856](https://github.com/Seddryck/Packata/issues/856).
 
 Mapping diagnostics distinguish `SPATIAL_PROFILE` (missing opt-in), `SPATIAL_OPTIONS`
 (invalid RFC options), `SPATIAL_RFC0048_CONTENT` (a general GeoJSON declaration can
@@ -268,3 +279,12 @@ change is implied by mapping metadata.
 C# identifier escaping, namespaces, generated named records, DataTable construction,
 and Polars/Arrow-specific representation choices belong in future target adapters.
 Templates should render a prepared generation model rather than reinterpret source types.
+
+### NetTopologySuite spatial values
+
+Enable `UseNetTopologySuite()` on the reader factory to expose decoded geometry.
+A scalar or singleton array selects its concrete NTS class. Multiple alternatives
+and unspecified subtypes expose `Geometry`, while each value retains its actual
+subtype. WKT and WKB preserve Z and M, and delimited WKB values use hexadecimal
+text. GeoJSON supports XY and XYZ. Measure layouts in GeoJSON produce an explicit
+unsupported-representation diagnostic.

@@ -18,6 +18,15 @@ public enum SpatialSubtype
     GeometryCollection
 }
 
+/// <summary>Ordinates present in each position, independent of CRS axis order.</summary>
+public enum SpatialAxisLayout
+{
+    XY,
+    XYZ,
+    XYM,
+    XYZM
+}
+
 public enum SpatialEncoding
 {
     Wkt,
@@ -47,6 +56,29 @@ public sealed record SpatialDescriptor(
     string? Orientation = null,
     double? Epoch = null)
 {
+    // SubType keeps the scalar declaration. SubTypes keeps the original array shape and order.
+    private IReadOnlyList<SpatialSubtype>? subTypes;
+
+    public IReadOnlyList<SpatialSubtype>? SubTypes
+    {
+        get => subTypes;
+        init => subTypes = value is null ? null : Array.AsReadOnly(value.ToArray());
+    }
+
+    public SpatialSubtype? SingleSubtype => SubTypes is { Count: 1 } ? SubTypes[0] : SubTypes is null ? SubType : null;
+
+    public IReadOnlyList<SpatialSubtype> AllowedSubtypes => SubTypes ?? (SubType is { } subtype ? [subtype] : []);
+
+    public SpatialAxisLayout? AxisLayout { get; init; }
+
+    public int? CoordinateCount => AxisLayout switch
+    {
+        SpatialAxisLayout.XY => 2,
+        SpatialAxisLayout.XYZ or SpatialAxisLayout.XYM => 3,
+        SpatialAxisLayout.XYZM => 4,
+        _ => Dimensions
+    };
+
     private IReadOnlyList<double>? boundingBox;
 
     public IReadOnlyList<double>? BoundingBox

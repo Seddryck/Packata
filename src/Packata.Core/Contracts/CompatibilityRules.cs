@@ -182,10 +182,47 @@ internal static class CompatibilityRules
                 NestedUnits(beforeMap.Key, afterMap.Key, change.Path.Append("map").Append("key"));
                 NestedUnits(beforeMap.Value, afterMap.Value, change.Path.Append("map").Append("value"));
             }
-            if (!Equal(previous.Spatial, current.Spatial))
+            if (previous.Spatial?.AxisLayout is { } beforeLayout && current.Spatial?.AxisLayout is { } afterLayout
+                && beforeLayout != afterLayout)
+            {
+                Add("spatial-axis-layout", CompatibilityClassification.Breaking,
+                    "The coordinate axes changed. Consumers cannot assume equivalent ordinates.", "spatial", "axisLayout");
+            }
+            SpatialSubtypes(previous.Spatial, current.Spatial);
+            if (!Equal(WithoutSubtypes(previous.Spatial), WithoutSubtypes(current.Spatial)))
                 Add("spatial-semantics", CompatibilityClassification.Unknown, "Spatial model, CRS, dimensions, or encoding changed; spatial containment requires a dedicated policy.", "spatial");
-            if (!Equal(previous.Extensions, current.Extensions))
+            if (!Equal(ComparableExtensions(previous), ComparableExtensions(current)))
                 Add("field-extensions", CompatibilityClassification.Unknown, "Source-specific field extensions changed and need a dedicated rule.", "extensions");
+        }
+
+        private static ExtensionMetadata ComparableExtensions(DataField field)
+        {
+            if (!SpatialDeclarations.IsRfc0048Field(field) || !field.Extensions.TryGetNamespace("odcs", out var odcs)
+                || odcs.GetValueOrDefault("logicalTypeOptions") is not IReadOnlyDictionary<string, object?> options)
+                return field.Extensions;
+
+            var unmodeled = options.Where(pair => !SpatialDeclarations.Rfc0048OptionNames.Contains(pair.Key)).ToDictionary();
+            var metadata = odcs.Where(pair => pair.Key != "logicalTypeOptions").ToDictionary();
+            if (unmodeled.Count > 0) metadata["logicalTypeOptions"] = unmodeled;
+            var namespaces = field.Extensions.Namespaces.Where(name => name != "odcs")
+                .ToDictionary(name => name, name => field.Extensions[name], StringComparer.Ordinal);
+            if (metadata.Count > 0) namespaces["odcs"] = metadata;
+            return new(namespaces);
+        }
+
+        private static SpatialDescriptor? WithoutSubtypes(SpatialDescriptor? descriptor)
+            => descriptor is null ? null : descriptor with { SubType = null, SubTypes = null };
+
+        private void SpatialSubtypes(SpatialDescriptor? previous, SpatialDescriptor? current)
+        {
+            if (previous is null || current is null) return;
+            var before = previous.AllowedSubtypes.ToHashSet();
+            var after = current.AllowedSubtypes.ToHashSet();
+            if (before.SetEquals(after)) return;
+            if (after.Count > 0 && (before.Count == 0 || !before.IsSubsetOf(after)))
+                Add("spatial-subtype-narrowed", CompatibilityClassification.NonBreaking, "Candidate data allows fewer geometry subtypes.", "spatial", "subTypes");
+            if (before.Count > 0 && (after.Count == 0 || !after.IsSubsetOf(before)))
+                Add("spatial-subtype-widened", CompatibilityClassification.Breaking, "Candidate data may contain geometry subtypes baseline consumers did not accept.", "spatial", "subTypes");
         }
 
         private void Unit(string? previous, string? current, ContractPath path, string rule)

@@ -58,10 +58,15 @@ public sealed class ResourceReaderFactoryOptions
     /// <remarks>Return null for fields that use another profile or the reader's default representation.
     /// The selector must support concurrent calls.</remarks>
     public ResourceReaderFactoryOptions AddRepresentationProfile(string name, Func<DataField, Type?> selectType)
+        => AddRepresentationProfile(name, selectType, null);
+
+    internal ResourceReaderFactoryOptions AddRepresentationProfile(string name, Func<DataField, Type?> selectType,
+        Action<DataField, object>? validateValue)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(selectType);
-        if (!_profiles.TryAdd(name, new(name, selectType)) && _profiles[name].SelectType != selectType)
+        var profile = new ReaderRepresentationProfile(name, selectType, validateValue);
+        if (!_profiles.TryAdd(name, profile) && _profiles[name] != profile)
             throw new InvalidOperationException($"Representation profile '{name}' is already registered.");
         return this;
     }
