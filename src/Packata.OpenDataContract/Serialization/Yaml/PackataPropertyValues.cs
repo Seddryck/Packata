@@ -14,8 +14,10 @@ internal static class PackataPropertyValues
         {
             if (schema.Children[index] is YamlMappingNode node)
             {
-                Properties(contract.Schema[index].CustomProperties, node, normalizeNative: true);
-                Fields(contract.Schema[index].Properties, node, normalizeNative: true);
+                var dataset = contract.Schema[index];
+                if (Get(node, "spatialExtent") is { } extent) dataset.SpatialExtent = Read(extent);
+                Properties(dataset.CustomProperties, node, normalizeNative: true);
+                Fields(dataset.Properties, node, normalizeNative: true);
             }
         }
     }

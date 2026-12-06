@@ -244,7 +244,7 @@ public static class DescriptorValidation
                 new EvaluationOptions { OutputFormat = OutputFormat.Hierarchical, RequireFormatValidation = true });
             findings.AddRange(SchemaDiagnostics.Project(schema, evaluation, instance, profile));
             if (profile.Format == "odcs" && mappingOptions.Odcs.EnableSpatialRfc0048)
-                ValidateSpatialCrs(instance, findings);
+                ValidateSpatialDeclarations(instance, findings);
             if (profile.Format == "odcs" && mappingOptions.Odcs.EnableUcumUnits)
                 OdcsSemanticValidation.ValidateSlaUnits(root, findings, layer, mappingOptions.Odcs.AllowLegacySlaUnits, mappingOptions.Odcs.EnableSlaSemanticsRfc0071);
             return;
@@ -253,12 +253,26 @@ public static class DescriptorValidation
         NativeSemantics(syntax, format, baseUri, findings, profile.Format == "odcs", mappingOptions);
     }
 
-    private static void ValidateSpatialCrs(JsonElement root, List<ValidationFinding> findings)
+    private static void ValidateSpatialDeclarations(JsonElement root, List<ValidationFinding> findings)
     {
         if (SpatialMember(root, "schema") is not { ValueKind: JsonValueKind.Array } schemas) return;
         var index = 0;
         foreach (var table in schemas.EnumerateArray())
-            VisitSpatialProperties(table, $"$/schema/{index++}", findings);
+        {
+            var path = $"$/schema/{index++}";
+            CheckSpatialExtent(table, path, findings);
+            VisitSpatialProperties(table, path, findings);
+        }
+    }
+
+    private static void CheckSpatialExtent(JsonElement table, string path, List<ValidationFinding> findings)
+    {
+        var extent = SpatialMember(table, "spatialExtent");
+        if (extent.ValueKind == JsonValueKind.Undefined) return;
+        var diagnostics = new List<MappingDiagnostic>();
+        SpatialExtentMapper.Map(extent, path + "/spatialExtent", diagnostics);
+        findings.AddRange(diagnostics.Select(issue => new ValidationFinding(ValidationLayers.Schema, issue.Code, issue.Severity,
+            issue.SourcePath, issue.Message)));
     }
 
     private static void VisitSpatialProperties(JsonElement owner, string path, List<ValidationFinding> findings)

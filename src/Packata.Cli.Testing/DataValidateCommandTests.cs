@@ -150,6 +150,75 @@ public class DataValidateCommandTests
         Assert.That((long?)Check(report, ":name:spatial-subtype").SelectToken("measurement.value.value.value"), Is.EqualTo(1L));
     }
 
+    [Test]
+    public async Task Spatial_contract_validation_does_not_open_the_dataset()
+    {
+        using var workspace = new CliWorkspace();
+        var (source, environment) = SpatialContract(workspace, "wkt", nullable: null);
+        var result = await CliWorkspace.RunWithEnvironment(environment, "contract", "validate", source);
+        Assert.That(result.ExitCode, Is.Zero, result.Error + result.Output);
+    }
+
+    [TestCase(true, 0, "Passed")]
+    [TestCase(false, 1, "Failed")]
+    public async Task Missing_spatial_cells_follow_nullability_without_failing_subtype(bool nullable, int exit, string outcome)
+    {
+        using var workspace = new CliWorkspace();
+        var (source, environment) = SpatialContract(workspace, "wkt", nullable);
+        workspace.Write("orders.csv", "id,name\n1,POINT (0 0)\n2\n");
+        var result = await CliWorkspace.RunWithEnvironment(environment, "data", "validate", source, "--constraint", "--output-format", "json");
+        Assert.That(result.ExitCode, Is.EqualTo(exit), result.Error + result.Output);
+        var report = JObject.Parse(result.Output);
+        Assert.That((string?)Check(report, ":name:spatial-subtype")["outcome"], Is.EqualTo("Passed"));
+        var required = report["results"]!.SingleOrDefault(item =>
+            ((string?)item["descriptor"]?["executionId"])?.EndsWith(":name:required", StringComparison.Ordinal) == true);
+        if (nullable) Assert.That(required, Is.Null);
+        else Assert.That((string?)required?["outcome"], Is.EqualTo(outcome));
+    }
+
+    [TestCase("wkt", "POINT (0 0)", "POLYGON EMPTY", "POINT broken")]
+    [TestCase("geojson", """{"type":"Point","coordinates":[0,0]}""", """{"type":"Polygon","coordinates":[]}""", "{broken}")]
+    public async Task Spatial_geometry_failures_keep_distinct_row_diagnostics(string encoding, string valid, string disallowed, string malformed)
+    {
+        using var workspace = new CliWorkspace();
+        var (source, environment) = SpatialContract(workspace, encoding, nullable: true);
+        workspace.Write("orders.csv", $"id,name\n1,{CsvCell(valid)}\n2,{CsvCell(disallowed)}\n3,{CsvCell(malformed)}\n4,{CsvCell(valid)}\n");
+        var result = await CliWorkspace.RunWithEnvironment(environment, "data", "validate", source, "--constraint", "--output-format", "json");
+        Assert.That(result.ExitCode, Is.EqualTo(1), result.Error + result.Output);
+        var measurement = Check(JObject.Parse(result.Output), ":name:spatial-subtype")["measurement"]!;
+        Assert.That((long?)measurement["population"], Is.EqualTo(4));
+        var evidence = measurement["evidence"]!.Select(item => item["value"]!["value"]!).ToArray();
+        Assert.That(evidence.Select(item => (long?)item.SelectToken("record.value.value")), Is.EqualTo(new long[] { 2, 3 }));
+        Assert.That(evidence.Select(item => (string?)item.SelectToken("code.value.value")),
+            Is.EqualTo(new[] { "SPATIAL_SUBTYPE_MISMATCH", "SPATIAL_VALUE_INVALID" }));
+    }
+
+    [Test]
+    public async Task Spatial_extent_is_declaration_metadata_during_dataset_validation()
+    {
+        using var workspace = new CliWorkspace();
+        var (source, environment) = SpatialContract(workspace, "wkt", nullable: null);
+        var contract = File.ReadAllText(source).Replace("    properties:",
+            "    spatialExtent: {bbox: [2.5, 49.5, 6.4, 51.6]}\n    properties:", StringComparison.Ordinal);
+        workspace.Write("contract.yaml", contract);
+        workspace.Write("orders.csv", "id,name\n1,POINT (100 40)\n");
+        var result = await CliWorkspace.RunWithEnvironment(environment, "data", "validate", source, "--output-format", "json");
+        Assert.That(result.ExitCode, Is.Zero, result.Error + result.Output);
+        Assert.That((string?)Check(JObject.Parse(result.Output), ":name:spatial-subtype")["outcome"], Is.EqualTo("Passed"));
+    }
+
+    private static string CsvCell(string value) => "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+
+    private static (string Source, Dictionary<string, string?> Environment) SpatialContract(CliWorkspace workspace, string encoding, bool? nullable)
+    {
+        workspace.Write("config.json", """{"mapping.odcs.enableSpatialRfc0048":"true"}""");
+        var nullability = nullable is { } flag ? $"        nullable: {flag.ToString().ToLowerInvariant()}\n" : "";
+        var source = workspace.Write("contract.yaml", Odcs.Replace("        logicalType: string",
+            "        logicalType: geometry\n" + nullability
+            + $"        logicalTypeOptions: {{crs: 'OGC:CRS84', subType: Point, dimensions: XY, encoding: {encoding}}}"));
+        return (source, new() { ["PACKATA_CONFIG_HOME"] = workspace.Path });
+    }
+
     [TestCase("name\nAlice\n", 4, "Inconclusive", "CONSTRAINT_COLUMN_UNAVAILABLE")]
     [TestCase("id,name\n,Alice\n", 1, "Failed", null)]
     [TestCase("id,name\ntwo,Alice\n", 1, "Failed", null)]
