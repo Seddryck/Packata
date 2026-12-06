@@ -21,18 +21,29 @@ internal sealed class ExpressifCsvProjection
     {
         _asset = context.Request.DerivedCsv!.Asset;
         _named = named;
+        _source = BindSourceFields(context, decodeCategories);
+        SourceOrdinals = _source.GroupBy(field => field.Name, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First().Ordinal, StringComparer.Ordinal);
+
+        var outputs = _asset.Schema?.Fields ?? [];
+        var transforms = ResolveTransforms(outputs);
+        (_columns, _computed) = BuildColumns(outputs, transforms);
+    }
+
+    private static SourceField[] BindSourceFields(ReaderOpenContext context, bool decodeCategories)
+    {
         var mapper = new RuntimeTypeMapper();
-        _source = context.Schema!.Fields.Select((field, ordinal) =>
+        return context.Schema!.Fields.Select((field, ordinal) =>
         {
             var type = context.FieldBindings.TryGetValue(ordinal, out var binding) ? binding.RuntimeType
                 : decodeCategories && field.ValueDomain?.Entries?.Any(entry => entry.Label is not null) == true
                     ? typeof(string) : ResolveType(mapper, field);
             return new SourceField(field, ordinal, type);
         }).ToArray();
-        SourceOrdinals = _source.GroupBy(field => field.Name, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.First().Ordinal, StringComparer.Ordinal);
+    }
 
-        var outputs = _asset.Schema?.Fields ?? [];
+    private Dictionary<DataField, string> ResolveTransforms(IReadOnlyList<DataField> outputs)
+    {
         var duplicate = outputs.GroupBy(field => field.Name, StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1);
         if (duplicate is not null)
             throw Error(duplicate.Key, "Expected a unique output property name.");
@@ -47,18 +58,24 @@ internal sealed class ExpressifCsvProjection
             if (matches is not [var output] || !transforms.TryAdd(output, expression))
                 throw Error(target, "Expected a unique top-level output property.");
         }
+        return transforms;
+    }
 
+    private (NamedSchemaDataReader.Column[] Columns, ComputedColumn[] Computed) BuildColumns(
+        IReadOnlyList<DataField> outputs, Dictionary<DataField, string> transforms)
+    {
+        var mapper = new RuntimeTypeMapper();
         var reserved = _source.Select(field => field.Name).Concat(outputs.Select(field => field.Name))
             .ToHashSet(StringComparer.Ordinal);
         var computed = new List<ComputedColumn>();
-        _columns = new NamedSchemaDataReader.Column[outputs.Count];
+        var columns = new NamedSchemaDataReader.Column[outputs.Count];
         for (var index = 0; index < outputs.Count; index++)
         {
             var output = outputs[index];
             if (!transforms.TryGetValue(output, out var expression))
             {
                 var input = FindSource(output.PhysicalName ?? output.Name, output.Name);
-                _columns[index] = new(output.Name, input.Name, input.RuntimeType, named ? null : input.Ordinal);
+                columns[index] = new(output.Name, input.Name, input.RuntimeType, _named ? null : input.Ordinal);
                 continue;
             }
 
@@ -73,9 +90,9 @@ internal sealed class ExpressifCsvProjection
                 && !output.Constraints.Any(constraint => constraint is { Kind: "timezone", Value: true })
                 ? typeof(DateTime) : ResolveType(mapper, output);
             computed.Add(Compile(output.Name, nativeName, outputType, expression));
-            _columns[index] = new(output.Name, nativeName, outputType);
+            columns[index] = new(output.Name, nativeName, outputType);
         }
-        _computed = computed.ToArray();
+        return (columns, computed.ToArray());
     }
 
     internal IReadOnlyDictionary<string, int> SourceOrdinals { get; }
@@ -106,43 +123,47 @@ internal sealed class ExpressifCsvProjection
     {
         if (schema is NamedSchemaDescriptorBuilder named)
         {
-            named.WithComputedField<T>(column.NativeName, column.Inputs.Select(input => input.Field.Name).ToArray(), Evaluate);
+            named.WithComputedField<T>(column.NativeName, column.Inputs.Select(input => input.Field.Name).ToArray(),
+                cells => ConvertResult<T>(column, Evaluate(column, cells)));
         }
         else
         {
             ((IndexedSchemaDescriptorBuilder)schema).WithComputedField<T>(column.NativeName,
-                column.Inputs.Select(input => input.Field.Ordinal).ToArray(), Evaluate);
+                column.Inputs.Select(input => input.Field.Ordinal).ToArray(),
+                cells => ConvertResult<T>(column, Evaluate(column, cells)));
         }
+    }
 
-        T Evaluate(ComputedFieldInputs cells)
+    private object? Evaluate(ComputedColumn column, ComputedFieldInputs cells)
+    {
+        try
         {
-            object? result;
-            try
+            var record = new Dictionary<string, object?>(column.Inputs.Length, StringComparer.Ordinal);
+            for (var index = 0; index < column.Inputs.Length; index++)
             {
-                var record = new Dictionary<string, object?>(column.Inputs.Length, StringComparer.Ordinal);
-                for (var index = 0; index < column.Inputs.Length; index++)
-                {
-                    var input = column.Inputs[index];
-                    record.Add(input.Reference, ReadCell(cells, input.Field, index));
-                }
-
-                result = column.Expression.Evaluate(record);
-            }
-            catch (Exception error) when (error is not OperationCanceledException)
-            {
-                throw Error(column.Name, "Expression evaluation failed for the current CSV row.", error);
+                var input = column.Inputs[index];
+                record.Add(input.Reference, ReadCell(cells, input.Field, index));
             }
 
-            if (result is null or DBNull or Expressif.Values.Special.Null) return default!;
-            if (result is T typed) return typed;
-            try
-            {
-                return (T)ConvertNumeric(result, column.RuntimeType);
-            }
-            catch (Exception error) when (error is InvalidCastException or OverflowException)
-            {
-                throw Error(column.Name, $"Result of type '{result.GetType().Name}' is incompatible with '{column.RuntimeType.Name}'.", error);
-            }
+            return column.Expression.Evaluate(record);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            throw Error(column.Name, "Expression evaluation failed for the current CSV row.", error);
+        }
+    }
+
+    private T ConvertResult<T>(ComputedColumn column, object? result)
+    {
+        if (result is null or DBNull or Expressif.Values.Special.Null) return default!;
+        if (result is T typed) return typed;
+        try
+        {
+            return (T)ConvertNumeric(result, column.RuntimeType);
+        }
+        catch (Exception error) when (error is InvalidCastException or OverflowException)
+        {
+            throw Error(column.Name, $"Result of type '{result.GetType().Name}' is incompatible with '{column.RuntimeType.Name}'.", error);
         }
     }
 

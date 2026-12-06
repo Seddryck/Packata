@@ -74,6 +74,16 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
 
         var format = _formats.Resolve(endpoint);
         var provider = _providers.FirstOrDefault(candidate => candidate.CanHandle(request, format));
+        ValidateReadMode(request, provider);
+
+        if (request.IndexedRead is { } indexed)
+            return await OpenIndexedAsync(request, indexed, provider, format, cancellationToken).ConfigureAwait(false);
+
+        return await OpenOrdinaryAsync(request, provider, format, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static void ValidateReadMode(DataEndpointReadRequest request, IDataEndpointReaderProvider? provider)
+    {
         if (request.DerivedCsv is { } projection
             && (provider is not DelimitedReaderProvider || request.IndexedRead is not null || request.TimestampWindow is not null))
         {
@@ -87,13 +97,8 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
             if (request.IndexedRead is not null)
                 throw new NotSupportedException("An indexed lookup cannot be combined with a timestamp window read.");
             if (provider?.SupportsTimestampWindow != true)
-                throw new NotSupportedException($"The reader for endpoint '{endpoint.Id}' does not support timestamp window reads.");
+                throw new NotSupportedException($"The reader for endpoint '{request.Endpoint.Id}' does not support timestamp window reads.");
         }
-
-        if (request.IndexedRead is { } indexed)
-            return await OpenIndexedAsync(request, indexed, provider, format, cancellationToken).ConfigureAwait(false);
-
-        return await OpenOrdinaryAsync(request, provider, format, cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask<IDataReader> OpenIndexedAsync(DataEndpointReadRequest request, IndexedRead read,
@@ -125,14 +130,8 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         if (_categories.Enabled && provider is not DelimitedReaderProvider)
             throw new CategoryDecodingNotSupportedException();
         if (provider is null) throw UnsupportedEndpoint(endpoint, format);
-        if (request.DerivedCsv is { } projection)
-            request = request with { Schema = projection.SourceSchema };
-        if (_categories.Enabled)
-        {
-            request = await new CategoryTableLoader(_streams, _formats, _providers, _categories)
-                .ExpandAsync(request, cancellationToken).ConfigureAwait(false);
-        }
 
+        request = await PrepareSchemaAsync(request, cancellationToken).ConfigureAwait(false);
         var plan = Bind(provider, request.Schema);
         var opened = new List<Stream>();
         try
@@ -160,6 +159,15 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
             ResourceDisposal.Run(opened.Select(stream => (Action)stream.Dispose), suppressFailures: true);
             throw;
         }
+    }
+
+    private ValueTask<DataEndpointReadRequest> PrepareSchemaAsync(DataEndpointReadRequest request, CancellationToken cancellationToken)
+    {
+        if (request.DerivedCsv is { } projection)
+            request = request with { Schema = projection.SourceSchema };
+        return _categories.Enabled
+            ? new CategoryTableLoader(_streams, _formats, _providers, _categories).ExpandAsync(request, cancellationToken)
+            : ValueTask.FromResult(request);
     }
 
     private async ValueTask<IReadOnlyList<Func<Stream>>?> OpenPathStreamsAsync(DataEndpoint endpoint,
