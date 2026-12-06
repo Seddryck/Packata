@@ -320,6 +320,54 @@ public sealed class DatabaseCliTests
     }
 
     [Test]
+    public async Task Direct_database_inference_writes_valid_reusable_descriptors_without_runtime_options()
+    {
+        var pack = ConfigurePack(standalone: true);
+        using (var connectors = new CliConnectors(Configuration, new HttpClient(new Downloads(pack.Bytes))))
+            await connectors.InstallAsync(pack.Entry.Provider, CancellationToken.None);
+        Configuration.Set("connectors.offline", "true");
+        Seed();
+        using (var database = new SqliteConnection("Data Source=" + Path.Combine(_root, "warehouse.db") + ";Pooling=false"))
+        {
+            database.Open();
+            using var command = database.CreateCommand();
+            command.CommandText = "CREATE VIEW customer_ids AS SELECT id FROM customers";
+            command.ExecuteNonQuery();
+        }
+
+        var environment = new Dictionary<string, string>
+        {
+            ["PACKATA_DIRECT_URL"] = "sqlite://./warehouse.db?Pooling=false"
+        };
+        foreach (var (format, name) in new[] { ("odcs", "contract.yaml"), ("datapackage", "datapackage.json") })
+        {
+            var target = Path.Combine(_root, "generated", name);
+            var result = RunInRoot(environment, "schema", "infer", "--table", "customers", "--schema", "main",
+                "--connection-env", "PACKATA_DIRECT_URL", "--output", target, "--output-format", format);
+            Assert.That(result.ExitCode, Is.Zero, result.Output + result.Error);
+            Assert.That(result.Output + result.Error, Does.Not.Contain("Pooling"));
+            var content = File.ReadAllText(target);
+            Assert.That(content, Does.Not.Contain("Pooling").And.Not.Contain("PACKATA_DIRECT_URL"));
+            Assert.That(Packata.Application.Validation.DescriptorValidation.Validate(content, format).Valid, Is.True);
+            using var document = ContractDocument.Load(target);
+            Assert.That(document.Contract.Endpoints.Single().Kind, Is.EqualTo(EndpointKind.Database));
+            Assert.That(document.Contract.Assets.Single().Schema!.PrimaryKey, Is.EqualTo(new[] { "id" }));
+            var again = Run("schema", "infer", target, "--asset", "dataset");
+            Assert.That(again.ExitCode, Is.Zero, again.Output + again.Error);
+            // Use the absolute binding from ODCS as the runtime source for the Data Package.
+            environment["PACKATA_DIRECT_URL"] = ((ConnectionLocation)document.Contract.Endpoints.Single().Location).ConnectionUrl! + "?Pooling=false";
+        }
+
+        var view = RunInRoot(environment, "schema", "infer", "--table", "main.customer_ids", "--connection-env", "PACKATA_DIRECT_URL");
+        Assert.That(view.ExitCode, Is.Zero, view.Output + view.Error);
+        Assert.That(view.Output, Does.Contain("customer_ids").And.Contain("integer").And.Not.Contain("Pooling"));
+        var missing = RunInRoot(environment, "schema", "infer", "--table", "customers", "--schema", "missing",
+            "--connection-env", "PACKATA_DIRECT_URL");
+        Assert.That(missing.ExitCode, Is.EqualTo(1));
+        Assert.That(missing.Error, Does.Contain("database object was not found"));
+    }
+
+    [Test]
     public void Canonical_and_legacy_inference_commands_have_equivalent_results_and_file_reads_ignore_connector_configuration()
     {
         File.WriteAllText(Path.Combine(_root, "config.json"), "invalid configuration");
@@ -672,8 +720,16 @@ public sealed class DatabaseCliTests
     private (int ExitCode, string Output, string Error) Run(params string[] arguments) => RunWithEnvironment([], arguments);
 
     private (int ExitCode, string Output, string Error) RunWithEnvironment(Dictionary<string, string> environment, params string[] arguments)
+        => RunWithEnvironmentIn(environment, "", arguments);
+
+    private (int ExitCode, string Output, string Error) RunInRoot(Dictionary<string, string> environment, params string[] arguments)
+        => RunWithEnvironmentIn(environment, _root, arguments);
+
+    private (int ExitCode, string Output, string Error) RunWithEnvironmentIn(Dictionary<string, string> environment,
+        string directory, string[] arguments)
     {
-        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false, WorkingDirectory = directory };
         start.Environment["PACKATA_CONFIG_HOME"] = _root;
         start.Environment.Remove("DUBURL_PROVIDER_STORE");
         foreach (var variable in environment) start.Environment[variable.Key] = variable.Value;

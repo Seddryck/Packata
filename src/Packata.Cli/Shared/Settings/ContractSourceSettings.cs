@@ -4,12 +4,15 @@ using Spectre.Console.Cli;
 
 namespace Packata.Cli;
 
-internal abstract class ContractSourceSettings : CommandSettings
+internal abstract class ContractSourceSettings : DescriptorFormatSettings
 {
     [CommandArgument(0, "<SOURCE>")]
     [Description("Contract document to read. Supported locations depend on the command.")]
     public required string Source { get; init; }
+}
 
+internal abstract class DescriptorFormatSettings : CommandSettings
+{
     [CommandOption("--input-format <FORMAT>")]
     [Description("Input format: auto, odcs, or datapackage. Schema inference also accepts json-schema.")]
     [DefaultValue("auto")]
