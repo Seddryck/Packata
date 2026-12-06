@@ -56,7 +56,7 @@ internal static class CliApplication
                 custom.AddCommand<CustomRenderCommand>("render")
                     .WithDescription("Render a contract asset with a local .NET plugin.")
                     .WithExample("custom", "render", "contract.yaml", "--asset", "sensor_readings",
-                        "--renderer", "DemoTs.Views.TimeSeriesView, DemoTs.Views", "--dialect", "duckdb");
+                        "--renderer", "\"DemoTs.Views.TimeSeriesView, DemoTs.Views\"", "--dialect", "duckdb");
             });
             DataCommands.Configure(configuration);
             QualityCommands.Configure(configuration);
