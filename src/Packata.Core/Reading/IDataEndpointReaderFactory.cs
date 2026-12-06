@@ -17,6 +17,8 @@ public interface IDataEndpointReaderFactory
             throw new NotSupportedException("This reader factory does not support indexed lookups.");
         if (request.TimestampWindow is not null)
             throw new NotSupportedException("This reader factory does not support timestamp window reads.");
+        if (request.DerivedCsv is not null)
+            throw new NotSupportedException("This reader factory does not support derived CSV assets.");
         return OpenAsync(request.Endpoint, request.Schema, cancellationToken);
     }
 }
@@ -31,7 +33,13 @@ public sealed record DataEndpointReadRequest(
 {
     public IndexedRead? IndexedRead { get; init; }
     public TimestampWindowRead? TimestampWindow { get; init; }
+    /// <summary>Describes a CSV projection whose endpoint belongs to the source asset.</summary>
+    /// <value>The derived asset and source schema, when requested.</value>
+    public DerivedCsvRead? DerivedCsv { get; init; }
 }
+
+/// <summary>Identifies the output asset and the schema of its physical CSV source.</summary>
+public sealed record DerivedCsvRead(DataAsset Asset, DataSchema SourceSchema);
 
 /// <summary>Reads the requested physical columns within a start-inclusive, end-exclusive timestamp range.</summary>
 public sealed record TimestampWindowRead(string TimestampField, DateTimeOffset Start, DateTimeOffset End,

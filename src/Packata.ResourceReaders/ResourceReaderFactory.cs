@@ -74,6 +74,13 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
 
         var format = _formats.Resolve(endpoint);
         var provider = _providers.FirstOrDefault(candidate => candidate.CanHandle(request, format));
+        if (request.DerivedCsv is { } projection
+            && (provider is not DelimitedReaderProvider || request.IndexedRead is not null || request.TimestampWindow is not null))
+        {
+            var property = projection.Asset.Lineage.FirstOrDefault(lineage => FieldLineage.GetExpressifExpression(lineage.Logic) is not null);
+            throw new CsvProjectionException(projection.Asset.Id, string.Join(".", property?.TargetPath ?? []),
+                "Expressif projections require a delimited source and an ordinary row read.");
+        }
 
         if (request.TimestampWindow is not null)
         {
@@ -118,6 +125,8 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         if (_categories.Enabled && provider is not DelimitedReaderProvider)
             throw new CategoryDecodingNotSupportedException();
         if (provider is null) throw UnsupportedEndpoint(endpoint, format);
+        if (request.DerivedCsv is { } projection)
+            request = request with { Schema = projection.SourceSchema };
         if (_categories.Enabled)
         {
             request = await new CategoryTableLoader(_streams, _formats, _providers, _categories)
@@ -134,9 +143,17 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
                 FieldBindings = plan.NativeBindings,
                 BatchStreams = batch
             };
+            IDataReader OwnReader(IDataReader reader, IReadOnlyDictionary<string, int>? sourceOrdinals = null)
+            {
+                BindBinaryFields(plan, reader);
+                return new OwnedDataReader(reader, opened.Cast<IDisposable>().ToArray(), plan, sourceOrdinals);
+            }
+
+            if (request.DerivedCsv is not null && provider is DelimitedReaderProvider delimited)
+                return await delimited.OpenProjectedAsync(context, OwnReader, cancellationToken).ConfigureAwait(false);
+
             var reader = await provider.OpenAsync(context, cancellationToken).ConfigureAwait(false);
-            BindBinaryFields(plan, reader);
-            return new OwnedDataReader(reader, opened.Cast<IDisposable>().ToArray(), plan);
+            return OwnReader(reader);
         }
         catch
         {

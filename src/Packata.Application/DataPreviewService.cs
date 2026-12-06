@@ -28,6 +28,33 @@ public sealed class DataPreviewService(IDataEndpointReaderFactory readers)
     /// <summary>Resolves a binding without acquiring credentials, connectors or resource data.</summary>
     public static DataEndpointReadRequest SelectRequest(DataContract contract, DataAsset asset, int? bindingIndex = null)
     {
+        var transforms = asset.Lineage.Where(lineage => FieldLineage.GetExpressifExpression(lineage.Logic) is not null).ToArray();
+        if (transforms.Length == 0) return SelectBinding(contract, asset, bindingIndex);
+
+        DataAsset? source = null;
+        foreach (var transform in transforms)
+        {
+            var matches = transform.Sources is [{ AssetId: { } sourceId }]
+                ? contract.Assets.Where(candidate => candidate.Id == sourceId).ToArray() : [];
+            if (matches is not [{ Schema: not null } candidate] || candidate.Id == asset.Id
+                || (source is not null && source.Id != candidate.Id)
+                || candidate.Lineage.Any(lineage => FieldLineage.GetExpressifExpression(lineage.Logic) is not null))
+            {
+                throw new DataPreviewSelectionException(DataPreviewSelectionFailure.Binding,
+                    $"Asset '{asset.Id}', property '{string.Join(".", transform.TargetPath)}': Expressif transformations must reference the same single physical source asset with a schema.");
+            }
+            source = candidate;
+        }
+
+        return SelectBinding(contract, source!, bindingIndex) with
+        {
+            Schema = asset.Schema,
+            DerivedCsv = new(asset, source!.Schema!)
+        };
+    }
+
+    private static DataEndpointReadRequest SelectBinding(DataContract contract, DataAsset asset, int? bindingIndex)
+    {
         if (bindingIndex is null && asset.EndpointBindings.Count != 1)
         {
             throw new DataPreviewSelectionException(DataPreviewSelectionFailure.Binding,

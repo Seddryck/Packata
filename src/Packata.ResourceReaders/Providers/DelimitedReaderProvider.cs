@@ -53,7 +53,24 @@ internal sealed class DelimitedReaderProvider : IDataEndpointIndexedReaderProvid
     {
         cancellationToken.ThrowIfCancellationRequested();
         var dialect = await ResolveDialectAsync(context, cancellationToken).ConfigureAwait(false);
-        var reader = CreateBuilder(context, dialect).Build();
+        return Open(context, CreateBuilder(context, dialect, CreateSchema(context)));
+    }
+
+    internal async ValueTask<IDataReader> OpenProjectedAsync(ReaderOpenContext context,
+        Func<IDataReader, IReadOnlyDictionary<string, int>?, IDataReader> ownReader, CancellationToken cancellationToken)
+    {
+        var dialect = await ResolveDialectAsync(context, cancellationToken).ConfigureAwait(false);
+        var named = dialect.Build().Header;
+        var projection = new ExpressifCsvProjection(context, named, DecodeCategories);
+        var schema = CreateSchema(context, named)!;
+        projection.Register(schema);
+        var reader = Open(context, CreateBuilder(context, dialect, schema));
+        return projection.Project(ownReader(reader, named ? projection.SourceOrdinals : null));
+    }
+
+    private static IDataReader Open(ReaderOpenContext context, CsvReaderBuilder builder)
+    {
+        var reader = builder.Build();
         if (context.BatchStreams is { } batch)
             return reader.ToDataReader(batch);
 
@@ -74,7 +91,7 @@ internal sealed class DelimitedReaderProvider : IDataEndpointIndexedReaderProvid
 
         var open = new ReaderOpenContext(context.Request, context.Format, []) { FieldBindings = context.FieldBindings };
         var dialect = await ResolveDialectAsync(open, cancellationToken).ConfigureAwait(false);
-        var builder = CreateBuilder(open, dialect);
+        var builder = CreateBuilder(open, dialect, CreateSchema(open));
         var location = (PathLocation)context.Request.Endpoint.Location;
         var paths = location.Paths.Select(LocalPath).ToArray();
         var query = builder.FromFiles(paths).WithPartitions(partitions => partitions.FromPath(path => path)).Build();
@@ -85,7 +102,8 @@ internal sealed class DelimitedReaderProvider : IDataEndpointIndexedReaderProvid
         return query.ToDataReader();
     }
 
-    private CsvReaderBuilder CreateBuilder(ReaderOpenContext context, DialectDescriptorBuilder dialect)
+    private static CsvReaderBuilder CreateBuilder(ReaderOpenContext context, DialectDescriptorBuilder dialect,
+        ISchemaDescriptorBuilder? schemaBuilder)
     {
         var resource = CreateResource(context.Endpoint.Format, context.Format.Compression);
         var builder = new CsvReaderBuilder().WithDialect(dialect).WithResource(resource);
@@ -101,7 +119,6 @@ internal sealed class DelimitedReaderProvider : IDataEndpointIndexedReaderProvid
                 return parsers;
             });
         }
-        var schemaBuilder = CreateSchema(context);
         if (schemaBuilder is not null) builder.WithSchema(schemaBuilder);
         return builder;
     }
@@ -153,15 +170,18 @@ internal sealed class DelimitedReaderProvider : IDataEndpointIndexedReaderProvid
         throw new ArgumentException($"Format option '{name}' must contain exactly one character.", nameof(format));
     }
 
-    private ISchemaDescriptorBuilder? CreateSchema(ReaderOpenContext context)
+    private ISchemaDescriptorBuilder? CreateSchema(ReaderOpenContext context, bool named = false)
     {
-        if (context.Schema is not { Fields.Count: > 0 } schema) return null;
+        if (context.Schema is not { } schema || (schema.Fields.Count == 0 && context.Request.DerivedCsv is null))
+            return null;
 
-        var schemaBuilder = new SchemaDescriptorBuilder().Indexed();
+        var builder = new SchemaDescriptorBuilder();
+        ISchemaDescriptorBuilder schemaBuilder = named ? builder.Named() : builder.Indexed();
         var mapper = new RuntimeTypeMapper();
         for (var ordinal = 0; ordinal < schema.Fields.Count; ordinal++)
         {
             var field = schema.Fields[ordinal];
+            if (named && field.PhysicalName is { } physicalName) field = field with { Name = physicalName };
             if (context.FieldBindings.TryGetValue(ordinal, out var binding))
                 DelimitedBinding(binding).BindField(schemaBuilder, field, binding.RuntimeType);
             else
