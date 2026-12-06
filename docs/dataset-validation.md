@@ -107,3 +107,22 @@ outside the declared set and includes bounded evidence with source record number
 A geometry collection is a subtype in its own right. Malformed values fail the
 check and unavailable spatial decoders make it incomplete. Structure-only validation
 does not inspect geometry values. The checks are independent of the CLR reader profile.
+
+Enable the profile with `packata config set mapping.odcs.enableSpatialRfc0048 true`
+or `ContractMappingOptions.Default.WithSpatialTypes()` when mapping descriptors in
+.NET. Pass the resulting canonical contract to `DatasetValidationService`.
+For a bound ODCS descriptor:
+
+```shell
+packata contract validate areas.odcs.yaml
+packata data validate areas.odcs.yaml --asset areas --constraint
+packata data validate areas.odcs.yaml --asset areas --constraint --output-format json
+packata data validate areas.odcs.yaml --asset areas --structure
+packata data validate areas.odcs.yaml --asset areas
+```
+
+A spatial violation has a stable record-level code for a malformed payload, a
+subtype mismatch, or an axis-layout mismatch. Constraint evaluation continues
+after a malformed geometry. Null and missing values use the independent
+nullability check. Supported encodings include WKT/EWKT, WKB/EWKB (binary or hex
+text), and GeoJSON geometry with XY or XYZ ordinates.
