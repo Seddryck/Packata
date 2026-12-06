@@ -26,6 +26,10 @@ internal sealed class GenerateSettings : ContractSourceSettings
     [CommandOption("--constraints <CONSTRAINTS>")]
     [Description("DDL constraints: all (default), none, or comma-separated PrimaryKey,Required,Unique,Checks,ForeignKeys.")]
     public string? Constraints { get; init; }
+    [CommandOption("--partition-policy <PATH>")]
+    [Description("Versioned JSON deployment policy for relational partition DDL.")]
+    public string? PartitionPolicy { get; init; }
+
     [CommandOption("--no-descriptions")]
     [Description("Omit DDL comments.")]
     public bool NoDescriptions { get; init; }
@@ -59,7 +63,7 @@ internal sealed class GenerateSettings : ContractSourceSettings
 
     internal GenerationOptions GenerationOptions => new(Asset, Target,
         Engine, TypeMapping, Namespace, TypeName, Defines, MappingFallback switch
-        { "object" => TypeMappingFallback.Object, "string" => TypeMappingFallback.String, "logical-type" => TypeMappingFallback.LogicalType, _ => TypeMappingFallback.Reject }, Language, Dialect: Dialect, DdlOptions: Constraints is null && !NoDescriptions ? null : new(ParseConstraints(), !NoDescriptions));
+        { "object" => TypeMappingFallback.Object, "string" => TypeMappingFallback.String, "logical-type" => TypeMappingFallback.LogicalType, _ => TypeMappingFallback.Reject }, Language, Dialect: Dialect, DdlOptions: Constraints is null && !NoDescriptions && PartitionPolicy is null ? null : new(ParseConstraints(), !NoDescriptions));
 
     private Packata.Core.Provisioning.ContractConstraintOptions ParseConstraints()
         => Constraints is null ? Packata.Core.Provisioning.ContractConstraintOptions.All : Enum.Parse<Packata.Core.Provisioning.ContractConstraintOptions>(Constraints, true);

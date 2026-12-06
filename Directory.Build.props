@@ -11,7 +11,7 @@
         <LangVersion>14.0</LangVersion>
         <DubUrlCoreVersion Condition="'$(DubUrlCoreVersion)' == ''">0.85.0</DubUrlCoreVersion>
         <DubUrlSchemaVersion Condition="'$(DubUrlSchemaVersion)' == ''">0.116.0</DubUrlSchemaVersion>
-        <DubUrlProviderVersion Condition="'$(DubUrlProviderVersion)' == ''">0.77.0</DubUrlProviderVersion>
+        <DubUrlProviderVersion Condition="'$(DubUrlProviderVersion)' == ''">0.78.0</DubUrlProviderVersion>
         <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
         <!-- Brotli decoder security update (CVE-2026-111497). -->
         <RuntimeFrameworkVersion Condition="'$(TargetFramework)' == 'net8.0'">8.0.33</RuntimeFrameworkVersion>
