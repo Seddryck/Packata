@@ -66,7 +66,7 @@ Diagnostics identify unresolved names and unsupported types, constraints or dial
 features. A relationship in the contract produces foreign-key SQL only when it
 represents a supported foreign key; other relationships remain in the model.
 
-The same versioned [relational partition policy](schema-generation.md#relational-partition-policies) can be passed as `ContractProvisioningOptions.PartitionPolicy`. Review the plan before deploying. Partitioned plans expose the provider's command boundaries through `SchemaProvisioningPlan.Commands`. The provisioner executes those commands in order and each command keeps its original SQL boundary.
+The same versioned [relational partition policy]({{ '/reference/dotnet/schema-generation/#relational-partition-policies' | relative_url }}) can be passed as `ContractProvisioningOptions.PartitionPolicy`. Review the plan before deploying. Partitioned plans expose the provider's command boundaries through `SchemaProvisioningPlan.Commands`. The provisioner executes those commands in order and each command keeps its original SQL boundary.
 
 ## Deploy the reviewed plan
 
