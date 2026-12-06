@@ -4,7 +4,6 @@ using System.Data.Common;
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
-using Packata.Core;
 using Packata.Core.Contracts;
 using PocketCsvReader.Json;
 using PocketCsvReader.Json.Configuration;
@@ -32,7 +31,8 @@ internal sealed class InlineJsonDataReader : DbDataReader
     private int _rowNumber;
     private object[]? _values;
 
-    internal InlineJsonDataReader(DeferredInlineJson payload, DataSchema? schema, string endpointId)
+    internal InlineJsonDataReader(DeferredInlineJson payload, DataSchema? schema, string endpointId,
+        IReadOnlyDictionary<int, ReaderFieldBinding> bindings)
     {
         if (!payload.IsArray)
             throw new ArgumentException("The value must be an enumerable collection of rows.", nameof(payload));
@@ -40,9 +40,8 @@ internal sealed class InlineJsonDataReader : DbDataReader
         _endpointId = endpointId;
         var fields = schema?.Fields ?? [];
         _hasSchema = fields.Count > 0;
-        var mapper = new RuntimeTypeMapper();
         _names = fields.Select(field => field.Name).ToArray();
-        _types = fields.Select(field => mapper.Resolve(field, TypeMappingOptions.LegacyCompatibility).RuntimeType!).ToArray();
+        _types = InlineDataReader.StorageTypes(fields, bindings);
 
         _stream = payload.Open();
         try
