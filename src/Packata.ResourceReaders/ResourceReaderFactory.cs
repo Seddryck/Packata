@@ -14,6 +14,7 @@ namespace Packata.ResourceReaders;
 public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
 {
     private readonly IEndpointStreamResolver _streams;
+    private readonly string? _localGlobBaseDirectory;
     private readonly IReadOnlyList<IDataEndpointReaderProvider> _providers;
     private readonly DataFormatResolver _formats;
     private readonly CategoryDecodingOptions _categories;
@@ -34,7 +35,7 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         configure(options);
         return new ResourceReaderFactory(streams,
             options.CombineWith(DefaultProviders()), options.Formats, CategoryDecodingOptions.From(options),
-            options.GetRepresentationProfiles(), options.GetValueConverters());
+            options.GetRepresentationProfiles(), options.GetValueConverters(), options.LocalGlobBaseDirectory);
     }
 
     internal ResourceReaderFactory(IEndpointStreamResolver? streams,
@@ -46,9 +47,10 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         IEnumerable<IDataEndpointReaderProvider> providers,
         DataFormatResolutionOptions formatOptions, CategoryDecodingOptions? categories = null,
         IReadOnlyList<ReaderRepresentationProfile>? representationProfiles = null,
-        IReadOnlyList<ReaderValueConverter>? valueConverters = null)
+        IReadOnlyList<ReaderValueConverter>? valueConverters = null, string? localGlobBaseDirectory = null)
     {
         _streams = streams ?? new DefaultEndpointStreamResolver();
+        _localGlobBaseDirectory = localGlobBaseDirectory;
         _providers = providers.ToArray();
         _categories = categories ?? new();
         _representationProfiles = representationProfiles ?? [];
@@ -99,7 +101,7 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         {
             if (endpoint.Location is not PathLocation partitions)
                 throw new NotSupportedException("Path partition filtering requires a path-based endpoint.");
-            request = request with { Endpoint = endpoint with { Location = new PathLocation(partitions.Paths.Where(keep).ToArray()) } };
+            request = request with { Endpoint = endpoint with { Location = partitions with { Paths = partitions.Paths.Where(keep).ToArray() } } };
         }
 
         var plan = Bind(indexedProvider, request.Schema);
@@ -126,19 +128,12 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         var opened = new List<Stream>();
         try
         {
-            if (endpoint.Location is PathLocation paths)
+            var batch = await OpenPathStreamsAsync(endpoint, provider, opened, cancellationToken).ConfigureAwait(false);
+            var context = new ReaderOpenContext(request, format, opened)
             {
-                if (paths.Paths.Count == 0)
-                {
-                    throw new NotSupportedException(
-                        $"Endpoint '{endpoint.Id}' does not expose readable paths, inline data, or a connection.");
-                }
-
-                foreach (var path in paths.Paths)
-                    opened.Add(await _streams.OpenAsync(path, cancellationToken).ConfigureAwait(false));
-            }
-
-            var context = new ReaderOpenContext(request, format, opened) { FieldBindings = plan.NativeBindings };
+                FieldBindings = plan.NativeBindings,
+                BatchStreams = batch
+            };
             var reader = await provider.OpenAsync(context, cancellationToken).ConfigureAwait(false);
             BindBinaryFields(plan, reader);
             return new OwnedDataReader(reader, opened.Cast<IDisposable>().ToArray(), plan);
@@ -148,6 +143,47 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
             ResourceDisposal.Run(opened.Select(stream => (Action)stream.Dispose), suppressFailures: true);
             throw;
         }
+    }
+
+    private async ValueTask<IReadOnlyList<Func<Stream>>?> OpenPathStreamsAsync(DataEndpoint endpoint,
+        IDataEndpointReaderProvider provider, List<Stream> opened, CancellationToken cancellationToken)
+    {
+        if (endpoint.Location is not PathLocation paths)
+            return null;
+        if (paths.Paths.Count == 0)
+            throw new NotSupportedException($"Endpoint '{endpoint.Id}' does not expose readable paths, inline data, or a connection.");
+
+        var globs = ResolveGlobs(endpoint, provider, paths);
+        List<Func<Stream>>? batch = globs is null ? null : [];
+        for (var index = 0; index < paths.Paths.Count; index++)
+        {
+            if (globs?[index] is { } glob)
+            {
+                batch!.AddRange(glob.Expand(endpoint.Id, cancellationToken));
+                continue;
+            }
+
+            var stream = await _streams.OpenAsync(paths.Paths[index], cancellationToken).ConfigureAwait(false);
+            opened.Add(stream);
+            batch?.Add(() => stream);
+        }
+
+        return batch;
+    }
+
+    private LocalFileGlob?[]? ResolveGlobs(DataEndpoint endpoint, IDataEndpointReaderProvider provider, PathLocation paths)
+    {
+        if (provider is not DelimitedReaderProvider || endpoint.Kind != EndpointKind.File || !paths.AllowsGlobPatterns)
+            return null;
+
+        var baseDirectory = _localGlobBaseDirectory;
+        if (baseDirectory is null && _streams is DefaultEndpointStreamResolver)
+            baseDirectory = Directory.GetCurrentDirectory();
+        if (baseDirectory is null)
+            return null;
+
+        var globs = paths.Paths.Select(path => LocalFileGlob.Parse(path, baseDirectory)).ToArray();
+        return globs.Any(glob => glob is not null) ? globs : null;
     }
 
     private void BindBinaryFields(ReaderBindingPlan plan, IDataReader reader)

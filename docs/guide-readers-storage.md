@@ -204,6 +204,47 @@ If the format is recognized but the provider is missing, Packata throws
 `ReaderProviderUnavailableException`. Its message names the package and
 registration method to add.
 
+### Read local delimited files matched by a glob
+
+Use a quoted glob in the selected ODCS local server's `path`:
+
+```yaml
+servers:
+  - server: orders-files
+    type: local
+    format: csv
+    path: "data/**/orders-?.csv"
+```
+
+In a Data Package v2 resource, `path` accepts a single pattern or an array
+with literal paths and patterns:
+
+```json
+{
+  "resources": [
+    {
+      "name": "orders",
+      "format": "csv",
+      "path": ["data/archive.csv", "data/**/orders-?.csv"]
+    }
+  ]
+}
+```
+
+Local globs are a Packata extension for the built-in CSV, TSV and PSV reader.
+A relative pattern in `packata data preview` starts at the descriptor's directory.
+Use `*` for any number of characters in one path segment, `?` for one character,
+and a full `**` segment for zero or more directories. Both slash styles work.
+Brackets and braces are literal. A local `file:` URI uses its path component,
+where a raw `*` can start a glob. Use a plain local path for `?` wildcards.
+
+Each pattern is case-sensitive and contributes its files in ordinal relative-path
+order. Arrays are processed in descriptor order. All files share the resource's
+format, dialect, and schema, and each file can have its own header row when headers
+are enabled. If a pattern matches no files, preview reports the pattern and endpoint.
+The glob reader works on the local filesystem. HTTP URLs, object-store locations,
+and archive-relative entries keep their existing resolution rules.
+
 ### Read compressed delimited resources
 
 The built-in delimited reader supports CSV, TSV and PSV resources compressed with

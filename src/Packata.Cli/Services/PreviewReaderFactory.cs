@@ -22,6 +22,8 @@ internal sealed class PreviewReaderFactory(Uri baseUri, IDatabaseConnectionServi
         var acquisition = new ResourceAcquisition(streams, format, stagingMaximumBytes);
         var factory = ResourceReaderFactory.Create(options =>
         {
+            if (baseUri.IsFile && streams is PreviewService.RelativeStreamResolver)
+                options.LocalGlobBaseDirectory = baseUri.LocalPath;
             options.DecodeCategories = decodeCategories;
             options.DecodeCategoriesLanguage = decodeCategoriesLanguage;
             options.DecodeCategoriesLabel = decodeCategoriesLabel;

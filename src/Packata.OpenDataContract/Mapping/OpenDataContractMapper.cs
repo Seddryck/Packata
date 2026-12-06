@@ -101,7 +101,8 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
 
         return document.Schema.Where(schema => !string.IsNullOrWhiteSpace(schema.PhysicalName)).Select(schema =>
             MapEndpoint(directory) with { Id = $"{directory.Server}/{schema.Name}",
-                Location = new PathLocation([Path.Combine(directory.Path, schema.PhysicalName!)]) }).ToArray();
+                Location = new PathLocation([Path.Combine(directory.Path, schema.PhysicalName!)])
+                { AllowsGlobPatterns = false } }).ToArray();
     }
 
     private static IReadOnlyList<DataEndpoint> AssetEndpoints(SchemaObject schema, DataEndpoint[] endpoints,
