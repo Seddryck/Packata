@@ -40,28 +40,39 @@ internal static class RelationalPartitionPlanning
     internal static ResolvedPartitionPolicy Resolve(RelationalPartitionPolicy policy, IReadOnlyList<DataAsset> assets,
         IReadOnlyDictionary<DataAsset, DatabaseObjectName> identities)
     {
-        var selected = assets.Where(asset => asset.Id == policy.Asset).Take(2).ToArray();
-        if (selected is not [var asset] || !identities.TryGetValue(asset, out var identity))
-            throw Invalid("asset", "Select one eligible asset by its exact canonical ID.");
-        var tabularResource = asset.Kind is AssetKind.File or AssetKind.Unknown
-            && asset.Extensions.TryGetNamespace("datapackage", out _);
-        if (asset.Kind != AssetKind.Table && !tabularResource)
-            throw Invalid("asset", "A partition policy applies to a table or a tabular Data Package resource.");
-
+        var (asset, identity) = ResolveAsset(policy.Asset, assets, identities);
         if (policy.DropIfExists && assets.Count != 1)
             throw Invalid("dropIfExists", "Select only the partitioned asset when replacing its table.");
 
         var parent = ParentIdentity(policy, identity);
         var fields = ResolveFields(policy, asset.Schema!.Fields);
+        return new(asset, parent, BuildLayout(policy, fields),
+            fields.Select(field => field.Name).ToHashSet(StringComparer.Ordinal));
+    }
+
+    private static (DataAsset Asset, DatabaseObjectName Identity) ResolveAsset(string assetId,
+        IReadOnlyList<DataAsset> assets, IReadOnlyDictionary<DataAsset, DatabaseObjectName> identities)
+    {
+        var selected = assets.Where(asset => asset.Id == assetId).Take(2).ToArray();
+        if (selected is not [var asset] || !identities.TryGetValue(asset, out var identity))
+            throw Invalid("asset", "Select one eligible asset by its exact canonical ID.");
+        if (asset.Kind != AssetKind.Table && !IsTabularResource(asset))
+            throw Invalid("asset", "A partition policy applies to a table or a tabular Data Package resource.");
+        return (asset, identity);
+    }
+
+    private static bool IsTabularResource(DataAsset asset)
+        => asset.Kind is AssetKind.File or AssetKind.Unknown && asset.Extensions.TryGetNamespace("datapackage", out _);
+
+    private static PartitionLayout BuildLayout(RelationalPartitionPolicy policy, IReadOnlyList<DataField> fields)
+    {
         if (policy.Partitions is not { Count: > 0 })
             throw Invalid("partitions", "Declare at least one named partition.");
         if (policy.SupportObjects is null)
             throw Invalid("supportObjects", "Support objects must be an array.");
 
-        return new(asset, parent, new(PartitionStrategy.Range,
-            fields.Select(field => field.PhysicalName ?? field.Name),
-            policy.Partitions.Select(ReadPartition), policy.SupportObjects.Select(ReadSupport)),
-            fields.Select(field => field.Name).ToHashSet(StringComparer.Ordinal));
+        return new(PartitionStrategy.Range, fields.Select(field => field.PhysicalName ?? field.Name),
+            policy.Partitions.Select(ReadPartition), policy.SupportObjects.Select(ReadSupport));
     }
 
     private static DatabaseObjectName ParentIdentity(RelationalPartitionPolicy policy, DatabaseObjectName identity)
@@ -107,9 +118,8 @@ internal static class RelationalPartitionPlanning
     private static void ValidateDeclaration(string field, PartitionKeyDeclaration declaration, IReadOnlyList<string> keys,
         HashSet<string> declarations, HashSet<int> positions)
     {
-        var position = declaration.Position;
         var active = declaration.IsPartitionKey == true;
-        if (position is < -1 or 0 || (active && position == -1) || (!active && position is > 0))
+        if (!IsValidPosition(declaration.Position, active))
             throw DeclarationError(declaration, $"Field '{field}' has contradictory partition metadata.");
         if (declaration.IsPartitionKey == false && keys.Contains(field, StringComparer.Ordinal))
             throw DeclarationError(declaration, $"Field '{field}' is explicitly excluded from the partition key.");
@@ -118,7 +128,23 @@ internal static class RelationalPartitionPlanning
 
         if (!declarations.Add(field))
             throw DeclarationError(declaration, $"Partition field '{field}' is ambiguous.");
-        if (position is int ordinal && (!positions.Add(ordinal) || ordinal > keys.Count || keys[ordinal - 1] != field))
+        if (declaration.Position is int ordinal)
+            ValidateOrdinal(field, declaration, keys, positions, ordinal);
+    }
+
+    private static bool IsValidPosition(int? position, bool active)
+        => position switch
+        {
+            null => true,
+            -1 => !active,
+            > 0 => active,
+            _ => false
+        };
+
+    private static void ValidateOrdinal(string field, PartitionKeyDeclaration declaration, IReadOnlyList<string> keys,
+        HashSet<int> positions, int ordinal)
+    {
+        if (!positions.Add(ordinal) || ordinal > keys.Count || keys[ordinal - 1] != field)
             throw DeclarationError(declaration, $"Partition position {ordinal} on field '{field}' conflicts with the policy order.");
     }
 

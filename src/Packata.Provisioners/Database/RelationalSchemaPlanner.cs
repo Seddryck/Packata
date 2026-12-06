@@ -57,39 +57,78 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
     private SchemaProvisioningPlan PlanCore(DataContract contract, ContractProvisioningOptions options,
         string? assetId, CancellationToken cancellationToken, IReadOnlyList<DataAsset>? referencedAssets)
     {
-        var assets = assetId is null ? contract.Assets : contract.Assets.Where(a => a.Id == assetId).ToArray();
-        if (assetId is not null && assets.Count != 1) throw new ArgumentException("Select an unambiguous eligible asset ID.");
-        var diagnostics = new List<ProvisioningDiagnostic>();
-        diagnostics.AddRange(ValidateCapabilities(assets, options));
-        if (diagnostics.Any(d => d.Code == "PROV009")) return new(string.Empty, diagnostics);
+        var assets = SelectAssets(contract, assetId);
+        var diagnostics = ValidateCapabilities(assets, options).ToList();
+        if (diagnostics.Any(IsDdlFailure))
+            return new(string.Empty, diagnostics);
+
         ReportCommentSupport(contract, options, diagnostics);
-        var metadata = contract with { Assets = [.. assets, .. referencedAssets ?? []] };
+        var schema = MapSchema(contract, assets, referencedAssets ?? [], options, diagnostics, cancellationToken);
+        if (schema is null)
+            return new(string.Empty, diagnostics);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return options.PartitionPolicy is not null
+            ? RenderPartitionPlan(schema, diagnostics, cancellationToken)
+            : RenderScript(schema, diagnostics, cancellationToken);
+    }
+
+    private static IReadOnlyList<DataAsset> SelectAssets(DataContract contract, string? assetId)
+    {
+        if (assetId is null)
+            return contract.Assets;
+
+        var assets = contract.Assets.Where(asset => asset.Id == assetId).ToArray();
+        return assets.Length == 1 ? assets : throw new ArgumentException("Select an unambiguous eligible asset ID.");
+    }
+
+    private Schema? MapSchema(DataContract contract, IReadOnlyList<DataAsset> assets, IReadOnlyList<DataAsset> referencedAssets,
+        ContractProvisioningOptions options, List<ProvisioningDiagnostic> diagnostics, CancellationToken cancellationToken)
+    {
+        var metadata = contract with { Assets = [.. assets, .. referencedAssets] };
         var identities = ResolveIdentities(metadata, metadata.Assets, diagnostics, cancellationToken);
-        var partition = options.PartitionPolicy is { } policy
-            ? RelationalPartitionPlanning.Resolve(policy, assets, identities) : null;
-        if (partition is not null)
-            identities[partition.Asset] = partition.Parent;
-        var outputTables = assets.Where(identities.ContainsKey).Select(asset =>
+        var partition = ResolvePartition(options.PartitionPolicy, assets, identities);
+        Func<ProvisioningDiagnostic, bool> blocksPlan = partition is null ? IsDdlFailure : IsPartitionDdlFailure;
+        var tables = assets.Where(identities.ContainsKey).Select(asset =>
             Map(asset, identities[asset], metadata, identities, options, diagnostics,
                 partition?.Asset == asset ? partition : null).Build()).ToArray();
-        if (diagnostics.Any(d => d.Code == "PROV009"
-            || (partition is not null && d.Code is "PROV002" or "PROV003" or "PROV008")))
-            return new(string.Empty, diagnostics);
-        var selected = outputTables.Select(t => t.Identity.Key).ToHashSet(StringComparer.Ordinal);
-        var referenceTables = ReferenceTables(referencedAssets ?? [], metadata, identities, selected, options, diagnostics);
-        if (partition is not null && diagnostics.Any(d => d.Code is "PROV002" or "PROV003" or "PROV008" or "PROV009"))
-            return new(string.Empty, diagnostics);
-        var schema = new Schema(outputTables, [], [], referenceTables);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (partition is not null)
-        {
-            var commands = ScriptRenderer.Plan(schema).Select(command =>
-                new ProvisioningSqlCommand(command.CommandText, command.Operation.ToString(), command.ObjectName, command.IsProceduralBlock)).ToArray();
-            cancellationToken.ThrowIfCancellationRequested();
-            return new(string.Join(Environment.NewLine, commands.Select(command => command.CommandText.TrimEnd())), diagnostics.ToArray())
-            { Commands = Array.AsReadOnly(commands) };
-        }
+        if (diagnostics.Any(blocksPlan))
+            return null;
 
+        var selected = tables.Select(table => table.Identity.Key).ToHashSet(StringComparer.Ordinal);
+        var references = ReferenceTables(referencedAssets, metadata, identities, selected, options, diagnostics);
+        return partition is not null && diagnostics.Any(blocksPlan) ? null : new(tables, [], [], references);
+    }
+
+    private static ResolvedPartitionPolicy? ResolvePartition(RelationalPartitionPolicy? policy,
+        IReadOnlyList<DataAsset> assets, Dictionary<DataAsset, DatabaseObjectName> identities)
+    {
+        if (policy is null)
+            return null;
+
+        var partition = RelationalPartitionPlanning.Resolve(policy, assets, identities);
+        identities[partition.Asset] = partition.Parent;
+        return partition;
+    }
+
+    private static bool IsDdlFailure(ProvisioningDiagnostic diagnostic) => diagnostic.Code == "PROV009";
+
+    private static bool IsPartitionDdlFailure(ProvisioningDiagnostic diagnostic)
+        => diagnostic.Code is "PROV002" or "PROV003" or "PROV008" or "PROV009";
+
+    private SchemaProvisioningPlan RenderPartitionPlan(Schema schema, List<ProvisioningDiagnostic> diagnostics,
+        CancellationToken cancellationToken)
+    {
+        var commands = ScriptRenderer.Plan(schema).Select(command =>
+            new ProvisioningSqlCommand(command.CommandText, command.Operation.ToString(), command.ObjectName, command.IsProceduralBlock)).ToArray();
+        cancellationToken.ThrowIfCancellationRequested();
+        var script = string.Join(Environment.NewLine, commands.Select(command => command.CommandText.TrimEnd()));
+        return new(script, diagnostics.ToArray()) { Commands = Array.AsReadOnly(commands) };
+    }
+
+    private SchemaProvisioningPlan RenderScript(Schema schema, List<ProvisioningDiagnostic> diagnostics,
+        CancellationToken cancellationToken)
+    {
         string script;
         try { script = ScriptRenderer.Render(schema); }
         catch (Exception error) when (error is NotSupportedException or ArgumentException)

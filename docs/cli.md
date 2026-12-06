@@ -766,6 +766,7 @@ Use `--input-format auto|odcs|datapackage` to select the descriptor standard.
 SQL uses `--target ddl --dialect <ID>`; `--language sql` is optional. Omit `--asset`
 for all eligible assets. `--constraints` accepts all, none, or comma-separated
 PrimaryKey,Required,Unique,Checks,ForeignKeys. `--no-descriptions` omits SQL comments.
+Use `--partition-policy <PATH>` to supply a JSON deployment policy for PostgreSQL 17 range partitioning.
 No connection URL is required. See the [schema generation reference]({{ '/reference/dotnet/schema-generation/' | relative_url }}) for dialect IDs and selection policies.
 
 Code generation uses `schema generate --target <TARGET> --language <LANGUAGE>` or `schema generate --template <PATH>`
