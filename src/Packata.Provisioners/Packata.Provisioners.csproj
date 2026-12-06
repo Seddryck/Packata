@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Didot.Core" Version="0.34.24" />
     <PackageReference Include="DubUrl.Provider.PostgreSql" Version="$(DubUrlProviderVersion)" />
     <PackageReference Include="DubUrl.Provider.SqlServer" Version="$(DubUrlProviderVersion)" />
     <PackageReference Include="DubUrl.Provider.Sqlite" Version="$(DubUrlProviderVersion)" />
