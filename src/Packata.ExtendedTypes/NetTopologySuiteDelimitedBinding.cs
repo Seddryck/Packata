@@ -27,7 +27,7 @@ public sealed class NetTopologySuiteDelimitedBinding : IReaderBindingProvider
             "geopoint" => request.RuntimeType == typeof(Point),
             "geojson" => request.Format?.Trim().Equals("topojson", StringComparison.OrdinalIgnoreCase) != true
                 && SupportedGeometryTypes.Contains(request.RuntimeType),
-            "geometry" or "geography" => request.Encoding is SpatialEncoding.Wkt or SpatialEncoding.GeoJson
+            "geometry" or "geography" => SpatialGeometryDecoder.Supports(request.Encoding)
                 && SupportedGeometryTypes.Contains(request.RuntimeType),
             _ => false
         };
@@ -49,8 +49,31 @@ public sealed class NetTopologySuiteDelimitedBinding : IReaderBindingProvider
             return;
         }
 
-        var encoding = field.Spatial?.Encoding is SpatialEncoding.Wkt ? "wkt" : "geojson";
-        schema.WithCustomField(type, field.Name,
-            builder => builder.WithDataSourceTypeName(logicalType).WithFormat(encoding));
+        if (logicalType == "geojson")
+        {
+            schema.WithCustomField(type, field.Name,
+                builder => builder.WithDataSourceTypeName(logicalType).WithFormat("geojson"));
+            return;
+        }
+
+        if (type == typeof(Point)) BindGeometry<Point>(schema, field, logicalType);
+        else if (type == typeof(LineString)) BindGeometry<LineString>(schema, field, logicalType);
+        else if (type == typeof(Polygon)) BindGeometry<Polygon>(schema, field, logicalType);
+        else if (type == typeof(MultiPoint)) BindGeometry<MultiPoint>(schema, field, logicalType);
+        else if (type == typeof(MultiLineString)) BindGeometry<MultiLineString>(schema, field, logicalType);
+        else if (type == typeof(MultiPolygon)) BindGeometry<MultiPolygon>(schema, field, logicalType);
+        else if (type == typeof(GeometryCollection)) BindGeometry<GeometryCollection>(schema, field, logicalType);
+        else BindGeometry<Geometry>(schema, field, logicalType);
+    }
+
+    private static void BindGeometry<T>(ISchemaDescriptorBuilder schema, DataField field, string logicalType)
+        where T : Geometry
+    {
+        schema.WithField(typeof(T), field.Name, builder => builder.WithDataSourceTypeName(logicalType)
+            .WithParser<T>(text =>
+            {
+                var geometry = SpatialGeometryDecoder.Decode(text.ToString(), field.Spatial!);
+                return geometry as T ?? throw new FormatException($"Spatial field '{field.Name}' expects {typeof(T).Name}; found {geometry.GeometryType}.");
+            }));
     }
 }

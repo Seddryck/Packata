@@ -1,6 +1,7 @@
 using NetTopologySuite.Geometries;
 using Packata.Core;
 using Packata.Core.Contracts;
+using Packata.ResourceReaders;
 
 namespace Packata.ExtendedTypes;
 
@@ -35,11 +36,27 @@ internal static class NetTopologySuiteProfile
     private static Type SelectGeometryType(DataField field)
     {
         var spatial = field.Spatial;
-        if (spatial?.Encoding is SpatialEncoding.Wkt or SpatialEncoding.GeoJson)
-            return GetGeometryType(spatial.SubType);
+        if (spatial is not null && SpatialGeometryDecoder.Supports(spatial.Encoding))
+        {
+            if (spatial.Encoding == SpatialEncoding.GeoJson && spatial.AxisLayout is SpatialAxisLayout.XYM or SpatialAxisLayout.XYZM)
+                throw new NotSupportedException($"NetTopologySuite cannot bind field '{field.Name}': GeoJSON does not support measures.");
+            return GetGeometryType(spatial.SingleSubtype);
+        }
 
         var encoding = spatial?.Encoding?.ToString() ?? "unspecified";
         throw new NotSupportedException($"NetTopologySuite has no binding for field '{field.Name}' with encoding '{encoding}'.");
+    }
+
+    internal static void ValidateValue(DataField field, object value)
+    {
+        if (field.Spatial is not { Model: SpatialModel.Geometry or SpatialModel.Geography } spatial
+            || value is not Geometry geometry) return;
+        var inspection = SpatialGeometryDecoder.InspectGeometry(geometry, spatial);
+        var allowed = spatial.AllowedSubtypes;
+        if (inspection.Subtype is not { } actual || (allowed.Count > 0 && !allowed.Contains(actual)))
+            throw new FormatException($"Spatial field '{field.Name}' expects {string.Join(", ", allowed)}; found {geometry.GeometryType}.");
+        if (inspection.AxisLayoutMatches == false)
+            throw new FormatException($"Spatial field '{field.Name}' requires the {spatial.AxisLayout} coordinate layout.");
     }
 
     private static Type GetGeometryType(SpatialSubtype? subtype) => subtype switch

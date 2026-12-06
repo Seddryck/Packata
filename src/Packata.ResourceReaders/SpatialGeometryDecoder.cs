@@ -1,5 +1,8 @@
+using System.Buffers.Binary;
+using System.Text.Json;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using NetTopologySuite.IO.Converters;
 using Packata.Core.Contracts;
 using Packata.Core.Execution;
 
@@ -8,6 +11,14 @@ namespace Packata.ResourceReaders;
 /// <summary>Decodes spatial values independently of the CLR representation selected for a reader.</summary>
 internal static class SpatialGeometryDecoder
 {
+    private static readonly JsonSerializerOptions GeoJsonOptions = new()
+    {
+        Converters = { new GeoJsonConverterFactory(new GeometryFactory()) }
+    };
+
+    internal static bool Supports(SpatialEncoding? encoding)
+        => encoding is SpatialEncoding.Wkt or SpatialEncoding.Ewkt or SpatialEncoding.Wkb
+            or SpatialEncoding.Ewkb or SpatialEncoding.GeoJson;
     internal static SpatialValueInspection Inspect(object value, SpatialDescriptor spatial)
     {
         try
@@ -27,11 +38,20 @@ internal static class SpatialGeometryDecoder
     internal static Geometry Decode(object value, SpatialDescriptor spatial)
     {
         if (value is Geometry geometry) return geometry;
-        if (spatial.Encoding is not (SpatialEncoding.Wkt or SpatialEncoding.Ewkt))
-            throw new NotSupportedException("The spatial encoding has no decoder.");
-        if (value is not string text)
-            throw new NotSupportedException("The source did not expose a WKT string.");
+        return (spatial.Encoding, value) switch
+        {
+            (SpatialEncoding.Wkt or SpatialEncoding.Ewkt, string text) => ReadWkt(text),
+            (SpatialEncoding.Wkb or SpatialEncoding.Ewkb, byte[] bytes) => ReadWkb(bytes),
+            (SpatialEncoding.Wkb or SpatialEncoding.Ewkb, ReadOnlyMemory<byte> bytes) => ReadWkb(bytes.ToArray()),
+            (SpatialEncoding.Wkb or SpatialEncoding.Ewkb, string hex) => ReadWkb(Convert.FromHexString(hex.Trim())),
+            (SpatialEncoding.GeoJson, JsonElement json) => ReadGeoJson(json, spatial),
+            (SpatialEncoding.GeoJson, string json) => ReadGeoJson(json, spatial),
+            _ => throw new NotSupportedException("No decoder is available for this combination of source value and spatial encoding.")
+        };
+    }
 
+    private static Geometry ReadWkt(string text)
+    {
         try
         {
             text = text.Trim();
@@ -46,6 +66,149 @@ internal static class SpatialGeometryDecoder
         {
             throw new FormatException("Invalid WKT geometry.", exception);
         }
+    }
+
+    private static Geometry ReadWkb(byte[] bytes)
+    {
+        var remaining = bytes.AsSpan();
+        CheckWkb(ref remaining, 0);
+        if (!remaining.IsEmpty) throw new FormatException("Expected one WKB geometry.");
+        try
+        {
+            return new WKBReader { IsStrict = true }.Read(bytes);
+        }
+        catch (ParseException exception)
+        {
+            throw new FormatException("Invalid WKB geometry.", exception);
+        }
+    }
+
+    // Check framing and bound collection nesting before handing binary input to the geometry reader.
+    private static void CheckWkb(ref Span<byte> remaining, int depth)
+    {
+        if (depth >= 64) throw new NotSupportedException("WKB nesting exceeds the supported depth.");
+        var (littleEndian, type, positionSize) = ReadWkbHeader(ref remaining);
+        switch (type)
+        {
+            case 1:
+                SkipWkb(ref remaining, positionSize);
+                break;
+            case 2:
+                SkipWkbPositions(ref remaining, littleEndian, positionSize);
+                break;
+            case 3:
+                var rings = ReadWkbInteger(ref remaining, littleEndian);
+                for (var index = 0u; index < rings; index++)
+                    SkipWkbPositions(ref remaining, littleEndian, positionSize);
+                break;
+            case 4 or 5 or 6 or 7:
+                var members = ReadWkbInteger(ref remaining, littleEndian);
+                for (var index = 0u; index < members; index++)
+                    CheckWkb(ref remaining, depth + 1);
+                break;
+            default:
+                throw new FormatException("Invalid WKB geometry type.");
+        }
+    }
+
+    private static (bool LittleEndian, uint Type, int PositionSize) ReadWkbHeader(ref Span<byte> remaining)
+    {
+        if (remaining.IsEmpty || remaining[0] > 1) throw new FormatException("Invalid WKB byte order.");
+        var littleEndian = remaining[0] == 1;
+        remaining = remaining[1..];
+        var header = ReadWkbInteger(ref remaining, littleEndian);
+        var typeCode = header & 0x0FFFFFFF;
+        var dimensionCode = typeCode / 1000;
+        var type = typeCode % 1000;
+        if (dimensionCode > 3 || (header & 0x10000000) != 0)
+            throw new NotSupportedException("Unsupported WKB coordinate layout.");
+        var hasZ = dimensionCode is 1 or 3 || (header & 0x80000000) != 0;
+        var hasM = dimensionCode is 2 or 3 || (header & 0x40000000) != 0;
+        var positionSize = sizeof(double) * (2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0));
+        if ((header & 0x20000000) != 0) SkipWkb(ref remaining, sizeof(uint));
+        return (littleEndian, type, positionSize);
+    }
+
+    private static void SkipWkbPositions(ref Span<byte> remaining, bool littleEndian, int positionSize)
+    {
+        var count = ReadWkbInteger(ref remaining, littleEndian);
+        SkipWkb(ref remaining, (long)count * positionSize);
+    }
+
+    private static uint ReadWkbInteger(ref Span<byte> remaining, bool littleEndian)
+    {
+        if (remaining.Length < sizeof(uint)) throw new FormatException("Truncated WKB geometry.");
+        var value = littleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(remaining) : BinaryPrimitives.ReadUInt32BigEndian(remaining);
+        remaining = remaining[sizeof(uint)..];
+        return value;
+    }
+
+    private static void SkipWkb(ref Span<byte> remaining, long size)
+    {
+        if (size > remaining.Length) throw new FormatException("Truncated WKB geometry.");
+        remaining = remaining[(int)size..];
+    }
+
+    private static Geometry ReadGeoJson(string json, SpatialDescriptor spatial)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return ReadGeoJson(document.RootElement, spatial);
+        }
+        catch (JsonException exception)
+        {
+            throw new FormatException("Invalid GeoJSON geometry.", exception);
+        }
+    }
+
+    private static Geometry ReadGeoJson(JsonElement json, SpatialDescriptor spatial)
+    {
+        if (spatial.AxisLayout is SpatialAxisLayout.XYM or SpatialAxisLayout.XYZM)
+            throw new NotSupportedException("GeoJSON does not support a declared measure ordinate.");
+
+        try
+        {
+            CheckGeoJsonGeometry(json);
+            return json.Deserialize<Geometry>(GeoJsonOptions) ?? throw new FormatException("Expected a GeoJSON geometry.");
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
+        {
+            throw new FormatException("Invalid GeoJSON geometry.", exception);
+        }
+    }
+
+    private static void CheckGeoJsonGeometry(JsonElement geometry)
+    {
+        if (geometry.ValueKind != JsonValueKind.Object || !geometry.TryGetProperty("type", out var type)
+            || type.ValueKind != JsonValueKind.String)
+            throw new FormatException("Expected a GeoJSON geometry.");
+        if (type.GetString() == "GeometryCollection")
+        {
+            if (!geometry.TryGetProperty("geometries", out var members))
+                throw new FormatException("Expected a GeoJSON geometries array.");
+            foreach (var member in members.EnumerateArray()) CheckGeoJsonGeometry(member);
+            return;
+        }
+
+        if (type.GetString() is not ("Point" or "LineString" or "Polygon" or "MultiPoint" or "MultiLineString" or "MultiPolygon")
+            || !geometry.TryGetProperty("coordinates", out var positions))
+            throw new FormatException("Expected GeoJSON geometry coordinates.");
+        CheckGeoJsonPositions(positions);
+    }
+
+    private static void CheckGeoJsonPositions(JsonElement array)
+    {
+        if (array.GetArrayLength() == 0) return;
+        if (array[0].ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in array.EnumerateArray()) CheckGeoJsonPositions(item);
+            return;
+        }
+
+        if (array.GetArrayLength() > 3) throw new NotSupportedException("GeoJSON positions with more than three ordinates are unsupported.");
+        if (array.GetArrayLength() < 2 || array.EnumerateArray().Any(item => !double.IsFinite(item.GetDouble())))
+            throw new FormatException("A GeoJSON position must contain two or three finite numbers.");
     }
 
     private static void CheckWktDepth(string text)
@@ -79,6 +242,15 @@ internal static class SpatialGeometryDecoder
     };
 
     private static bool MatchesLayout(CoordinateSequence sequence, SpatialAxisLayout layout)
-        => sequence.HasZ == (layout is SpatialAxisLayout.XYZ or SpatialAxisLayout.XYZM)
-            && sequence.HasM == (layout is SpatialAxisLayout.XYM or SpatialAxisLayout.XYZM);
+    {
+        var hasZ = layout is SpatialAxisLayout.XYZ or SpatialAxisLayout.XYZM;
+        var hasM = layout is SpatialAxisLayout.XYM or SpatialAxisLayout.XYZM;
+        if (sequence.HasZ != hasZ || sequence.HasM != hasM) return false;
+        for (var index = 0; index < sequence.Count; index++)
+        {
+            if ((hasZ && !double.IsFinite(sequence.GetZ(index))) || (hasM && !double.IsFinite(sequence.GetM(index))))
+                return false;
+        }
+        return true;
+    }
 }

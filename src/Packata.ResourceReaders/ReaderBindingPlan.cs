@@ -46,7 +46,10 @@ internal sealed class ReaderBindingPlan(IDataEndpointReaderProvider reader)
         var selection = ReaderRepresentationProfile.Resolve(profiles, field);
         var target = selection?.Type ?? reader.GetDefaultRepresentation(field);
         if (target is not null)
-            return new(field, target, selection?.ProfileName, ReaderMissingValues.Resolve(schema, field));
+        {
+            return new(field, target, selection?.Profile.Name, ReaderMissingValues.Resolve(schema, field))
+            { ValidateValue = selection?.Profile.ValidateValue };
+        }
 
         if (converters.Count == 0 || FieldTypeResolver.Resolve(field, TypeMappingOptions.Strict).RuntimeType is not { } defaultType)
             return null;

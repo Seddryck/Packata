@@ -279,3 +279,12 @@ change is implied by mapping metadata.
 C# identifier escaping, namespaces, generated named records, DataTable construction,
 and Polars/Arrow-specific representation choices belong in future target adapters.
 Templates should render a prepared generation model rather than reinterpret source types.
+
+### NetTopologySuite spatial values
+
+Enable `UseNetTopologySuite()` on the reader factory to expose decoded geometry.
+A scalar or singleton array selects its concrete NTS class. Multiple alternatives
+and unspecified subtypes expose `Geometry`, while each value retains its actual
+subtype. WKT and WKB preserve Z and M, and delimited WKB values use hexadecimal
+text. GeoJSON supports XY and XYZ. Measure layouts in GeoJSON produce an explicit
+unsupported-representation diagnostic.

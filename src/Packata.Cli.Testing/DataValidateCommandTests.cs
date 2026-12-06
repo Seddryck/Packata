@@ -92,6 +92,64 @@ public class DataValidateCommandTests
         Assert.That(plain.Output, Does.Contain("Violating rows: 3 of 6").And.Contain("Polygon, MultiPolygon"));
     }
 
+    [TestCase(true, "subType: Point, encoding: wkt", "POINT (0 0)", 0, "spatial-subtype")]
+    [TestCase(true, "subType: [Point], encoding: wkt", "POINT (0 0)", 0, "spatial-subtype")]
+    [TestCase(true, "encoding: wkt", "GEOMETRYCOLLECTION EMPTY", 0, "spatial-value")]
+    [TestCase(true, "subType: Point, encoding: wkt", "POINT broken", 1, "invalid spatial value")]
+    [TestCase(true, "subType: Point", "POINT (0 0)", 4, "SPATIAL_ENCODING_OR_REPRESENTATION_UNSUPPORTED")]
+    [TestCase(false, "subType: Point, encoding: wkt", "POINT (0 0)", 1, "Unsupported logical type")]
+    public async Task Spatial_constraints_respect_opt_in_and_distinguish_malformed_from_unsupported(
+        bool profile, string options, string value, int exit, string expected)
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("config.json", System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["mapping.odcs.enableSpatialRfc0048"] = profile.ToString()
+        }));
+        var source = workspace.Write("contract.yaml", Odcs.Replace("        logicalType: string",
+            $"        logicalType: geometry\n        logicalTypeOptions: {{crs: 'EPSG:28992', {options}}}"));
+        workspace.Write("orders.csv", $"id,name\n1,{value}\n");
+        var result = await CliWorkspace.RunWithEnvironment(new Dictionary<string, string?> { ["PACKATA_CONFIG_HOME"] = workspace.Path },
+            "data", "validate", source, "--constraint");
+        Assert.That(result.ExitCode, Is.EqualTo(exit), result.Error + result.Output);
+        Assert.That(result.Output + result.Error, Does.Contain(expected));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Spatial_wkb_constraints_produce_the_same_result_for_delimited_and_parquet_sources(bool parquet)
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("config.json", """{"mapping.odcs.enableSpatialRfc0048":"true"}""");
+        var wkt = new NetTopologySuite.IO.WKTReader();
+        var wkb = new NetTopologySuite.IO.WKBWriter();
+        var values = new[] { wkb.Write(wkt.Read("POLYGON ((0 0,1 0,1 1,0 0))")), wkb.Write(wkt.Read("POINT (0 0)")) };
+        var contract = Odcs.Replace("        logicalType: string",
+            "        logicalType: geometry\n        logicalTypeOptions: {crs: 'EPSG:28992', subType: Polygon, dimensions: XY, encoding: wkb}");
+        if (parquet)
+        {
+            contract = contract.Replace("orders.csv", "orders.parquet").Replace("format: csv", "format: parquet");
+            await using var stream = File.Create(Path.Combine(workspace.Path, "orders.parquet"));
+            var id = new Parquet.Schema.DataField<int>("id");
+            var geometry = new Parquet.Schema.DataField<byte[]>("name");
+            await using var writer = await Parquet.ParquetWriter.CreateAsync(new Parquet.Schema.ParquetSchema(id, geometry), stream);
+            using var group = writer.CreateRowGroup();
+            await group.WriteAsync<int>(id, new[] { 1, 2 }.AsMemory());
+            await group.WriteAsync(geometry, values);
+        }
+        else
+        {
+            workspace.Write("orders.csv", $"id,name\n1,{Convert.ToHexString(values[0])}\n2,{Convert.ToHexString(values[1])}\n");
+        }
+        var source = workspace.Write("contract.yaml", contract);
+        var result = await CliWorkspace.RunWithEnvironment(new Dictionary<string, string?> { ["PACKATA_CONFIG_HOME"] = workspace.Path },
+            "data", "validate", source, "--output-format", "json");
+        Assert.That(result.ExitCode, Is.EqualTo(1), result.Error + result.Output);
+        var report = JObject.Parse(result.Output);
+        Assert.That((string?)Check(report, ":name:spatial-subtype")["outcome"], Is.EqualTo("Failed"));
+        Assert.That((long?)Check(report, ":name:spatial-subtype").SelectToken("measurement.value.value.value"), Is.EqualTo(1L));
+    }
+
     [TestCase("name\nAlice\n", 4, "Inconclusive", "CONSTRAINT_COLUMN_UNAVAILABLE")]
     [TestCase("id,name\n,Alice\n", 1, "Failed", null)]
     [TestCase("id,name\ntwo,Alice\n", 1, "Failed", null)]

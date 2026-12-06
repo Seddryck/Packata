@@ -95,19 +95,24 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     public object GetValue(int i)
     {
         if (Bound(i) is not { } field) return _inner.GetValue(i);
-        if (field.Converter is null)
-        {
-            if (field.Request.MissingValues.Count > 0 && (_inner.IsDBNull(i) || MatchesMissingMarker(i, field)))
-                return DBNull.Value;
-
-            return CheckValue(_inner.GetValue(i), field.Request.RuntimeType, field.Request.Field.Name);
-        }
+        if (field.Converter is null) return ReadNativeValue(i, field);
 
         if (_converted?.TryGetValue(i, out var cached) == true) return cached;
 
         var value = ConvertValue(i, field);
         (_converted ??= []).Add(i, value);
         return value;
+    }
+
+    private object ReadNativeValue(int ordinal, ReaderBindingPlan.ResolvedField field)
+    {
+        if (field.Request.MissingValues.Count > 0 && (_inner.IsDBNull(ordinal) || MatchesMissingMarker(ordinal, field)))
+            return DBNull.Value;
+
+        var value = _inner.GetValue(ordinal);
+        if (value is string { Length: 0 } && field.Request.ValidateValue is not null && GetRawValue(ordinal) is null)
+            return DBNull.Value;
+        return ValidateRepresentation(value, field.Request);
     }
 
     public object? GetRawValue(int ordinal)
@@ -177,13 +182,20 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
 
         var name = field.Request.Field.Name;
         var source = CheckValue(raw, field.Binding.RuntimeType, name);
-        var converted = CheckValue(field.Converter!.Convert(source), field.Request.RuntimeType, name);
+        var converted = ValidateRepresentation(field.Converter!.Convert(source), field.Request);
         return converted switch
         {
             JsonElement json => json.Clone(),
             byte[] bytes => bytes.ToArray(),
             _ => converted
         };
+    }
+
+    private static object ValidateRepresentation(object? value, ReaderRepresentationRequest request)
+    {
+        var checkedValue = CheckValue(value, request.RuntimeType, request.Field.Name);
+        if (checkedValue is not DBNull) request.ValidateValue?.Invoke(request.Field, checkedValue);
+        return checkedValue;
     }
 
     private static object CheckValue(object? value, Type expected, string field)
