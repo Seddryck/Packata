@@ -182,7 +182,12 @@ public enum EndpointKind
 
 public abstract record DataLocation;
 
-public sealed record PathLocation(IReadOnlyList<string> Paths) : DataLocation;
+public sealed record PathLocation(IReadOnlyList<string> Paths) : DataLocation
+{
+    /// <summary>Whether the declared paths can be interpreted as local file glob patterns.</summary>
+    /// <value>True for declared paths, false for literal paths derived from a binding.</value>
+    public bool AllowsGlobPatterns { get; init; } = true;
+}
 
 public sealed record ConnectionLocation(
     string Scheme,

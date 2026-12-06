@@ -30,9 +30,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="PocketCsvReader" Version="2.99.1" />
-    <PackageReference Include="PocketCsvReader.Indexing" Version="2.99.1" />
-    <PackageReference Include="PocketCsvReader.Json" Version="2.99.1" />
+    <PackageReference Include="PocketCsvReader" Version="2.105.0" />
+    <PackageReference Include="PocketCsvReader.Indexing" Version="2.105.0" />
+    <PackageReference Include="PocketCsvReader.Json" Version="2.105.0" />
   </ItemGroup>
 
 </Project>

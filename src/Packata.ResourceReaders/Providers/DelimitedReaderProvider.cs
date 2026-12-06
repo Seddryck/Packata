@@ -54,6 +54,9 @@ internal sealed class DelimitedReaderProvider : IDataEndpointIndexedReaderProvid
         cancellationToken.ThrowIfCancellationRequested();
         var dialect = await ResolveDialectAsync(context, cancellationToken).ConfigureAwait(false);
         var reader = CreateBuilder(context, dialect).Build();
+        if (context.BatchStreams is { } batch)
+            return reader.ToDataReader(batch);
+
         IDataReader dataReader = context.Streams.Count == 1
             ? reader.ToDataReader(context.Streams[0])
             : reader.ToDataReader(context.Streams.Select(stream => (Func<Stream>)(() => stream)));

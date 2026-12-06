@@ -6,6 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Packata.ResourceReaders\Packata.ResourceReaders.csproj" />
-    <PackageReference Include="PocketCsvReader.WebLogs" Version="2.99.1" />
+    <PackageReference Include="PocketCsvReader.WebLogs" Version="2.105.0" />
   </ItemGroup>
 </Project>

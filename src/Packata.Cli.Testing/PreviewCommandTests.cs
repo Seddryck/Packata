@@ -76,6 +76,69 @@ public sealed class PreviewCommandTests
         using var exclusive = File.Open(data, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
     }
 
+    [TestCase("relative-odcs")]
+    [TestCase("absolute-odcs")]
+    [TestCase("file-uri-odcs")]
+    [TestCase("scalar-dpv2")]
+    [TestCase("array-dpv2")]
+    public async Task Preview_LocalGlobReadsFilesInOrderAndAppliesLimit(string declaration)
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("data/z/orders-3.csv", "id,name\r\n3,Third\r\n");
+        workspace.Write("data/a/orders-2.csv", "id,name\r\n2,Second\r\n");
+        workspace.Write("data/orders-1.csv", "id,name\r\n1,First\r\n");
+        workspace.Write("data/a/orders-99.csv", "id,name\r\n99,Ignored\r\n");
+        workspace.Write("data/archive[1]{old}.csv", "id,name\r\n0,Archive\r\n");
+
+        const string pattern = "data/**/orders-?.csv";
+        string source;
+        if (declaration.EndsWith("-odcs", StringComparison.Ordinal))
+        {
+            var path = declaration switch
+            {
+                "absolute-odcs" => Path.Combine(workspace.Path, pattern).Replace('\\', '/'),
+                "file-uri-odcs" => new Uri(Path.Combine(workspace.Path, "data") + Path.DirectorySeparatorChar).AbsoluteUri
+                    + "**/orders-*.csv",
+                _ => pattern
+            };
+            source = workspace.Write("contract.yaml", CliWorkspace.Odcs.Replace("path: customers.csv", $"path: \"{path}\""));
+        }
+        else
+        {
+            var descriptor = JObject.Parse(CliWorkspace.PackageJson);
+            descriptor["resources"]![0]!["path"] = declaration == "array-dpv2"
+                ? new JArray("data/archive[1]{old}.csv", pattern)
+                : new JValue(pattern);
+            source = workspace.Write("datapackage.json", descriptor.ToString());
+        }
+
+        var result = await CliWorkspace.Run("data", "preview", source, "--asset", "customers", "--limit", "2", "--output-format", "json");
+        Assert.That(result.ExitCode, Is.Zero, result.Error);
+        var json = JObject.Parse(result.Output);
+        Assert.That(json["columns"]!.Values<string>(), Is.EqualTo(new[] { "id", "name" }));
+        var expected = declaration switch
+        {
+            "array-dpv2" => new[] { "Archive", "Second" },
+            "file-uri-odcs" => new[] { "Second", "Ignored" },
+            _ => new[] { "Second", "First" }
+        };
+        Assert.That(json["rows"]!.Select(row => (string?)row[1]), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public async Task Preview_LocalGlobWithNoMatchesIdentifiesEndpointAndPattern()
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("data/other.csv", "id,name\r\n1,Other\r\n");
+        var source = workspace.Write("datapackage.yaml",
+            CliWorkspace.PackageYaml.Replace("path: customers.csv", "path: \"data/orders-*.csv\""));
+
+        var result = await CliWorkspace.Run("data", "preview", source, "--asset", "customers", "--output-format", "json");
+        Assert.That(result.ExitCode, Is.Not.Zero);
+        Assert.That(result.Output, Is.Empty);
+        Assert.That(result.Error, Does.Contain("data/orders-*.csv").And.Contain("customers").And.Contain("matched no files"));
+    }
+
     [TestCase(0)]
     [TestCase(2)]
     [TestCase(25)]

@@ -65,6 +65,8 @@ public sealed record ReaderOpenContext(
     public DataEndpoint Endpoint => Request.Endpoint;
     public DataSchema? Schema => Request.Schema;
 
+    internal IReadOnlyList<Func<Stream>>? BatchStreams { get; init; }
+
     /// <summary>Selected native field bindings.</summary>
     /// <value>The selected bindings, keyed by canonical schema ordinal.</value>
     public IReadOnlyDictionary<int, ReaderFieldBinding> FieldBindings { get; init; } =

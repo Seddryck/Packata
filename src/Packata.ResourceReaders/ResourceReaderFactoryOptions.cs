@@ -45,6 +45,8 @@ public sealed class ResourceReaderFactoryOptions
     /// </value>
     public long CategoryTableByteLimit { get; set; } = 16 * 1024 * 1024;
 
+    internal string? LocalGlobBaseDirectory { get; set; }
+
     private readonly List<IDataEndpointReaderProvider> _providers = [];
     private readonly Dictionary<string, ReaderRepresentationProfile> _profiles = new(StringComparer.Ordinal);
 
