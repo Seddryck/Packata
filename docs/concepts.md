@@ -33,6 +33,24 @@ be available as a CSV and as a database table. An application must choose which
 representation to read. The [storage and reader guide]({{ '/guides/readers-storage/' | relative_url }})
 explains how those locations are opened.
 
+### Partitioned datasets
+
+`DataSchema.PartitionKeys` lists canonical field names in partition key order.
+The corresponding `DataField` definitions supply their types. The collection
+is empty when the contract declares no keys. Each partition value applies to
+every row in the corresponding file or directory subtree.
+
+`EndpointBinding.PartitionLayout` describes how a particular copy encodes those
+values under its dataset root. With `Hive`, a path such as
+`year=2026/country=BE/` identifies keys by name, independently of the schema's
+key order. With `Positional`, a path such as `2026/BE/` follows the key order
+`year`, `country`. A null layout leaves the directory convention unspecified,
+including on an asset with declared keys. The existing endpoint location and
+binding path identify the root.
+
+These declarations leave CSV columns unchanged. File discovery and partition
+value extraction are separate reader operations. See the [ODCS mapping examples]({{ '/standards/' | relative_url }}#odcs-partition-declarations).
+
 ## Work with different contract standards
 
 Data Package and ODCS organize their documents differently. Packata first reads
