@@ -37,19 +37,20 @@ public class ServiceCommitmentMapperTests
         });
     }
 
-    [TestCase("s", 1, 0)]
-    [TestCase("min", 60, 0)]
-    [TestCase("h", 3600, 0)]
-    [TestCase("d", 86400, 0)]
-    [TestCase("wk", 604800, 0)]
-    [TestCase("mo", 0, 1)]
-    [TestCase("a", 0, 12)]
-    public void ProfileMapsAllStandardCodes(string code, int seconds, int months)
+    [TestCase("ms", 0.001)]
+    [TestCase("s", 1)]
+    [TestCase("min", 60)]
+    [TestCase("h", 3600)]
+    [TestCase("d", 86400)]
+    [TestCase("wk", 604800)]
+    [TestCase("mo", 2629800)]
+    [TestCase("a", 31557600)]
+    public void ProfileMapsAllStandardCodes(string code, double seconds)
     {
         var result = new OpenDataContractMapper(new() { EnableUcumUnits = true })
             .Map(new DataContract { Id = "test", SlaProperties = [Property("retention", 1, code)] });
         Assert.That(result.Diagnostics, Is.Empty);
-        Assert.That(result.RequireValue().Sla!.Retention.Single().Duration, Is.EqualTo(new ContractDuration(months, TimeSpan.FromSeconds(seconds))));
+        Assert.That(result.RequireValue().Sla!.Retention.Single().Duration, Is.EqualTo(new ContractDuration(0, TimeSpan.FromSeconds(seconds))));
     }
 
     [TestCase("hours", "h", 1000)]
@@ -68,11 +69,67 @@ public class ServiceCommitmentMapperTests
         Assert.That(normalized.Unit, Is.EqualTo(standard));
         Assert.That(normalized.Value, Is.EqualTo(expectedThousandths / 1000m));
         Assert.That((commitment with { DeclaredDuration = null }).ToOdcsDurationProperty("retention").Unit, Is.EqualTo(standard));
-        Assert.That(Map(normalized).Value?.Sla?.Retention.SingleOrDefault()?.Duration,
-            Is.EqualTo(standard is "wk" or "a" ? (ContractDuration?)null : commitment.Duration));
+        Assert.That(new DataContract { Id = "test", SlaProperties = [normalized] }
+            .ToCanonicalContract(new() { EnableUcumUnits = true }).RequireValue().Sla!.Retention.Single().Duration,
+            Is.EqualTo(commitment.Duration));
         var strict = new OpenDataContractMapper(new() { EnableUcumUnits = true }).Map(source);
-        Assert.That(strict.Diagnostics.Single().Code, Is.EqualTo("ODCS_SLA_UNIT"));
+        Assert.That(strict.Diagnostics.Single().Code, Is.EqualTo("ODCS_SLA_UNIT_POLICY"));
         Assert.That(strict.Value!.Sla, Is.Null);
+    }
+
+    [TestCase("0.5", "mo", 1314900)]
+    [TestCase("0.25", "a", 7889400)]
+    [TestCase("250", "ms", 0.25)]
+    public void FractionalDurationsRetainTheirNativeMagnitude(string value, string unit, double seconds)
+    {
+        var native = new DataContract { Id = "test", SlaProperties = [Property("retention", value, unit)] };
+        var commitment = native.ToCanonicalContract(new() { EnableUcumUnits = true }).RequireValue().Sla!.Retention.Single();
+        Assert.That(commitment.Duration, Is.EqualTo(new ContractDuration(0, TimeSpan.FromSeconds(seconds))));
+        var projected = commitment.ToOdcsDurationProperty("retention");
+        Assert.That(projected.Unit, Is.EqualTo(unit));
+        Assert.That(projected.Value, Is.EqualTo(decimal.Parse(value, CultureInfo.InvariantCulture)));
+    }
+
+    [TestCase("0.00001", "ms", "precision")]
+    [TestCase("1.00000000000000000000000000001", "mo", "exactly")]
+    [TestCase("1000000", "a", "range")]
+    public void UnrepresentableElapsedDurationsHaveDiagnostics(string value, string unit, string diagnostic)
+    {
+        var native = new DataContract { Id = "test", SlaProperties = [Property("retention", value, unit)] };
+        var result = native.ToCanonicalContract(new() { EnableUcumUnits = true });
+        Assert.That(result.Value!.Sla, Is.Null);
+        Assert.That(result.Diagnostics.Single().Message, Does.Contain(diagnostic).IgnoreCase);
+    }
+
+    [Test]
+    public void EquivalentUnitsAreCompatibleDespiteDifferentDeclarations()
+    {
+        Packata.Core.Contracts.DataContract Read(object value, string unit) =>
+            new DataContract { Id = "test", SlaProperties = [Property("latency", value, unit)] }
+                .ToCanonicalContract(new() { EnableUcumUnits = true }).RequireValue();
+        Assert.That(ContractCompatibility.Compare(Read(250, "ms"), Read(0.25m, "s")).IsCompatible, Is.True);
+        Assert.That(ContractCompatibility.Compare(Read(250, "ms"), Read(0.26m, "s")).Outcome, Is.EqualTo(CompatibilityOutcome.Unknown));
+    }
+
+    [TestCase(2027, 3, 3, 10, 30)]
+    [TestCase(2028, 3, 2, 10, 30)]
+    public void FixedMonthAddsTheSameElapsedTimeInLeapAndNonLeapYears(int year, int month, int day, int hour, int minute)
+    {
+        var native = new DataContract { Id = "test", SlaProperties = [Property("retention", 1, "mo")] };
+        var duration = native.ToCanonicalContract(new() { EnableUcumUnits = true }).RequireValue().Sla!.Retention.Single().Duration;
+        var reference = new DateTimeOffset(year, 2, 1, 0, 0, 0, TimeSpan.Zero);
+        Assert.That(reference + duration.Elapsed, Is.EqualTo(new DateTimeOffset(year, month, day, hour, minute, 0, TimeSpan.Zero)));
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Brussels");
+        var beforeDst = new DateTimeOffset(year, 3, 15, 0, 0, 0, TimeSpan.Zero);
+        Assert.That(TimeZoneInfo.ConvertTime(beforeDst + duration.Elapsed, zone) - TimeZoneInfo.ConvertTime(beforeDst, zone),
+            Is.EqualTo(TimeSpan.FromSeconds(2629800)));
+    }
+
+    [Test]
+    public void CalendarPeriodsCannotBeExportedAsFixedUnits()
+    {
+        var calendar = new DurationCommitment(new(12, TimeSpan.Zero), []);
+        Assert.That(() => calendar.ToOdcsDurationProperty("retention"), Throws.ArgumentException);
     }
 
     [Test]
@@ -200,6 +257,29 @@ public class ServiceCommitmentMapperTests
                 Is.EqualTo(new DateTimeOffset(2028, 1, 1, 0, 0, 0, TimeSpan.Zero)));
             Assert.That(result.Value!.Sla, Is.Null);
         });
+    }
+
+    [TestCase("orders.event_ts, orders.loaded_at", null)]
+    [TestCase("orders.event_ts", "orders.loaded_at")]
+    public void LatencyOperandsRoundTripInYamlAndJson(string element, string? availability)
+    {
+        var source = new DataContract { Id = "orders", SlaProperties = [Property("latency", 30, "min")] };
+        source.SlaProperties[0].Element = element;
+        source.SlaProperties[0].AvailabilityElement = availability;
+        var serializer = new DataContractSerializer();
+        var yaml = serializer.Serialize(source);
+        var tree = new YamlDotNet.Serialization.DeserializerBuilder().WithAttemptingUnquotedStringTypeDeserialization()
+            .Build().Deserialize<object>(yaml);
+        var json = new YamlDotNet.Serialization.SerializerBuilder().JsonCompatible().Build().Serialize(tree);
+
+        foreach (var text in new[] { yaml, json })
+        {
+            using var reader = new StreamReader(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)));
+            var native = serializer.Deserialize(reader, Mock.Of<IDocumentContainer>(), new StorageProvider());
+            Assert.That(native.SlaProperties.Single().Element, Is.EqualTo(element));
+            Assert.That(native.SlaProperties.Single().AvailabilityElement, Is.EqualTo(availability));
+            Assert.That(native.SlaProperties.Single().Unit, Is.EqualTo("min"));
+        }
     }
 
     [Test]

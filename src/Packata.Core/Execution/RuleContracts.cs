@@ -79,6 +79,7 @@ public sealed record RuleExecutionContext(DateTimeOffset ObservationTime, IRuleD
     public RuleLimits Limits { get; init; } = Limits ?? new();
     public TimeProvider Clock { get; init; } = Clock ?? TimeProvider.System;
     public SlaObservationRun? SlaObservations { get; init; }
+    public DateTimeOffset? ScheduledObservationTime { get; init; }
     public IReadOnlyDictionary<string, QualityValue> Bindings { get; init; } =
         new System.Collections.ObjectModel.ReadOnlyDictionary<string, QualityValue>((Bindings ?? new Dictionary<string, QualityValue>()).ToDictionary(p => p.Key, p => p.Value));
 }

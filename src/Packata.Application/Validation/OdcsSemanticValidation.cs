@@ -85,20 +85,36 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
         Servers();
         Governance();
         Metadata(root, "$");
-        Objects(root, "slaProperties", "$");
-        if (options.EnableUcumUnits) ValidateSlaUnits(root, findings, ValidationLayers.Semantic, options.AllowLegacySlaUnits);
+        ValidateSlaProperties();
     }
 
-    internal static void ValidateSlaUnits(JsonObject root, List<ValidationFinding> findings, ValidationLayers layer, bool allowLegacy)
+    private void ValidateSlaProperties()
+    {
+        var declarations = Objects(root, "slaProperties", "$");
+        if (options.EnableSlaSemanticsRfc0071)
+        {
+            foreach (var (declaration, path) in declarations)
+            {
+                if (declaration.ContainsKey("availabilityElement") && Text(declaration["availabilityElement"]) is null)
+                    Error("ODCS_SLA_SEMANTICS", At(path, "availabilityElement"), "The availability element must be a field reference.");
+            }
+        }
+
+        if (options.EnableUcumUnits)
+            ValidateSlaUnits(root, findings, ValidationLayers.Semantic, options.AllowLegacySlaUnits, options.EnableSlaSemanticsRfc0071);
+    }
+
+    internal static void ValidateSlaUnits(JsonObject root, List<ValidationFinding> findings, ValidationLayers layer, bool allowLegacy, bool slaSemantics)
     {
         if (root["slaProperties"] is not JsonArray declarations) return;
         for (var index = 0; index < declarations.Count; index++)
         {
-            if (declarations[index] is not JsonObject declaration || !ServiceCommitmentMapper.IsDuration(Text(declaration["property"]))
+            if (declarations[index] is not JsonObject declaration || !ServiceCommitmentMapper.IsDuration(Text(declaration["property"]), slaSemantics)
                 || !declaration.ContainsKey("unit")) continue;
-            var issue = Text(declaration["unit"]) is { } unit ? SlaDurationUnits.Issue(unit, allowLegacy) : "A duration unit must be a string.";
+            var issue = Text(declaration["unit"]) is { } unit ? SlaDurationUnits.Inspect(unit, allowLegacy)
+                : new("ODCS_SLA_UNIT", MappingSeverity.Error, "A duration unit must be a string.");
             if (issue is not null)
-                findings.Add(new(layer, "ODCS_SLA_UNIT", MappingSeverity.Error, At("$/slaProperties", index, "unit"), issue));
+                findings.Add(new(layer, issue.Code, issue.Severity, At("$/slaProperties", index, "unit"), issue.Message));
         }
     }
 

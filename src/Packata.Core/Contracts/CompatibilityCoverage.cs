@@ -16,14 +16,14 @@ internal static class CompatibilityCoverage
     private const string Format = "format";
 
     internal static IEnumerable<string> Unsupported(IReadOnlyDictionary<string, object?> descriptor, ContractStandard standard,
-        bool satisfactionFacets = false)
+        bool satisfactionFacets = false, bool slaDurations = false, bool slaTemporal = false)
     {
-        var visitor = new DescriptorVisitor(satisfactionFacets);
+        var visitor = new DescriptorVisitor(satisfactionFacets, slaDurations, slaTemporal);
         visitor.Visit(descriptor, standard == ContractStandard.Odcs ? "odcs" : "package", "$", null);
         return visitor.Paths.Order(StringComparer.Ordinal);
     }
 
-    private sealed class DescriptorVisitor(bool satisfactionFacets)
+    private sealed class DescriptorVisitor(bool satisfactionFacets, bool slaDurations, bool slaTemporal)
     {
         internal List<string> Paths { get; } = [];
 
@@ -103,7 +103,8 @@ internal static class CompatibilityCoverage
 
         private string? OdcsMemberRule(string context, string key, string? type) => context switch
         {
-            "odcs" => OdcsRule(key),
+            "odcs" => OdcsRootRule(key),
+            "odcs-sla-duration" => OdcsSlaRule(key),
             "odcs-description" => key is "purpose" or "usage" or "limitations" ? "leaf" : null,
             "odcs-dataset" => OdcsDatasetRule(key),
             "odcs-spatial-extent" => key is "bbox" or "crs" ? "leaf" : null,
@@ -126,12 +127,20 @@ internal static class CompatibilityCoverage
             _ => null
         };
 
-        private static string? OdcsRule(string key) => key switch
+        private string? OdcsSlaRule(string key) => key switch
+        {
+            "availabilityElement" or "schedule" or "scheduler" when slaTemporal => "leaf",
+            "property" or "element" or "description" or "value" or "unit" => "leaf",
+            _ => null
+        };
+
+        private string? OdcsRootRule(string key) => key switch
         {
             "apiVersion" or "kind" or "id" or "name" or "version" or "status" or "domain" or "tags" => "leaf",
             Description => "odcs-description",
             "schema" => "odcs-dataset[]",
             "servers" => "server[]",
+            "slaProperties" when slaDurations => "odcs-sla-duration[]",
             _ => null
         };
 

@@ -18,7 +18,7 @@ internal sealed class CompatibilityInspection(List<CompatibilityDiagnostic> diag
         foreach (var diagnostic in mappingDiagnostics)
         {
             diagnostics.Add(new(name, diagnostic.Code, diagnostic.Severity, diagnostic.SourcePath, diagnostic.Message));
-            if (diagnostic.Severity == MappingSeverity.Warning)
+            if (diagnostic.Severity == MappingSeverity.Warning && diagnostic.Code != "ODCS_SLA_UNIT_DEPRECATED")
                 Unknown(name, diagnostic.SourcePath, "mapping-warning", "Mapping reported ambiguity or unsupported semantics; compatibility is not established.");
         }
     }
@@ -28,12 +28,26 @@ internal sealed class CompatibilityInspection(List<CompatibilityDiagnostic> diag
         if (input.Standard != ContractStandard.Canonical && input.Descriptor is null)
             Unknown(name, "$", "source-coverage", "The original descriptor was not supplied; source mapping coverage cannot be established.");
         if (input.Descriptor is not { } descriptor) return;
-        foreach (var path in CompatibilityCoverage.Unsupported(descriptor, input.Standard))
+        var (coversSla, coversTemporal) = InspectSlaCoverage(input.Contract?.Sla, descriptor);
+        foreach (var path in CompatibilityCoverage.Unsupported(descriptor, input.Standard, slaDurations: coversSla,
+            slaTemporal: coversTemporal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             diagnostics.Add(new(name, "CMP020", MappingSeverity.Warning, path, "Source semantics are not covered by this compatibility policy."));
             Unknown(name, path, "source-coverage", "Unsupported or unmapped source semantics prevent a complete compatibility verdict.");
         }
+    }
+
+    private static (bool Durations, bool Temporal) InspectSlaCoverage(Sla? sla, IReadOnlyDictionary<string, object?> descriptor)
+    {
+        if (sla is null || descriptor.GetValueOrDefault("slaProperties") is not IEnumerable<object?> entries)
+            return default;
+
+        var temporal = sla.Freshness.Concat(sla.Latency);
+        var durationCount = temporal.Concat(sla.Frequency).Concat(sla.Retention)
+            .Count(commitment => commitment.DeclaredDuration is not null || commitment.TemporalSemantics is not null);
+        if (durationCount == 0 || entries.Count() != durationCount) return default;
+        return (true, temporal.Any(commitment => commitment.TemporalSemantics is not null));
     }
 
     private void InspectAssets(DataContract contract, string name)

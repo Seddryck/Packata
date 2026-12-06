@@ -246,7 +246,7 @@ public static class DescriptorValidation
             if (profile.Format == "odcs" && mappingOptions.Odcs.EnableSpatialRfc0048)
                 ValidateSpatialDeclarations(instance, findings);
             if (profile.Format == "odcs" && mappingOptions.Odcs.EnableUcumUnits)
-                OdcsSemanticValidation.ValidateSlaUnits(root, findings, layer, mappingOptions.Odcs.AllowLegacySlaUnits);
+                OdcsSemanticValidation.ValidateSlaUnits(root, findings, layer, mappingOptions.Odcs.AllowLegacySlaUnits, mappingOptions.Odcs.EnableSlaSemanticsRfc0071);
             return;
         }
         if (profile.Format == "odcs") OdcsSemanticValidation.Validate(root, findings, mappingOptions.Odcs);

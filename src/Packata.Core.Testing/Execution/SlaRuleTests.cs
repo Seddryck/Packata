@@ -134,14 +134,20 @@ public sealed class SlaRuleTests
         CheckInconclusive(await Run(Freshness, FreshnessBinding, source), diagnostic);
     }
 
-    [Test]
-    public async Task MidStreamTruncationAndRowBudgetDisposeTheEnumerator()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task MidStreamTruncationAndRowBudgetDisposeTheEnumerator(bool declared)
     {
         var disposed = 0;
         var source = new ObservationSource(request => Snapshot(request, []) with { Rows = PartialRows() });
-        var partial = await Run(Freshness, FreshnessBinding, source);
+        var sla = declared ? new Sla(Freshness: [Freshness.Freshness.Single() with
+        {
+            TemporalSemantics = new(new(new("orders", "loaded_at"), "loaded_at"))
+        }]) : Freshness;
+        var binding = declared ? FreshnessBinding with { ScanEntireSource = true, Lookback = null } : FreshnessBinding;
+        var partial = await Run(sla, binding, source);
         CheckInconclusive(partial, "PARTIAL_READ");
-        var limited = await Run(Freshness, FreshnessBinding, source, new(MaxRows: 1));
+        var limited = await Run(sla, binding, source, new(MaxRows: 1));
         CheckInconclusive(limited, "ROW_BUDGET");
         Assert.That(disposed, Is.EqualTo(2));
         Assert.That(limited.Measurement.SlaWindow, Is.Not.Null);

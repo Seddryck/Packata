@@ -37,7 +37,9 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
             ? DataPreviewService.SelectRequest(contract, asset, indices[0]) with { Schema = null }
             : new DataEndpointReadRequest(contract.Endpoints.Single(endpoint => endpoint.Id == binding.EndpointId),
                 AssetPath: asset.PhysicalName ?? asset.Name, Contract: contract);
-        if (input.Endpoint.Location is ConnectionLocation && binding.EndTimestampField is { } endTimestamp)
+        // RFC-0071 applies the contract's timezone and validates timestamps before filtering a linked window.
+        if (binding.TemporalSemantics is null && !binding.ScanEntireSource
+            && input.Endpoint.Location is ConnectionLocation && binding.EndTimestampField is { } endTimestamp)
         {
             input = input with
             {
@@ -97,14 +99,14 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
         int windowOrdinal, DataEndpointReadRequest partition, SlaObservationRequest request)
     {
         var database = partition.Endpoint.Location is ConnectionLocation;
-        var timestamp = request.ResolveTimestamp(ParseTimestamp(reader.GetValue(windowOrdinal), database));
         var column = request.Binding.TimestampField;
         var deliveryColumn = request.Binding.EndTimestampField;
-        if (deliveryColumn is null && timestamp > request.Window.End)
-            throw new IncompleteRuleInputException("SLA_OUT_OF_WINDOW_TIMESTAMP");
-        if (partition.TimestampWindow is null && (timestamp < request.Window.Start
-            || (deliveryColumn is not null && timestamp >= request.Window.End)))
-            return null;
+        if (request.Binding.TemporalSemantics is { } semantics && request.Binding.ScanEntireSource)
+            return ReadDeclaredObservation(reader, timestampOrdinal, windowOrdinal, partition, request.Binding, semantics);
+
+        var timestamp = request.ResolveTimestamp(ParseTimestamp(reader.GetValue(windowOrdinal), database),
+            endTimestamp: deliveryColumn is not null);
+        if (!IncludesTimestamp(timestamp, partition, request, deliveryColumn is not null)) return null;
 
         return deliveryColumn is null
             ? new Dictionary<string, object?>(StringComparer.Ordinal) { [column] = timestamp }
@@ -113,6 +115,29 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
                 [deliveryColumn] = timestamp,
                 [column] = ParseTimestamp(reader.GetValue(timestampOrdinal), database)
             };
+    }
+
+    private static bool IncludesTimestamp(DateTimeOffset timestamp, DataEndpointReadRequest partition,
+        SlaObservationRequest request, bool delivery)
+    {
+        if (!delivery && timestamp > request.Window.End)
+            throw new IncompleteRuleInputException("SLA_OUT_OF_WINDOW_TIMESTAMP");
+        return partition.TimestampWindow is not null || (timestamp >= request.Window.Start
+            && (!delivery || timestamp < request.Window.End));
+    }
+
+    private static IReadOnlyDictionary<string, object?> ReadDeclaredObservation(IDataReader reader, int timestampOrdinal,
+        int windowOrdinal, DataEndpointReadRequest partition, SlaEvaluationBinding binding, SlaTemporalSemantics semantics)
+    {
+        var database = partition.Endpoint.Location is ConnectionLocation;
+        var delimited = partition.Endpoint.Format?.Name is "csv" or "tsv" or "psv";
+        var observation = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            [binding.TimestampField] = ParseDeclaredValue(reader.GetValue(timestampOrdinal), database, delimited, semantics.EventTime?.IsDate == true)
+        };
+        if (binding.EndTimestampField is { } deliveryColumn)
+            observation[deliveryColumn] = ParseDeclaredValue(reader.GetValue(windowOrdinal), database, delimited, date: false);
+        return observation;
     }
 
     private static int ResolveColumn(IReadOnlyList<string> names, string column)
@@ -130,6 +155,15 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
         {
             throw new IncompleteRuleInputException("SLA_OBSERVATION_READ_FAILED");
         }
+    }
+
+    private static object? ParseDeclaredValue(object? value, bool database, bool delimited, bool date)
+    {
+        if (value is not string text) return value;
+        if (delimited && text.Length == 0) return null;
+        if (!date) return ParseTimestamp(text, database) ?? text;
+        return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+            ? day : value;
     }
 
     private static object? ParseTimestamp(object? value, bool database)

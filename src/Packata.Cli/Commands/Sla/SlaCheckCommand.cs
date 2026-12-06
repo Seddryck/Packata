@@ -16,7 +16,7 @@ internal sealed class SlaCheckCommand : AsyncCommand<SlaCheckSettings>
         {
             sla.SetDescription("Check service commitments against a deployment.");
             sla.AddCommand<SlaCheckCommand>("check")
-                .WithDescription("Check freshness and latency using evidence referenced in the ODCS contract. Exit codes: 0 pass, 1 violation, 4 incomplete.")
+                .WithDescription("Check freshness and latency using declared fields or linked evidence in the ODCS contract. Exit codes: 0 pass, 1 violation, 4 incomplete.")
                 .WithExample("sla", "check", "orders.odcs.yaml", "--endpoint", "production",
                     "--as-of", "2026-11-28T10:00:00Z", "--output-format", "json");
         });
@@ -63,8 +63,14 @@ internal sealed class SlaCheckCommand : AsyncCommand<SlaCheckSettings>
         var readers = PreviewService.CreateFactory(source.BaseUri, database?.RuntimeConnectionsService, streams);
         var limits = new RuleLimits();
         var observations = new SlaEndpointObservations(contract, readers, limits.MaxRows);
+        var scheduledTime = settings.ScheduledAt is { } timestamp && SlaEndpointObservations.TryParseInstant(timestamp, out var scheduled)
+            ? scheduled.ToUniversalTime() : (DateTimeOffset?)null;
         var report = await RuleRunner.ExecuteAsync([compilation with { Diagnostics = findings }],
-            new(observationTime, Limits: limits) { SlaObservations = new(Guid.NewGuid().ToString("N"), observations) }, token)
+            new(observationTime, Limits: limits)
+            {
+                SlaObservations = new(Guid.NewGuid().ToString("N"), observations),
+                ScheduledObservationTime = scheduledTime
+            }, token)
             .ConfigureAwait(false);
         SlaCheckReport.Write(report, compiler.DeclaredThresholds(declaration), endpoint, observationTime, settings.OutputFormat, Console.Out);
         return report switch

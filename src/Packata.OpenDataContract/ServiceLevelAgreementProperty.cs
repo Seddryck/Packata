@@ -28,6 +28,9 @@ public class ServiceLevelAgreementProperty
     [Label("Element")]
     public string? Element { get; set; }
 
+    [Label("Availability Element")]
+    public string? AvailabilityElement { get; set; }
+
     [Label("Driver")]
     public string? Driver { get; set; }
 

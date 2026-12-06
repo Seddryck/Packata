@@ -148,28 +148,85 @@ existing `profile` identity is preserved for a single extension.
 `officialSchemaValid` reports the unmodified ODCS JSON Schema result, while
 the schema layer reports the configured profile's result.
 
-### SLA duration units with RFC-0069
+### Experimental SLA duration units
 
-The experimental units profile also checks durations for freshness, latency,
-frequency and retention. Use the case-sensitive codes `s`, `min`, `h`, `d`,
-`wk`, `mo` and `a`. Months and years use calendar arithmetic in the
-evaluation time zone. The schema still permits omitted units, while mapping
-and semantic validation require a unit to normalize a duration.
+The units profile implements [RFC-0070 at revision 0629f6b](https://github.com/bitol-io/tsc/blob/0629f6bd1c67f0e53077fd315340e05ee8a68f44/rfcs/0070-sla-units.md).
+Use the case-sensitive codes `ms`, `s`, `min`, `h`, `d`, `wk`, `mo` and `a`
+for freshness, latency, frequency and retention. A duration must resolve to
+whole .NET ticks. This changes previous experimental behavior. A UCUM month
+is 30.4375 days and a UCUM year is 365.25 days, regardless of the calendar or
+time zone. For calendar commitments, retain calendar periods in the canonical
+model. ODCS projection rejects calendar periods that have no matching native
+declaration.
 
-During migration, use
-`WithUcumUnits(sla => sla.AllowLegacyUnits())`, set
-`Odcs.AllowLegacySlaUnits = true`, or configure
-`mapping.odcs.allowLegacySlaUnits`. With the profile enabled, these settings
-accept unambiguous legacy aliases such as `hours`, `week` and `yr`.
-The ambiguous `m` still requires an explicit `min` or `mo`. The report
-includes the effective legacy setting as `allowLegacySlaUnits`.
-Native declarations retain their original tokens. When projecting canonical
-durations with `ToOdcsDurationProperty`, synthesized or explicitly normalized
-declarations use standard codes.
+The draft deprecates `day`, `days`, `y`, `yr` and `years` in ODCS v3.x.
+Packata's strict experimental policy rejects these spellings and recommends
+`d` or `a`. Use `WithUcumUnits(sla => sla.AllowLegacyUnits())` or
+`mapping.odcs.allowLegacySlaUnits` to accept them with a warning. Legacy
+mode also recognizes Packata's older aliases. Its older `month`, `months`,
+`year` and `yrs` tokens preserve calendar semantics. Review their meaning
+before switching to fixed UCUM units. The code `m` denotes metres and is
+invalid for durations. Use `min` for minutes.
+
+Enable the experimental units profile with
+`packata config set mapping.odcs.enableUcumUnits true` before using
+`packata contract validate orders.odcs.yaml` or
+`packata sla check orders.odcs.yaml --endpoint production --output-format json`.
+Native declarations retain their original units and magnitudes.
 
 Other SLA metrics keep their existing rules. For example, availability
 takes a percentage, and custom metrics can retain UCUM, ISO 4217 or free-text
 units as metadata even when Packata has no evaluator for the metric.
+
+### Experimental SLA freshness and latency
+
+The SLA semantics profile implements Option A and both Option C forms from
+[RFC-0071 at revision 57a1af4](https://github.com/bitol-io/tsc/blob/57a1af41befcc6b4a87ae55be854e2db956ac41f/rfcs/0071-sla-latency-freshness.md).
+Enable it with `ContractMappingOptions.Default.WithSlaSemantics()` or
+`packata config set mapping.odcs.enableSlaSemanticsRfc0071 true`. The profile
+composes with `WithSpatialTypes()` and `WithUcumUnits()`. To use RFC-0070
+duration units, enable the units profile separately.
+
+```yaml
+slaProperties:
+  - property: freshness
+    value: 2
+    unit: h
+    element: orders.order_ts
+  - property: latency
+    value: 30
+    unit: min
+    element: orders.order_ts
+    availabilityElement: orders.loaded_at
+```
+
+For latency, `element: orders.order_ts, orders.loaded_at` is equivalent to
+the separate `availabilityElement` form. Both timestamp fields must belong
+to the same dataset. Native round trips preserve the syntax, and canonical
+export without source spelling uses `availabilityElement`. A single-element
+latency commitment needs delivery evidence to execute. To migrate a
+commitment about the age of the newest record, use `freshness` or `fr`.
+
+```sh
+packata contract validate orders.odcs.yaml
+packata sla check orders.odcs.yaml --endpoint production --as-of 2026-12-06T08:00:00Z --output-format json
+```
+
+Validation resolves fields without reading rows. Execution checks freshness
+against the latest non-null value. Dates age in whole UTC days. Offsetless
+timestamps use the field's `defaultTimezone`, which defaults to UTC. A
+scheduled freshness commitment uses `--scheduled-at` when supplied and the
+evaluation time otherwise. A complete freshness scan with no timestamp
+violates the SLA.
+
+A paired latency check must satisfy the inclusive threshold for every row,
+which is equivalent to checking the maximum observed delivery delay. Both
+timestamps are needed on each row. Negative intervals, missing pairs, a scan
+limit or an incomplete read produce an incomplete check. The draft leaves
+empty paired latency unspecified, so Packata retains its existing incomplete
+outcome for that case. Valid linked evidence takes precedence. Incompatible
+or ambiguous evidence is diagnosed. These are experimental semantics and the
+profile reports official schema validation separately.
 
 ### Experimental RFC-0032 definition resolution
 

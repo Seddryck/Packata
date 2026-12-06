@@ -6,6 +6,7 @@ namespace Packata.Core.Execution;
 internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObservationWindow? window,
     TimeSpan? durationLimit, string? temporalIssue) : IMeasurementPlan
 {
+    internal const string NoFreshTimestamp = "SLA_NO_FRESH_TIMESTAMP";
     private const string InvalidPairCode = "SLA_INVALID_PAIR";
     private static readonly ISlaPolicy<(DateTimeOffset Start, DateTimeOffset End),
         (DateTimeOffset Start, DateTimeOffset End, TimeSpan Difference)?> TimestampDifference = new MaxTimestampDifference();
@@ -65,11 +66,17 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
         {
             case SlaMeasurementPolicy.AgeOfLatestTimestamp:
             {
-                ISlaPolicy<DateTimeOffset, (DateTimeOffset Timestamp, TimeSpan Age)?> policy = new LatestTimestampAge(request.ObservationTime);
-                var latest = await policy.MeasureAsync(ReadTimestampsAsync(rows, request.Window)).ConfigureAwait(false);
-                return latest is { } value
-                    ? new(QualityValue.From(value.Age), Evidence: [Evidence("latestTimestamp", value.Timestamp)])
-                    : Empty();
+                var date = binding.TemporalSemantics?.EventTime?.IsDate == true;
+                var reference = date ? new DateTimeOffset(request.ObservationTime.UtcDateTime.Date) : request.ObservationTime;
+                var policy = new LatestTimestampAge(reference);
+                var latest = await policy.MeasureAsync(ReadTimestampsAsync(rows, request.Window, date)).ConfigureAwait(false);
+                if (latest is { } value)
+                {
+                    return new(QualityValue.From(value.Age), Evidence: [Evidence("latestTimestamp",
+                        date ? DateOnly.FromDateTime(value.Timestamp.UtcDateTime) : (object)value.Timestamp)]);
+                }
+                return binding.TemporalSemantics is null ? Empty()
+                    : new(null, Diagnostics: [new(NoFreshTimestamp, "The complete scan found no non-null timestamp.")]);
             }
             case SlaMeasurementPolicy.MaximumPairedDeliveryLatency:
             {
@@ -97,15 +104,32 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
 
     // Sources select rows. Validate their window and decode their fields before calculating.
     private async IAsyncEnumerable<DateTimeOffset> ReadTimestampsAsync(
-        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, SlaObservationWindow requested)
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, SlaObservationWindow requested, bool date)
     {
         await foreach (var row in rows.ConfigureAwait(false))
         {
-            var timestamp = Timestamp(row, binding.TimestampField);
-            RequireInWindow(timestamp, requested, includeEnd: true);
+            if (binding.TemporalSemantics is null)
+            {
+                var bounded = Timestamp(row, binding.TimestampField);
+                RequireInWindow(bounded, requested, includeEnd: true);
+                yield return bounded;
+                continue;
+            }
+
+            if (!row.TryGetValue(binding.TimestampField, out var value))
+                throw new IncompleteRuleInputException("SLA_TIMESTAMP_COLUMN_UNAVAILABLE");
+            if (value is null or DBNull) continue;
+            var timestamp = date ? DateTimestamp(value) : SlaObservationTime.Timestamp(value, binding.SourceTimeZone);
             yield return timestamp;
         }
     }
+
+    private static DateTimeOffset DateTimestamp(object value) => value switch
+    {
+        DateOnly day => new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
+        DateTime day when day.TimeOfDay == TimeSpan.Zero => new DateTimeOffset(DateTime.SpecifyKind(day, DateTimeKind.Utc)),
+        _ => throw new IncompleteRuleInputException("SLA_TIMESTAMP_MISSING_OR_INVALID")
+    };
 
     private async IAsyncEnumerable<(DateTimeOffset Start, DateTimeOffset End)> ReadTimestampPairsAsync(
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, SlaObservationWindow requested)
@@ -113,7 +137,7 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
         await foreach (var row in rows.ConfigureAwait(false))
         {
             var (start, end) = ReadTimestampPair(row);
-            RequireInWindow(end, requested, includeEnd: false);
+            if (!binding.ScanEntireSource) RequireInWindow(end, requested, includeEnd: false);
             if (start > end)
                 throw new IncompleteRuleInputException(InvalidPairCode);
             yield return (start, end);
@@ -194,7 +218,7 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
     }
 
     private (DateTimeOffset Start, DateTimeOffset End) ReadTimestampPair(IReadOnlyDictionary<string, object?> row)
-        => (Timestamp(row, binding.TimestampField), Timestamp(row, binding.EndTimestampField!));
+        => (Timestamp(row, binding.TimestampField), Timestamp(row, binding.EndTimestampField!, endTimestamp: true));
 
     private static bool ValidInterval(DateTimeOffset start, DateTimeOffset end, DateTimeOffset previousEnd, DateTimeOffset windowEnd)
         => start >= previousEnd && end > start && end <= windowEnd;
@@ -205,10 +229,10 @@ internal sealed class SlaMeasurementPlan(SlaEvaluationBinding binding, SlaObserv
     private static RuleMeasurement MonitoringGap()
         => Incomplete("SLA_MONITORING_GAP", "Availability requires explicit monitoring status throughout the window.");
 
-    private DateTimeOffset Timestamp(IReadOnlyDictionary<string, object?> row, string field)
+    private DateTimeOffset Timestamp(IReadOnlyDictionary<string, object?> row, string field, bool endTimestamp = false)
     {
         row.TryGetValue(field, out var value);
-        return SlaObservationTime.Timestamp(value, binding.SourceTimeZone);
+        return SlaObservationTime.Timestamp(value, endTimestamp ? binding.EndSourceTimeZone ?? binding.SourceTimeZone : binding.SourceTimeZone);
     }
 
     private static void RequireInWindow(DateTimeOffset timestamp, SlaObservationWindow requested, bool includeEnd)

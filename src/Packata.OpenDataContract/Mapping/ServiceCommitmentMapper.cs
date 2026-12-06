@@ -38,25 +38,34 @@ internal static class ServiceCommitmentMapper
         ["endOfLife"] = CommitmentKind.EndOfLife, ["el"] = CommitmentKind.EndOfLife
     };
 
-    internal static bool IsDuration(string? property) => property is not null && PropertyKinds.GetValueOrDefault(property)
+    private static CommitmentKind Kind(string? property, bool slaSemantics) =>
+        property is null ? CommitmentKind.Unknown
+        : slaSemantics && property.Equals("fr", StringComparison.OrdinalIgnoreCase) ? CommitmentKind.Freshness
+        : PropertyKinds.GetValueOrDefault(property);
+
+    internal static bool IsDuration(string? property, bool slaSemantics = false) => Kind(property, slaSemantics)
         is CommitmentKind.Freshness or CommitmentKind.Latency or CommitmentKind.Frequency or CommitmentKind.Retention;
 
     internal sealed record Result(Sla? Sla, Lifecycle? Lifecycle,
         IReadOnlyList<ServiceLevelAgreementProperty> Unmapped);
 
-    internal static Result Map(DataContract document, ICollection<MappingDiagnostic> diagnostics, OdcsMappingOptions options)
+    internal static Result Map(DataContract document, IReadOnlyList<DataAsset> assets,
+        ICollection<MappingDiagnostic> diagnostics, OdcsMappingOptions options)
     {
-        var commitments = new Commitments(options);
+        var commitments = new Commitments(options, assets);
         var unmapped = new List<ServiceLevelAgreementProperty>();
         for (var index = 0; index < document.SlaProperties.Count; index++)
         {
             var source = document.SlaProperties[index];
-            if (options.EnableUcumUnits && IsDuration(source.Property) && source.Unit is { } unit
-                && SlaDurationUnits.Issue(unit, options.AllowLegacySlaUnits) is { } issue)
+            if (options.EnableUcumUnits && IsDuration(source.Property, options.EnableSlaSemanticsRfc0071) && source.Unit is { } unit
+                && SlaDurationUnits.Inspect(unit, options.AllowLegacySlaUnits) is { } issue)
             {
-                unmapped.Add(source);
-                diagnostics.Add(new("ODCS_SLA_UNIT", MappingSeverity.Error, $"slaProperties/{index}", issue));
-                continue;
+                diagnostics.Add(new(issue.Code, issue.Severity, $"slaProperties/{index}/unit", issue.Message));
+                if (issue.Severity == MappingSeverity.Error)
+                {
+                    unmapped.Add(source);
+                    continue;
+                }
             }
             try
             {
@@ -65,6 +74,12 @@ internal static class ServiceCommitmentMapper
                 unmapped.Add(source);
                 diagnostics.Add(new("ODCS004", MappingSeverity.Warning, $"slaProperties/{index}",
                     "Unsupported SLA property retained in ODCS extension metadata."));
+            }
+            catch (SlaElementException exception)
+            {
+                unmapped.Add(source);
+                diagnostics.Add(new("ODCS_SLA_SEMANTICS", MappingSeverity.Error,
+                    $"slaProperties/{index}/{exception.Member}", exception.Message));
             }
             catch (Exception exception) when (exception is FormatException or OverflowException or ArgumentException or RegexMatchTimeoutException)
             {
@@ -76,7 +91,7 @@ internal static class ServiceCommitmentMapper
         return commitments.Build(unmapped);
     }
 
-    private sealed class Commitments(OdcsMappingOptions options)
+    private sealed class Commitments(OdcsMappingOptions options, IReadOnlyList<DataAsset> assets)
     {
         private readonly Dictionary<CommitmentKind, List<DurationCommitment>> _durations = [];
         private readonly Dictionary<CommitmentKind, DateTimeOffset> _milestones = [];
@@ -85,7 +100,17 @@ internal static class ServiceCommitmentMapper
 
         public bool Add(ServiceLevelAgreementProperty source, DataContract document)
         {
-            var kind = PropertyKinds.GetValueOrDefault(source.Property);
+            var kind = Kind(source.Property, options.EnableSlaSemanticsRfc0071);
+            if (options.EnableSlaSemanticsRfc0071)
+            {
+                if (kind is CommitmentKind.Freshness or CommitmentKind.Latency)
+                {
+                    AddTemporalDuration(source, document, kind);
+                    return true;
+                }
+                if (source.AvailabilityElement is not null)
+                    throw new SlaElementException("availabilityElement", "Only latency can declare an availability element.");
+            }
             var elements = ParseElements(ElementPath(source, document, kind), document);
             switch (kind)
             {
@@ -107,14 +132,85 @@ internal static class ServiceCommitmentMapper
             return true;
         }
 
-        private void AddDuration(ServiceLevelAgreementProperty source, CommitmentKind kind, IReadOnlyList<ElementReference> elements)
+        private void AddTemporalDuration(ServiceLevelAgreementProperty source, DataContract document, CommitmentKind kind)
+        {
+            var freshness = kind == CommitmentKind.Freshness;
+            var elements = ParseTemporalElements(ElementPath(source, document, kind), "element", document);
+            var (eventTime, availability) = freshness
+                ? (ResolveFreshness(elements, source.AvailabilityElement, document), null)
+                : ResolveLatency(elements, source.AvailabilityElement, document);
+            var eventReference = eventTime?.Reference ?? elements.FirstOrDefault();
+            AddDuration(source, kind, eventReference is null ? [] : [eventReference],
+                new(eventTime, availability, source.Scheduler, source.Schedule),
+                new(source.Element, source.AvailabilityElement, eventReference, availability?.Reference));
+        }
+
+        private SlaTimeElement? ResolveFreshness(ElementReference[] elements, string? availability, DataContract document)
+        {
+            if (elements.Length != 1)
+                throw new SlaElementException("element", "Freshness requires one date or timestamp field.");
+            if (availability is not null)
+            {
+                _ = ParseTemporalElements(availability, "availabilityElement", document);
+                throw new SlaElementException("availabilityElement", "Declare one availability field and an event field for latency.");
+            }
+            return ResolveTimeElement(elements[0], "element", allowDate: true, allowDataset: false, assets);
+        }
+
+        private (SlaTimeElement? Event, SlaTimeElement? Availability) ResolveLatency(
+            ElementReference[] elements, string? availability, DataContract document)
+        {
+            if (elements.Length > 2)
+                throw new SlaElementException("element", "Latency accepts at most two ordered timestamp fields.");
+
+            var listed = elements.Length == 2 ? elements[1] : null;
+            var explicitReference = ParseAvailability(availability, elements.Length, document);
+            if (elements.Length == 0) return default;
+            var eventTime = ResolveTimeElement(elements[0], "element", allowDate: false,
+                allowDataset: listed is null && explicitReference is null, assets);
+            return (eventTime, ResolveAvailability(eventTime, listed, explicitReference));
+        }
+
+        private static ElementReference? ParseAvailability(string? availability, int eventCount, DataContract document)
+        {
+            var elements = ParseTemporalElements(availability, "availabilityElement", document);
+            if (availability is null) return null;
+            if (eventCount == 0 || elements.Length != 1)
+                throw new SlaElementException("availabilityElement", "Declare one availability field and an event field for latency.");
+            return elements[0];
+        }
+
+        private SlaTimeElement? ResolveAvailability(SlaTimeElement? eventTime, ElementReference? listed, ElementReference? explicitReference)
+        {
+            var listTime = listed is null ? null : ResolveTimeElement(listed, "element", false, false, assets);
+            var explicitTime = explicitReference is null ? null : ResolveTimeElement(explicitReference, "availabilityElement", false, false, assets);
+            if (listTime is not null && explicitTime is not null && listTime != explicitTime)
+                throw new SlaElementException("availabilityElement", "The availability field conflicts with the second element in the list.");
+
+            var availability = explicitTime ?? listTime;
+            if (availability is not null) ValidateTimestampPair(eventTime, availability);
+            return availability;
+        }
+
+        private static void ValidateTimestampPair(SlaTimeElement? eventTime, SlaTimeElement availability)
+        {
+            if (eventTime is null || eventTime.Reference.Dataset != availability.Reference.Dataset || eventTime.Column == availability.Column)
+                throw new SlaElementException("availabilityElement", "Event and availability must be distinct timestamp fields of the same dataset.");
+        }
+        private void AddDuration(ServiceLevelAgreementProperty source, CommitmentKind kind, IReadOnlyList<ElementReference> elements,
+            SlaTemporalSemantics? semantics = null, SlaElementDeclaration? provenance = null)
         {
             if (source.ValueExt is not null)
                 throw new FormatException("Extended duration bounds are not supported.");
             var duration = ParseDuration(source.Value, source.Unit, options, out var declaration);
             if (!_durations.TryGetValue(kind, out var list))
                 _durations[kind] = list = [];
-            list.Add(new(duration, elements, source.Description) { DeclaredDuration = declaration });
+            list.Add(new(duration, elements, source.Description)
+            {
+                DeclaredDuration = declaration,
+                TemporalSemantics = semantics,
+                DeclaredElements = provenance
+            });
         }
 
         private void AddMilestone(ServiceLevelAgreementProperty source, CommitmentKind kind, IReadOnlyList<ElementReference> elements)
@@ -173,16 +269,16 @@ internal static class ServiceCommitmentMapper
 
     private static ContractDuration ParseDuration(object value, string? unit, OdcsMappingOptions options, out DurationDeclaration? declaration)
     {
-        var number = decimal.Parse(Text(value), NumberStyles.Float, Invariant);
         declaration = null;
         if (options.EnableUcumUnits)
         {
-            var code = SlaDurationUnits.Resolve(unit, options.AllowLegacySlaUnits);
+            var number = SlaDurationUnits.ParseMagnitude(Text(value));
+            var duration = SlaDurationUnits.Parse(number, unit, options.AllowLegacySlaUnits);
             declaration = new(number, unit!);
-            return ParseDuration(number, code);
+            return duration;
         }
         var legacy = unit?.Trim().ToLowerInvariant();
-        return ParseDuration(number, legacy is "a" or "wk" ? null : legacy);
+        return ParseDuration(decimal.Parse(Text(value), NumberStyles.Float, Invariant), legacy is "a" or "wk" ? null : legacy);
     }
 
     internal static ContractDuration ParseDuration(decimal number, string? normalized)
@@ -250,6 +346,62 @@ internal static class ServiceCommitmentMapper
         return (TimeOnly.Parse(text, Invariant), null);
     }
 
+    private sealed class SlaElementException(string member, string message) : FormatException(message)
+    {
+        internal string Member { get; } = member;
+    }
+
+    private static ElementReference[] ParseTemporalElements(string? text, string member, DataContract document)
+    {
+        if (text is null) return [];
+        try { return text.Split(',').Select(item => ParseElement(item.Trim(), document)).ToArray(); }
+        catch (FormatException exception) { throw new SlaElementException(member, exception.Message); }
+    }
+
+    private static SlaTimeElement? ResolveTimeElement(ElementReference reference, string member, bool allowDate,
+        bool allowDataset, IReadOnlyList<DataAsset> assets)
+    {
+        var matches = assets.Where(asset => asset.Id == reference.Dataset || asset.Name == reference.Dataset).Take(2).ToArray();
+        if (matches.Length != 1)
+            throw new SlaElementException(member, $"Reference '{reference.Dataset}' must resolve to one dataset.");
+        if (reference.Field is null && allowDataset) return null;
+        if (reference.Field is null)
+            throw new SlaElementException(member, "The reference must identify a field.");
+
+        var (field, column) = ResolveField(matches[0], reference, member);
+        var isDate = allowDate && field.LogicalType == "date";
+        if (!isDate && field.LogicalType != "timestamp")
+        {
+            throw new SlaElementException(member, allowDate ? "Freshness requires a date or timestamp field."
+                : "Latency requires timestamp fields.");
+        }
+        var timezone = field.Constraints.FirstOrDefault(item => item.Kind == "defaultTimezone")?.Value as string;
+        if (!isDate) ValidateDefaultTimezone(timezone, member);
+        return new(new(matches[0].Id, reference.Field), column, isDate, timezone);
+    }
+
+    private static (DataField Field, string Column) ResolveField(DataAsset asset, ElementReference reference, string member)
+    {
+        var fields = asset.Schema?.Fields ?? [];
+        var columns = new List<string>();
+        DataField? field = null;
+        foreach (var segment in reference.Field!.Split('.'))
+        {
+            var candidates = fields.Where(item => item.Name == segment).Take(2).ToArray();
+            if (candidates.Length != 1)
+                throw new SlaElementException(member, $"Field '{reference.Field}' must resolve to one field in '{reference.Dataset}'.");
+            field = candidates[0];
+            columns.Add(field.PhysicalName ?? field.Name);
+            fields = field.Children;
+        }
+        return (field!, string.Join('.', columns));
+    }
+
+    private static void ValidateDefaultTimezone(string? timezone, string member)
+    {
+        if (timezone is not null && !TimeZoneInfo.TryFindSystemTimeZoneById(timezone, out _))
+            throw new SlaElementException(member, $"The timestamp field declares an unknown defaultTimezone '{timezone}'.");
+    }
     private static IReadOnlyList<ElementReference> ParseElements(string? text, DataContract document)
         => string.IsNullOrWhiteSpace(text) ? [] : text.Split(',').Select(item => ParseElement(item.Trim(), document)).ToArray();
 

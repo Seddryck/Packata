@@ -17,24 +17,49 @@ public static class CanonicalMappingExtensions
     }
 
     /// <summary>Projects a duration commitment into an ODCS duration property.</summary>
-    /// <remarks>Retains the mapped declaration when it still describes the duration. Otherwise uses RFC-0069 codes.</remarks>
+    /// <remarks>Retains the mapped declaration when it still describes the duration. Otherwise uses RFC-0070 codes for elapsed durations.</remarks>
     public static ServiceLevelAgreementProperty ToOdcsDurationProperty(this DurationCommitment commitment, string property,
         bool normalizeUnit = false)
     {
         ArgumentNullException.ThrowIfNull(commitment);
-        if (!ServiceCommitmentMapper.IsDuration(property)) throw new ArgumentException("An ODCS duration property is required.", nameof(property));
+        if (!ServiceCommitmentMapper.IsDuration(property, commitment.TemporalSemantics is not null)) throw new ArgumentException("An ODCS duration property is required.", nameof(property));
         var declaration = !normalizeUnit && SlaDurationUnits.Matches(commitment.DeclaredDuration, commitment.Duration)
             ? commitment.DeclaredDuration! : SlaDurationUnits.StandardDeclaration(commitment.Duration);
+        var semantics = commitment.TemporalSemantics;
+        var (element, availabilityElement) = ProjectElements(commitment);
         return new()
         {
             Property = property,
             Value = declaration.Value,
             Unit = declaration.Unit,
             Description = commitment.Description,
-            Element = commitment.Elements.Count == 0 ? null : string.Join(", ", commitment.Elements.Select(item =>
-                item.Field is null ? item.Dataset : $"{item.Dataset}.{item.Field}"))
+            Element = element,
+            AvailabilityElement = availabilityElement,
+            Scheduler = semantics?.Scheduler,
+            Schedule = semantics?.Schedule
         };
     }
+
+    private static (string? Element, string? Availability) ProjectElements(DurationCommitment commitment)
+    {
+        var semantics = commitment.TemporalSemantics;
+        var eventReference = semantics?.EventTime?.Reference;
+        var availability = semantics?.AvailabilityTime?.Reference;
+        var element = eventReference is not null ? ElementText(eventReference)
+            : commitment.Elements.Count == 0 ? null : string.Join(", ", commitment.Elements.Select(ElementText));
+        var availabilityElement = availability is null ? null : ElementText(availability);
+        if (commitment.DeclaredElements is { } native && commitment.Elements.Count <= 1
+            && (eventReference ?? commitment.Elements.SingleOrDefault()) == native.EventReference && availability == native.AvailabilityReference)
+        {
+            element = native.Element ?? element;
+            availabilityElement = native.AvailabilityElement;
+        }
+
+        return (element, availabilityElement);
+    }
+
+    private static string ElementText(ElementReference item) =>
+        item.Field is null ? item.Dataset : $"{item.Dataset}.{item.Field}";
 
     public static MappingResult<Packata.Core.Contracts.DataContract> ToCanonicalContract(this Native source)
     {

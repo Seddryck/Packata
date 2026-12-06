@@ -54,6 +54,7 @@ public static class DescriptorProfiles
     [
         new("odcs-spatial-rfc0048", options => options.EnableSpatialRfc0048, AddSpatialProfile),
         new("odcs-units-rfc0069", options => options.EnableUcumUnits, AddUnitsProfile),
+        new("odcs-sla-semantics-rfc0071", options => options.EnableSlaSemanticsRfc0071, AddSlaSemanticsProfile),
         new("odcs-imports-rfc0032", options => options.EnableImportsRfc0032, Apply: null)
     ];
     private static readonly ConcurrentDictionary<(bool PreviewTags, string Revision, string Extensions), JsonSchema> ExtendedSchemas = new();
@@ -188,6 +189,14 @@ public static class DescriptorProfiles
         if (properties.ContainsKey("unit"))
             throw new SchemaProfileConflictException("RFC-0069 conflicts with an existing schema property unit assertion.");
         properties.Add("unit", JsonNode.Parse(ReadResource("odcs-units-rfc0069.json")));
+    }
+
+    private static void AddSlaSemanticsProfile(JsonObject schema)
+    {
+        if (RequireNode(schema, "$defs", "ServiceLevelAgreementProperty", "properties") is not JsonObject properties
+            || properties.ContainsKey("availabilityElement"))
+            throw new SchemaProfileConflictException("RFC-0071 requires an extensible SLA property definition.");
+        properties.Add("availabilityElement", JsonNode.Parse("""{"type":"string","minLength":1}"""));
     }
 
     private static void AddSpatialProfile(JsonObject schema)

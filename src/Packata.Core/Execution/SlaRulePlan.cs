@@ -12,24 +12,8 @@ internal sealed class SlaRulePlan(RuleDescriptor descriptor, SlaEvaluationBindin
     public async ValueTask<RuleResult> ExecuteAsync(RuleExecutionContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        SlaObservationWindow? window = null;
-        TimeSpan? limit = null;
-        string? temporalIssue = null;
-        try
-        {
-            window = SlaObservationTime.Window(context.ObservationTime, binding, recurrence);
-            if (duration is { } commitment)
-                limit = context.ObservationTime - SlaObservationTime.Subtract(context.ObservationTime, commitment, binding.CalendarTimeZone);
-        }
-        catch (IncompleteRuleInputException exception)
-        {
-            temporalIssue = exception.Code;
-        }
-        catch (ArgumentException)
-        {
-            temporalIssue = "SLA_TIME_OUT_OF_RANGE";
-        }
-
+        context = SelectReferenceTime(context);
+        var (window, limit, temporalIssue) = ResolveWindow(context.ObservationTime);
         var declared = DeclaredThreshold(binding.Commitment.Kind, duration, percentage);
         var monitoringTicks = window is { } observed ? (observed.End - observed.Start).Ticks : 0;
         var effective = percentage is { } target
@@ -46,7 +30,39 @@ internal sealed class SlaRulePlan(RuleDescriptor descriptor, SlaEvaluationBindin
         };
         if (percentage.HasValue && measurement.Value?.ToObject() is long availableTicks)
             measurement = measurement with { Value = QualityValue.From(100m * availableTicks / monitoringTicks) };
-        return result with { Measurement = measurement, Expectations = Array.AsReadOnly(new[] { declared }) };
+        var outcome = measurement.Complete && measurement.Diagnostics.Any(item => item.Code == SlaMeasurementPlan.NoFreshTimestamp)
+            ? RuleOutcome.Failed : result.Outcome;
+        return result with { Measurement = measurement, Outcome = outcome, Expectations = Array.AsReadOnly(new[] { declared }) };
+    }
+
+    private RuleExecutionContext SelectReferenceTime(RuleExecutionContext context) =>
+        binding.Commitment.Kind == SlaCommitmentKind.Freshness && !string.IsNullOrWhiteSpace(binding.TemporalSemantics?.Schedule)
+            && context.ScheduledObservationTime is { } scheduled ? context with { ObservationTime = scheduled } : context;
+
+    private (SlaObservationWindow? Window, TimeSpan? Limit, string? Issue) ResolveWindow(DateTimeOffset reference)
+    {
+        SlaObservationWindow? window = null;
+        TimeSpan? limit = null;
+        string? temporalIssue = null;
+        try
+        {
+            window = SlaObservationTime.Window(reference, binding, recurrence);
+            if (duration is { } commitment)
+            {
+                limit = commitment.CalendarMonths == 0 ? commitment.Elapsed
+                    : reference - SlaObservationTime.Subtract(reference, commitment, binding.CalendarTimeZone);
+            }
+        }
+        catch (IncompleteRuleInputException exception)
+        {
+            temporalIssue = exception.Code;
+        }
+        catch (ArgumentException)
+        {
+            temporalIssue = "SLA_TIME_OUT_OF_RANGE";
+        }
+
+        return (window, limit, temporalIssue);
     }
 
     internal static QualityExpectation DeclaredThreshold(SlaCommitmentKind kind, ContractDuration? duration, decimal? percentage)
