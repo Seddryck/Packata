@@ -8,9 +8,10 @@ namespace Packata.Provisioners.Testing.Database;
 public class DubUrlDdlIntegrationTests
 {
     [TestCase("sqlserver", null, "NVARCHAR(2)")]
-    [TestCase("mysql", null, "VARCHAR(2)")]
-    [TestCase("teradata", null, "VARCHAR(2)")]
+    [TestCase("sqlserver", "varchar(2)", "VARCHAR(2)")]
     [TestCase("sqlserver", "nvarchar(1)", "NVARCHAR(1)")]
+    [TestCase("postgresql", "varchar(2)", "VARCHAR(2)")]
+    [TestCase("postgresql", "character varying(1)", "VARCHAR(1)")]
     public void Native_equal_or_stricter_bounds_replace_only_the_maximum_length_check(string dialect, string? physical, string expected)
     {
         var plan = Plan(dialect, new([new("code", "string", PhysicalType: physical,
@@ -20,17 +21,57 @@ public class DubUrlDdlIntegrationTests
     }
 
     [TestCase("postgresql", null)]
-    [TestCase("postgresql", "varchar(2)")]
+    [TestCase("postgresql", "varchar(8)")]
     [TestCase("sqlserver", "nvarchar(max)")]
     [TestCase("sqlserver", "nvarchar(8)")]
     [TestCase("duckdb", "varchar(2)")]
     [TestCase("sqlite", "varchar(2)")]
-    public void Unbounded_wider_or_unenforced_storage_retains_the_maximum_length_check(string dialect, string? physical)
+    [TestCase("oracle", "varchar2(2)")]
+    public void Unbounded_wider_unenforced_or_unknown_storage_retains_the_maximum_length_check(string dialect, string? physical)
     {
         var plan = Plan(dialect, new([new("code", "string", PhysicalType: physical,
             Constraints: [new("maxLength", 2)])]));
         Assert.That(plan.Diagnostics.All(d => d.Code == "PROV005"), Is.True, string.Join(";", plan.Diagnostics));
         Assert.That(plan.Script, Does.Contain("<= 2"));
+    }
+
+    [TestCase("mysql", "VARCHAR(2)")]
+    [TestCase("teradata", "VARCHAR(2)")]
+    public void Storage_bound_with_a_different_or_unknown_unit_retains_the_maximum_length_check(string dialect, string expected)
+    {
+        var plan = Plan(dialect, new([new("code", "string", Constraints: [new("maxLength", 2)])]));
+        Assert.That(plan.Diagnostics, Is.Empty);
+        Assert.That(plan.Script, Does.Contain(expected).And.Contain("<= 2"));
+    }
+
+    [TestCase(4_294_967_295L, false)]
+    [TestCase(4_294_967_294L, true)]
+    public void MySql_byte_storage_bound_can_replace_a_byte_length_check(long maximum, bool retainsCheck)
+    {
+        var plan = Plan("mysql", new([new("notes", "string", PhysicalType: "longtext",
+            Constraints: [new("maxLength", maximum)])]));
+        Assert.That(plan.Diagnostics, Is.Empty);
+        Assert.That(plan.Script, Does.Contain("LONGTEXT"));
+        Assert.That(plan.Script.Contains("CHECK (", StringComparison.Ordinal), Is.EqualTo(retainsCheck));
+    }
+
+    [Test]
+    public void Unsupported_physical_type_uses_the_logical_storage_report()
+    {
+        var plan = Plan("sqlserver", new([new("code", "string", PhysicalType: "varchar2(1)",
+            Constraints: [new("maxLength", 2)])]));
+        Assert.That(plan.Diagnostics.Single().Code, Is.EqualTo("PROV005"));
+        Assert.That(plan.Script, Does.Contain("NVARCHAR(1)").And.Not.Contain("CHECK ("));
+    }
+
+    [Test]
+    public void Invalid_storage_dimensions_still_fail_without_a_partial_script()
+    {
+        var plan = Plan("mysql", new([new("id", "integer"), new("code", "string", PhysicalType: "text(2)",
+            Constraints: [new("maxLength", 2)])]));
+        Assert.That(plan.Script, Is.Empty);
+        Assert.That(plan.Diagnostics.Single().Code, Is.EqualTo("PROV009"));
+        Assert.That(plan.Diagnostics.Single().Message, Does.Contain("does not accept a character length"));
     }
 
     [TestCase(true, true, ContractConstraintOptions.All, false)]
@@ -69,7 +110,7 @@ public class DubUrlDdlIntegrationTests
         var plan = Plan("sqlserver", new([new("notes", "string"),
             new("code", "string", Constraints: [new("maxLength", 3)])]), new(ContractConstraintOptions.None));
         Assert.That(plan.Diagnostics, Is.Empty);
-        Assert.That(plan.Script, Does.Contain("[notes] NVARCHAR(MAX)").And.Contain("[code] NVARCHAR(3)"));
+        Assert.That(plan.Script, Does.Contain("[notes] NVARCHAR(MAX)").And.Contain("[code] NVARCHAR(3)").And.Not.Contain("CHECK ("));
     }
 
     [TestCase("varchar(max)", "VARCHAR(MAX)")]
