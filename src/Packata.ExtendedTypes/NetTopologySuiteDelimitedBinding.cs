@@ -21,6 +21,7 @@ public sealed class NetTopologySuiteDelimitedBinding : IReaderBindingProvider
     /// <inheritdoc />
     public ReaderFieldBinding? TryBind(ReaderRepresentationRequest request)
     {
+        if (request.IsWkb) return null;
         var logicalType = request.Field.LogicalType?.Trim().ToLowerInvariant();
         var supported = logicalType switch
         {

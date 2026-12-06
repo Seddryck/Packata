@@ -105,6 +105,7 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         var plan = Bind(indexedProvider, request.Schema);
         var context = new IndexedReaderOpenContext(request, format, _streams, equalities) { FieldBindings = plan.NativeBindings };
         var reader = await indexedProvider.OpenIndexedAsync(context, cancellationToken).ConfigureAwait(false);
+        BindBinaryFields(plan, reader);
         return plan.HasBindings ? new OwnedDataReader(reader, [], plan) : reader;
     }
 
@@ -139,11 +140,25 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
 
             var context = new ReaderOpenContext(request, format, opened) { FieldBindings = plan.NativeBindings };
             var reader = await provider.OpenAsync(context, cancellationToken).ConfigureAwait(false);
+            BindBinaryFields(plan, reader);
             return new OwnedDataReader(reader, opened.Cast<IDisposable>().ToArray(), plan);
         }
         catch
         {
             ResourceDisposal.Run(opened.Select(stream => (Action)stream.Dispose), suppressFailures: true);
+            throw;
+        }
+    }
+
+    private void BindBinaryFields(ReaderBindingPlan plan, IDataReader reader)
+    {
+        try
+        {
+            plan.BindBinaryFields(reader, _valueConverters);
+        }
+        catch
+        {
+            ResourceDisposal.Run([reader.Dispose], suppressFailures: true);
             throw;
         }
     }

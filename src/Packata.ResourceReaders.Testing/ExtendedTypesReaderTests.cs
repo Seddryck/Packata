@@ -166,7 +166,7 @@ public class ExtendedTypesReaderTests
         var schema = new DataSchema([new DataField("shape", "geometry")
         {
             Spatial = new(SpatialModel.Geometry, Crs: "EPSG:28992", Encoding: encoding)
-            { SubTypes = [SpatialSubtype.Point], AxisLayout = layout }
+            { SubTypes = [SpatialSubtype.Point], AxisLayout = layout, TextTransport = encoding == SpatialEncoding.Wkb ? "hex" : null }
         }]);
         using var reader = await factory.OpenAsync(Csv, schema);
         Assert.That(reader.GetFieldType(0), Is.EqualTo(typeof(Point)));

@@ -137,6 +137,23 @@ use the same coordinates and CLR type. A GeoPoint value alone cannot establish a
 model or CRS. DPv2 formats are source encodings, while RFC encoding is retained in
 `Spatial.Encoding`, not copied into the unrelated `Format` property.
 
+For typed CSV, TSV, and PSV reads, set the WKB field's text transport to `hex`
+or `base64`. The transport is separate from the resource's character encoding.
+Declare it in ODCS as a field-level `customProperties` entry:
+
+```yaml
+logicalType: geometry
+logicalTypeOptions: {crs: "EPSG:28992", encoding: wkb, subType: Point}
+customProperties:
+  - {vendor: packata, property: wkbTransport, value: base64}
+```
+
+For a canonical schema, set `SpatialDescriptor.TextTransport`. Binary readers use
+the source bytes directly, and the default profile returns bytes that remain valid
+after advancing or disposing the reader. With `UseNetTopologySuite()`, the reader
+returns the declared geometry subtype or `Geometry` if no subtype is declared.
+Missing-value markers are applied before decoding.
+
 Source validation opts into a separate, offline profile:
 
 ```csharp

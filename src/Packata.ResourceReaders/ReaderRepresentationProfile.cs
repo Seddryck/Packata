@@ -2,7 +2,8 @@ using Packata.Core.Contracts;
 
 namespace Packata.ResourceReaders;
 
-internal sealed record ReaderRepresentationProfile(string Name, Func<DataField, Type?> SelectType, Action<DataField, object>? ValidateValue = null)
+internal sealed record ReaderRepresentationProfile(string Name, Func<DataField, Type?> SelectType, Action<DataField, object>? ValidateValue = null,
+    Func<DataField, byte[], object>? ConvertBinary = null)
 {
     internal static (ReaderRepresentationProfile Profile, Type Type)? Resolve(
         IReadOnlyList<ReaderRepresentationProfile> profiles, DataField field)

@@ -43,11 +43,18 @@ internal static class SpatialGeometryDecoder
             (SpatialEncoding.Wkt or SpatialEncoding.Ewkt, string text) => ReadWkt(text),
             (SpatialEncoding.Wkb or SpatialEncoding.Ewkb, byte[] bytes) => ReadWkb(bytes),
             (SpatialEncoding.Wkb or SpatialEncoding.Ewkb, ReadOnlyMemory<byte> bytes) => ReadWkb(bytes.ToArray()),
-            (SpatialEncoding.Wkb or SpatialEncoding.Ewkb, string hex) => ReadWkb(Convert.FromHexString(hex.Trim())),
+            (SpatialEncoding.Wkb or SpatialEncoding.Ewkb, string text) => ReadWkb(ReadWkbText(text, spatial)),
             (SpatialEncoding.GeoJson, JsonElement json) => ReadGeoJson(json, spatial),
             (SpatialEncoding.GeoJson, string json) => ReadGeoJson(json, spatial),
             _ => throw new NotSupportedException("No decoder is available for this combination of source value and spatial encoding.")
         };
+    }
+
+    private static byte[] ReadWkbText(string text, SpatialDescriptor spatial)
+    {
+        var decode = WkbTextTransport.FindDecoder(spatial.TextTransport ?? "hex")
+            ?? throw new NotSupportedException("Unsupported WKB text transport.");
+        return decode(text);
     }
 
     private static Geometry ReadWkt(string text)

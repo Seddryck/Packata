@@ -95,13 +95,33 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     public object GetValue(int i)
     {
         if (Bound(i) is not { } field) return _inner.GetValue(i);
-        if (field.Converter is null) return ReadNativeValue(i, field);
+        if (field.Converter is null && !field.Request.IsWkb) return ReadNativeValue(i, field);
 
         if (_converted?.TryGetValue(i, out var cached) == true) return cached;
 
-        var value = ConvertValue(i, field);
+        var value = field.Converter is null ? ReadWkbValue(i, field) : ConvertValue(i, field);
         (_converted ??= []).Add(i, value);
         return value;
+    }
+
+    private object ReadWkbValue(int ordinal, ReaderBindingPlan.ResolvedField field)
+    {
+        if (IsWkbMissing(ordinal, field)) return DBNull.Value;
+        var value = ReadSourceValue(ordinal, field);
+        // Delimited parsers allocate the bytes. A binary provider may reuse its row buffer.
+        if (_inner is not PocketCsvReader.CsvDataReader && value is byte[] bytes) value = bytes.ToArray();
+        return ValidateRepresentation(value, field.Request);
+    }
+
+    private bool IsWkbMissing(int ordinal, ReaderBindingPlan.ResolvedField field)
+        => _inner is PocketCsvReader.CsvDataReader
+            ? GetRawValue(ordinal) is not string text || field.Request.MissingValues.Contains(text, StringComparer.Ordinal)
+            : _inner.IsDBNull(ordinal) || MatchesMissingMarker(ordinal, field);
+
+    private object ReadSourceValue(int ordinal, ReaderBindingPlan.ResolvedField field)
+    {
+        var value = _inner.GetValue(ordinal);
+        return field.Request.IsWkb && value is ReadOnlyMemory<byte> bytes ? bytes.ToArray() : value;
     }
 
     private object ReadNativeValue(int ordinal, ReaderBindingPlan.ResolvedField field)
@@ -148,6 +168,7 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     public bool IsDBNull(int i)
     {
         if (Bound(i) is not { } field) return _inner.IsDBNull(i);
+        if (field.Request.IsWkb) return IsWkbMissing(i, field);
         return field.Converter is null
             ? _inner.IsDBNull(i) || MatchesMissingMarker(i, field)
             : GetValue(i) is DBNull;
@@ -175,8 +196,9 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
 
     private object ConvertValue(int ordinal, ReaderBindingPlan.ResolvedField field)
     {
-        if (_inner.IsDBNull(ordinal) || MatchesMissingMarker(ordinal, field)) return DBNull.Value;
-        var raw = _inner.GetValue(ordinal);
+        if (field.Request.IsWkb ? IsWkbMissing(ordinal, field)
+            : _inner.IsDBNull(ordinal) || MatchesMissingMarker(ordinal, field)) return DBNull.Value;
+        var raw = ReadSourceValue(ordinal, field);
         if (raw is null or DBNull || (raw is string text && field.Request.MissingValues.Contains(text, StringComparer.Ordinal)))
             return DBNull.Value;
 

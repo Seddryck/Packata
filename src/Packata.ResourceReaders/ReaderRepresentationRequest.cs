@@ -13,7 +13,11 @@ public sealed record ReaderRepresentationRequest(
     /// <value>The declared spatial encoding, when the field has one.</value>
     public SpatialEncoding? Encoding => Field.Spatial?.Encoding;
 
+    internal bool IsWkb => Encoding is SpatialEncoding.Wkb or SpatialEncoding.Ewkb;
+
     internal Action<DataField, object>? ValidateValue { get; init; }
+
+    internal Func<DataField, byte[], object>? ConvertBinary { get; init; }
 
     /// <summary>Identifies the field format.</summary>
     /// <value>The declared field format.</value>

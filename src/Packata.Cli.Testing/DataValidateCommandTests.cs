@@ -115,9 +115,10 @@ public class DataValidateCommandTests
         Assert.That(result.Output + result.Error, Does.Contain(expected));
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public async Task Spatial_wkb_constraints_produce_the_same_result_for_delimited_and_parquet_sources(bool parquet)
+    [TestCase("parquet")]
+    [TestCase("hex")]
+    [TestCase("base64")]
+    public async Task Spatial_wkb_constraints_produce_the_same_result_for_delimited_and_parquet_sources(string sourceFormat)
     {
         using var workspace = new CliWorkspace();
         workspace.Write("config.json", """{"mapping.odcs.enableSpatialRfc0048":"true"}""");
@@ -126,7 +127,7 @@ public class DataValidateCommandTests
         var values = new[] { wkb.Write(wkt.Read("POLYGON ((0 0,1 0,1 1,0 0))")), wkb.Write(wkt.Read("POINT (0 0)")) };
         var contract = Odcs.Replace("        logicalType: string",
             "        logicalType: geometry\n        logicalTypeOptions: {crs: 'EPSG:28992', subType: Polygon, dimensions: XY, encoding: wkb}");
-        if (parquet)
+        if (sourceFormat == "parquet")
         {
             contract = contract.Replace("orders.csv", "orders.parquet").Replace("format: csv", "format: parquet");
             await using var stream = File.Create(Path.Combine(workspace.Path, "orders.parquet"));
@@ -139,7 +140,15 @@ public class DataValidateCommandTests
         }
         else
         {
-            workspace.Write("orders.csv", $"id,name\n1,{Convert.ToHexString(values[0])}\n2,{Convert.ToHexString(values[1])}\n");
+            if (sourceFormat == "base64")
+            {
+                contract = contract.Replace("dimensions: XY, encoding: wkb}",
+                    "dimensions: XY, encoding: wkb}\n        customProperties: [{vendor: packata, property: wkbTransport, value: base64}]");
+            }
+
+            var cells = sourceFormat == "base64" ? values.Select(bytes => Convert.ToBase64String(bytes)) : values.Select(Convert.ToHexString);
+            var rows = cells.Select((cell, index) => $"{index + 1},{cell}\n");
+            workspace.Write("orders.csv", "id,name\n" + string.Concat(rows));
         }
         var source = workspace.Write("contract.yaml", contract);
         var result = await CliWorkspace.RunWithEnvironment(new Dictionary<string, string?> { ["PACKATA_CONFIG_HOME"] = workspace.Path },

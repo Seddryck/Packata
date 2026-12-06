@@ -9,7 +9,8 @@ public static class ExtendedTypeOptionsExtensions
     public static ResourceReaderFactoryOptions UseNetTopologySuite(this ResourceReaderFactoryOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return options.AddRepresentationProfile("NetTopologySuite", NetTopologySuiteProfile.SelectType, NetTopologySuiteProfile.ValidateValue);
+        return options.AddRepresentationProfile("NetTopologySuite", NetTopologySuiteProfile.SelectType,
+            NetTopologySuiteProfile.ValidateValue, NetTopologySuiteProfile.DecodeWkb);
     }
 
     /// <summary>Exposes year and year-month fields as Chrononuensis values.</summary>

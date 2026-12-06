@@ -61,11 +61,11 @@ public sealed class ResourceReaderFactoryOptions
         => AddRepresentationProfile(name, selectType, null);
 
     internal ResourceReaderFactoryOptions AddRepresentationProfile(string name, Func<DataField, Type?> selectType,
-        Action<DataField, object>? validateValue)
+        Action<DataField, object>? validateValue, Func<DataField, byte[], object>? convertBinary = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(selectType);
-        var profile = new ReaderRepresentationProfile(name, selectType, validateValue);
+        var profile = new ReaderRepresentationProfile(name, selectType, validateValue, convertBinary);
         if (!_profiles.TryAdd(name, profile) && _profiles[name] != profile)
             throw new InvalidOperationException($"Representation profile '{name}' is already registered.");
         return this;
