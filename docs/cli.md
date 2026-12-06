@@ -34,7 +34,8 @@ The existing `packata infer` command remains available.
 | `sla check` | [Observed service commitments](#check-service-commitments) |
 | `quality plan` | [Plan quality rules]({{ '/cli-quality/#plan-and-execute-quality-rules' | relative_url }}) |
 | `quality run` | [Quality execution and OORS reports]({{ '/cli-quality/' | relative_url }}) |
-| `lineage export` | [OpenLineage](#export-declared-lineage) |
+| lineage export | [OpenLineage](#export-declared-lineage) |
+| `custom render` | [Project-defined rendering](#render-with-a-net-plugin) |
 | `dialect export` | [CSV dialect](#export-a-csv-dialect) |
 | `dialect infer` | [Infer CSV parsing settings](#infer-csv-parsing-settings) |
 | `connector list`, `connector show`, `connector install` | [Connectors]({{ '/cli-database/' | relative_url }}) |
@@ -49,7 +50,7 @@ Use `--help`, `-h` or `-?` for help. Root version switches are `--version` and `
 | data validate | 0 all applicable checks pass; 1 completed violations or invalid contract; 2 invocation error; 3 read/execution error; 4 incomplete/unsupported checks; 130 cancellation |
 | sla check | [0 pass, 1 violation or invalid contract, 2 invocation error, 3 contract or output I/O error, 4 incomplete, 130 cancellation](#check-service-commitments) |
 | data serve | 0 graceful shutdown; 2 startup/selection/invocation error; framework cancellation can return 130 |
-| validate, inspect, diff, schema export, dialect export, lineage export, data preview, data pull | 0 success; 1 invalid/unsupported document or operation; 2 invocation error; 3 I/O failure; 130 cancellation |
+| validate, inspect, diff, schema export, dialect export, lineage export, custom render, data preview, data pull | 0 success; 1 invalid/unsupported document or operation; 2 invocation error; 3 I/O failure; 130 cancellation |
 | contract satisfies | 0 gate passes; 1 Unsatisfied or default Unknown; 2 input/invocation/I/O/cancellation/analysis error or Unknown under error policy |
 | quality run | 0 pass or warning; 1 quality failure without errors; 2 command/contract/execution/report error, cancellation, no matches, or all skipped |
 | quality plan | 0 plan produced; 2 invocation, contract, selection, or plan output error |
@@ -62,7 +63,7 @@ Use `--help`, `-h` or `-?` for help. Root version switches are `--version` and `
 ## Shared options
 
 The CLI uses Spectre.Console.Cli. Commands are grouped under `contract`, `schema`,
-`data`, `sla`, `quality`, `dialect`, `lineage`, `connector`, and `config`. `infer` remains a compatibility
+`data`, `sla`, `quality`, `dialect`, `lineage`, `custom`, `connector`, and `config`. `infer` remains a compatibility
 entry point for `schema infer`. Schema export and generation require their explicit grouped commands.
 
 | Option | Meaning |
@@ -195,6 +196,39 @@ limited to 100,000 rows and 30 seconds.
 | 3 | The contract could not be read, or report output failed. |
 | 4 | The check is incomplete, including when some commitments could not be checked and others were violated. |
 | 130 | Cancelled. |
+
+<!-- cli:custom render -->
+## Render with a .NET plugin
+
+`packata custom render <SOURCE> --asset <ID> --renderer "<TypeName>, <AssemblyName>" --dialect <ID>`
+loads a local contract document and passes the selected canonical asset to a project-defined .NET renderer.
+
+| Option | Meaning |
+| --- | --- |
+| `--asset <ID>` | Exact name of the ODCS schema object or Data Package resource. Required. |
+| `--renderer <TYPE>` | Fully qualified type name and simple assembly name, separated by a comma. Required. |
+| `--dialect <ID>` | Dialect identifier supplied to the renderer. Required. |
+| `--input-format <FORMAT>` | `auto` (default), `odcs`, or `datapackage`. |
+| `-o`, `--output <PATH>` | Write to a new UTF-8 file. Omit to write to stdout. |
+
+Reference the `Packata.Core` package and implement `Packata.Core.Rendering.ICustomRenderer`
+in a public, concrete class with a public parameterless constructor. Its `Render` method receives
+the canonical `DataAsset`, including extension metadata such as ODCS custom properties, and
+`RenderOptions.Dialect`. The plugin can embed its own templates and returns the rendered text.
+
+Place the renderer DLL and its dependencies in `plugins/` next to the contract. Include the
+plugin's `.deps.json` if it uses runtime-specific dependencies. The CLI shares its
+`Packata.Core` assembly with the plugin. Run renderers you trust, as they execute with the CLI's
+permissions.
+
+```text
+packata custom render contracts/sensors.yaml --asset sensor_readings --renderer "DemoTs.Views.TimeSeriesView, DemoTs.Views" --dialect duckdb --output sensor-points.sql
+```
+
+This loads `contracts/plugins/DemoTs.Views.dll`. The output path is relative to the working
+directory, and existing files are protected.
+
+<!-- end-cli -->
 
 <!-- cli:lineage export -->
 ## Export declared lineage
