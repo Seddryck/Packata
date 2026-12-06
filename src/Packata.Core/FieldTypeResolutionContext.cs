@@ -353,8 +353,8 @@ internal sealed class FieldTypeResolutionContext
             Report("InvalidParameter", TypeMappingTarget.Source, "Spatial axis layout conflicts with the declared coordinate count.");
         if (spatial.Dimensions is not (null or 2 or 3 or 4))
             Report("InvalidParameter", TypeMappingTarget.Source, "Spatial dimensions must be 2, 3, or 4.");
-        if (spatial.Model == SpatialModel.Geometry && string.IsNullOrWhiteSpace(spatial.Crs))
-            Report("InvalidParameter", TypeMappingTarget.Source, "Planar geometry requires an explicit CRS.");
+        if (spatial.Model is SpatialModel.Geometry or SpatialModel.Geography && string.IsNullOrWhiteSpace(spatial.Crs))
+            Report("InvalidParameter", TypeMappingTarget.Source, "Geometry and geography require an explicit CRS.");
     }
 
     private void CheckSpatialContent(SpatialDescriptor spatial)

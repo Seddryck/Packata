@@ -15,6 +15,7 @@
     "orientation": { "const": "counterclockwise" },
     "epoch": { "type": "number" }
   },
+  "required": ["crs"],
   "additionalProperties": false,
   "allOf": [{
     "if": { "required": ["dimensions"], "properties": { "dimensions": { "enum": ["XYZ", "XYM"] } } },

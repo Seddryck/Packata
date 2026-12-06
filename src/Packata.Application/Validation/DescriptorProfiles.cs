@@ -202,22 +202,21 @@ public static class DescriptorProfiles
                 throw new SchemaProfileConflictException($"RFC-0048 conflicts with an existing logical type '{type}'.");
             types.Add(type);
         }
-        var encodingRule = JsonNode.Parse("""
+        var spatialRule = JsonNode.Parse("""
             {
               "if": { "required": ["logicalType"], "properties": { "logicalType": { "enum": ["geometry", "geography"] } } },
-              "then": { "properties": { "logicalTypeOptions": {} } }
+              "then": { "required": ["logicalTypeOptions"], "properties": { "logicalTypeOptions": {} } }
             }
             """) ?? throw new InvalidOperationException("The spatial rule must be an object.");
-        RequireNode(encodingRule, "then", "properties")["logicalTypeOptions"] = JsonNode.Parse(ReadResource("odcs-spatial-rfc0048-options.json"));
-        rules.Add(encodingRule);
+        var options = JsonNode.Parse(ReadResource("odcs-spatial-rfc0048-options.json"))!;
+        RequireNode(options, "properties", "crs")["pattern"] = SpatialRfc0048Mapper.CrsPattern;
+        RequireNode(spatialRule, "then", "properties")["logicalTypeOptions"] = options;
+        rules.Add(spatialRule);
         rules.Add(JsonNode.Parse("""
             {
               "if": { "required": ["logicalType"], "properties": { "logicalType": { "const": "geometry" } } },
               "then": {
-                "required": ["logicalTypeOptions"],
-                "properties": { "logicalTypeOptions": {
-                  "required": ["crs"], "properties": { "algorithm": false }
-                } }
+                "properties": { "logicalTypeOptions": { "properties": { "algorithm": false } } }
               }
             }
             """));

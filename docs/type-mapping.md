@@ -118,6 +118,12 @@ An omitted layout stays unspecified. To migrate numeric declarations, replace
 `2` with `XY` and `4` with `XYZM` when appropriate. For `3`, choose `XYZ` for
 elevation or `XYM` for a measure.
 
+Both `geometry` and `geography` require explicit `logicalTypeOptions.crs`, including
+native spatial columns. Use an authority code such as `EPSG:28992` or `OGC:CRS84`,
+an OGC CRS URN, or inline PROJJSON in a string. Replace legacy `srid:` and
+`projjson:` locators with one of those forms. Packata validates the declaration
+locally without resolving a CRS or assigning a default.
+
 | Canonical geometry/geography encoding | Default CLR type |
 | --- | --- |
 | `geojson` | owned `System.Text.Json.JsonElement` |

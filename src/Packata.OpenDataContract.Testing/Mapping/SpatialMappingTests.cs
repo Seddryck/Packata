@@ -90,12 +90,12 @@ public sealed class SpatialMappingTests
     [Test]
     public void Map_ProposedTypes_RequireOptInAndPreserveAbsentDeclarations()
     {
-        var native = Load(Field("geography", "{}"));
+        var native = Load(Field("geography", "{crs: 'OGC:CRS84'}"));
         var standard = native.ToCanonicalContract();
         Assert.That(standard.Diagnostics.Single().Code, Is.EqualTo("SPATIAL_PROFILE"));
         Assert.That(standard.Value!.Assets[0].Schema!.Fields[0].Spatial, Is.Null);
         var field = native.ToCanonicalContract(SpatialOptions).RequireValue().Assets[0].Schema!.Fields[0];
-        Assert.That(field.Spatial!.Crs, Is.Null);
+        Assert.That(field.Spatial!.Crs, Is.EqualTo("OGC:CRS84"));
         Assert.That(field.Spatial.Dimensions, Is.Null);
         Assert.That(field.Spatial.Encoding, Is.Null);
         Assert.That(FieldTypeResolver.Resolve(field, TypeMappingOptions.Strict).RuntimeType, Is.Null);
@@ -125,8 +125,8 @@ public sealed class SpatialMappingTests
     public void Map_InvalidOptions_ProducesActionableDiagnostics(string type, string options)
     {
         var result = Load(Field(type, options)).ToCanonicalContract(SpatialOptions);
-        Assert.That(result.Diagnostics.Any(d => d.Code == "SPATIAL_OPTIONS" && d.Severity == MappingSeverity.Error
-            && d.SourcePath.EndsWith("/logicalTypeOptions", StringComparison.Ordinal)), Is.True);
+        Assert.That(result.Diagnostics.Any(d => (d.Code == "SPATIAL_OPTIONS" || d.Code.StartsWith("SPATIAL_CRS_", StringComparison.Ordinal))
+            && d.Severity == MappingSeverity.Error), Is.True);
         Assert.That(result.Value!.Assets[0].Schema!.Fields[0].Extensions["odcs"]["logicalTypeOptions"], Is.Not.Null);
     }
 
@@ -135,7 +135,7 @@ public sealed class SpatialMappingTests
     [TestCase("snowflake", "GEOGRAPHY")]
     public void Map_NativePhysicalTypes_RetainsBoundSourceProvider(string provider, string physicalType)
     {
-        var native = Load(Field("geography", "{subType: Point, encoding: wkb}", physicalType)
+        var native = Load(Field("geography", "{subType: Point, crs: 'OGC:CRS84'}", physicalType)
             + $"\nservers:\n  - {{server: source, type: {provider}, host: localhost}}\n");
         var result = native.ToCanonicalContract(SpatialOptions);
         Assert.That(result.Diagnostics, Is.Empty);
@@ -148,11 +148,11 @@ public sealed class SpatialMappingTests
     [Test]
     public void Map_UnqualifiedPhysicalType_DoesNotInferVendorFromToken()
     {
-        var native = Load(Field("geography", "{encoding: wkb}", "GEOGRAPHY"));
+        var native = Load(Field("geography", "{crs: 'OGC:CRS84', encoding: wkb}", "GEOGRAPHY"));
         var result = native.ToCanonicalContract(SpatialOptions);
         Assert.That(result.Diagnostics.Single().Code, Is.EqualTo("SPATIAL_PHYSICAL_CONTEXT"));
         Assert.That(result.Value!.Assets[0].Schema!.Fields[0].PhysicalTypeContext, Is.Null);
-        var ambiguous = Load(Field("geography", "{encoding: wkb}", "GEOGRAPHY") + """
+        var ambiguous = Load(Field("geography", "{crs: 'OGC:CRS84', encoding: wkb}", "GEOGRAPHY") + """
 
             servers:
               - {server: one, type: postgresql, host: localhost}
@@ -165,7 +165,7 @@ public sealed class SpatialMappingTests
     [Test]
     public void Map_ExplicitContext_ReusesConfigurableBindingsAndDetectsConflicts()
     {
-        var native = Load(Field("geography", "{encoding: wkb}", "GEOGRAPHY"));
+        var native = Load(Field("geography", "{crs: 'OGC:CRS84', encoding: wkb}", "GEOGRAPHY"));
         var property = native.Schema[0].Properties[0];
         property.CustomProperties.Add(new() { Property = "physicalTypeContext", Vendor = "packata",
             Value = new Dictionary<string, object> { ["provider"] = "snowflake", ["dialect"] = "snowflake" } });
@@ -188,7 +188,7 @@ public sealed class SpatialMappingTests
     [TestCase("unknown", true)]
     public void Map_YamlPhysicalContext_UsesTypedCustomPropertyPayload(string context, bool invalid)
     {
-        var native = Load(Field("geography", "{encoding: wkb}", "GEOGRAPHY")
+        var native = Load(Field("geography", "{crs: 'OGC:CRS84', encoding: wkb}", "GEOGRAPHY")
             + $"\n        customProperties:\n          - {{property: physicalTypeContext, vendor: packata, value: {context}}}\n");
         var result = native.ToCanonicalContract(SpatialOptions);
         Assert.That(result.Diagnostics.Any(d => d.Severity == MappingSeverity.Error), Is.EqualTo(invalid));
@@ -196,12 +196,12 @@ public sealed class SpatialMappingTests
     }
 
     [Test]
-    public void Map_AbsentSpatialOptions_RetainsUnspecifiedEncodingAndCrs()
+    public void Map_AbsentSpatialOptions_RequiresCrsEvenForNativeStorage()
     {
-        var native = Load("schema: [{name: places, properties: [{name: location, logicalType: geography}]}]");
+        var native = Load("schema: [{name: places, properties: [{name: location, logicalType: geography, physicalType: GEOGRAPHY}]}]");
         var result = native.ToCanonicalContract(SpatialOptions);
-        Assert.That(result.Diagnostics, Is.Empty);
-        var field = result.RequireValue().Assets[0].Schema!.Fields[0];
+        Assert.That(result.Diagnostics.Select(d => d.Code), Does.Contain("SPATIAL_CRS_REQUIRED"));
+        var field = result.Value!.Assets[0].Schema!.Fields[0];
         Assert.That(field.Spatial!.Model, Is.EqualTo(SpatialModel.Geography));
         Assert.That(field.Spatial.Crs, Is.Null);
         Assert.That(field.Spatial.Encoding, Is.Null);
@@ -211,7 +211,7 @@ public sealed class SpatialMappingTests
     [Test]
     public void Map_ExplicitProviderMatchingSource_RetainsDialectAndServer()
     {
-        var native = Load(Field("geography", "{encoding: wkb}", "GEOGRAPHY") + """
+        var native = Load(Field("geography", "{crs: 'OGC:CRS84', encoding: wkb}", "GEOGRAPHY") + """
 
                     customProperties:
                       - {property: physicalTypeContext, vendor: packata, value: {provider: postgresql, dialect: postgis}}

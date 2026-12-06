@@ -17,7 +17,7 @@ public sealed class UnitsProfileValidationTests
         { Odcs = new() { EnableSpatialRfc0048 = spatial, EnableUcumUnits = units } };
         foreach (var (usesSpatial, usesUnits) in new[] { (false, false), (true, false), (false, true), (true, true) })
         {
-            var fields = usesSpatial ? """{"name":"place","logicalType":"geography"},""" : "";
+            var fields = usesSpatial ? """{"name":"place","logicalType":"geography","logicalTypeOptions":{"crs":"OGC:CRS84"}},""" : "";
             fields += usesUnits ? """{"name":"reading","logicalType":"number","unit":"kW.h"}""" : """{"name":"reading","logicalType":"number"}""";
             var report = Validate(Document(fields), options);
             Assert.That(report.Valid, Is.EqualTo((spatial || !usesSpatial) && (units || !usesUnits)),
