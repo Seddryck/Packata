@@ -16,16 +16,27 @@ public enum ContractConstraintOptions
 
 public sealed record ContractProvisioningOptions(
     ContractConstraintOptions Constraints = ContractConstraintOptions.All,
-    bool Descriptions = true);
+    bool Descriptions = true)
+{
+    public RelationalPartitionPolicy? PartitionPolicy { get; init; }
+}
 
 public sealed record ProvisioningDiagnostic(
     string Code,
     string AssetId,
-    string Message);
+    string Message)
+{
+    public string? SourcePath { get; init; }
+}
 
 public sealed record SchemaProvisioningPlan(
     string Script,
-    IReadOnlyList<ProvisioningDiagnostic> Diagnostics);
+    IReadOnlyList<ProvisioningDiagnostic> Diagnostics)
+{
+    public IReadOnlyList<ProvisioningSqlCommand>? Commands { get; init; }
+}
+
+public sealed record ProvisioningSqlCommand(string CommandText, string Operation, string? ObjectName, bool IsProceduralBlock);
 
 public interface IDataContractProvisioner
 {

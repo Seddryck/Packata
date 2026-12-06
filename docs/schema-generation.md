@@ -157,6 +157,46 @@ A field-level `primaryKey: true` already represented by the schema primary key i
 The Required constraint option controls native NOT NULL generation from field nullability. Source property presence is independent: a required property may allow null, and an optional property may forbid null when present. Primary-key columns remain NOT NULL as required by the database.
 
 
+### Relational partition policies
+
+Use `--partition-policy` with `schema generate --target ddl` and an explicit dialect. The JSON file supplies the physical layout for one canonical asset. ODCS declarations identify candidate keys, and supplied positions constrain the policy order. The policy supplies any missing positions by listing the complete ordered key set. Use logical field names in `keys`. Packata resolves physical names from the contract after checking the declarations.
+
+```sh
+packata schema generate sales.odcs.yaml --target ddl --dialect postgresql --asset sales --partition-policy ranges.json
+```
+
+```json
+{
+  "version": 1,
+  "asset": "sales",
+  "engine": "postgresql",
+  "serverMajorVersion": 17,
+  "strategy": "range",
+  "schema": "reporting",
+  "keys": ["sale_day"],
+  "partitions": [
+    {
+      "name": "sales_2026",
+      "schema": "reporting",
+      "kind": "range",
+      "lower": [{"type": "date", "value": "2026-01-01"}],
+      "upper": [{"type": "date", "value": "2027-01-01"}]
+    },
+    {"name": "sales_other", "schema": "reporting", "kind": "default"}
+  ]
+}
+```
+
+| Engine | Version | Strategy | Key types and bounds |
+| --- | --- | --- | --- |
+| PostgreSQL | 17 | Range | Signed integer and DATE columns, including composite keys. Lower bounds are inclusive and upper bounds are exclusive. |
+
+A bound component uses an invariant signed `integer` string, an ISO `date` string, or a `minimum` or `maximum` marker. The optional default partition can route out-of-range values and NULL keys when column constraints allow them. Parent and child schemas must be explicit. The policy schema must agree with any schema resolved from the endpoint.
+
+Policy v1 accepts only the qualified combination above. It uses direct columns and typed bounds. ODCS custom properties, lakehouse exporter profiles, and Data Package paths have no effect on relational layout. Data Package descriptors can opt in with the same external policy for a tabular resource. Omitting the policy generates ordinary tables.
+
+Use `"dropIfExists": true` only with a single selected asset to replace its entire table and attached partitions. This deletes the previous table's data. Optional `supportObjects` list qualified `sequence` objects with `external` or `shared` ownership. A typed table default must already reference each listed sequence. The PostgreSQL provider validates keys and foreign-key dependencies and plans create and drop commands. Invalid policies produce diagnostics and withhold the SQL.
+
 ## Arrow IPC schema documents
 
 `packata schema export sales.odcs.yaml --asset orders --output-format arrow-ipc -o orders.schema.ipc`

@@ -4,9 +4,9 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Packata.Core\Packata.Core.csproj" />
-    <PackageReference Include="DubUrl" Version="0.81.0" />
+    <PackageReference Include="DubUrl" Version="0.85.0" />
     <PackageReference Include="DubUrl.Application" Version="0.55.1" />
     <PackageReference Include="DubUrl.Authentication.SqlServer" Version="0.75.0" />
-    <PackageReference Include="DubUrl.Schema.Documents" Version="0.104.0" />
+    <PackageReference Include="DubUrl.Schema.Documents" Version="0.115.0" />
   </ItemGroup>
 </Project>

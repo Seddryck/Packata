@@ -63,6 +63,34 @@ public class DdlCommandTests
         Assert.That(missing.Output, Is.Empty);
     }
 
+    [Test]
+    public async Task Partition_policy_is_explicit_and_failures_leave_no_output()
+    {
+        using var workspace = new CliWorkspace();
+        var source = workspace.Write("contract.yaml", Descriptor);
+        var policy = workspace.Write("range.json", """
+            {
+              "version": 1, "asset": "orders", "engine": "postgresql", "serverMajorVersion": 17,
+              "strategy": "range", "keys": ["id"], "schema": "reporting",
+              "partitions": [
+                {"name":"older", "schema":"reporting", "kind":"range",
+                 "lower":[{"type":"minimum"}], "upper":[{"type":"integer","value":"100"}]},
+                {"name":"later", "schema":"reporting", "kind":"default"}
+              ]
+            }
+            """);
+        var good = await CliWorkspace.Run("schema", "generate", source, "--target", "ddl",
+            "--dialect", "postgresql", "--partition-policy", policy);
+        Assert.That(good.ExitCode, Is.Zero, good.Error);
+        Assert.That(good.Output, Does.Contain("PARTITION BY RANGE").And.Contain("PARTITION OF"));
+
+        var bad = await CliWorkspace.Run("schema", "generate", source, "--target", "ddl",
+            "--dialect", "sqlite", "--partition-policy", policy);
+        Assert.That(bad.ExitCode, Is.Not.Zero);
+        Assert.That(bad.Error, Does.Contain("PROV009").And.Contain("$.partitionPolicy.engine"));
+        Assert.That(bad.Output, Is.Empty);
+    }
+
     private const string Descriptor = """
         resources:
           - name: orders

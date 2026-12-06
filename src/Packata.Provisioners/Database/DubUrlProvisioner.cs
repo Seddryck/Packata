@@ -83,6 +83,15 @@ public class DubUrlProvisioner : IDataContractProvisioner
     public void DeploySchema(SchemaProvisioningPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
+        if (BlocksDeployment(plan)) return;
+        if (plan.Commands is { } commands)
+        {
+            var providerCommands = commands.Select(command => new SchemaSqlCommand(command.CommandText,
+                Enum.Parse<SchemaSqlOperation>(command.Operation), command.ObjectName, command.IsProceduralBlock)).ToArray();
+            ScriptDeployer.DeploySchema(ConnectionUrl, providerCommands);
+            return;
+        }
+
         ScriptDeployer.DeploySchema(ConnectionUrl, plan.Script);
     }
 
@@ -133,10 +142,16 @@ public class DubUrlProvisioner : IDataContractProvisioner
         RequireOperation(DatabaseOperation.SchemaDeployment);
         if (ReaderFactory is null)
             throw new InvalidOperationException("A canonical endpoint reader factory is required to load data.");
-        var diagnostics = new List<ProvisioningDiagnostic>(DeploySchema(contract, options));
+        var plan = PlanSchema(contract, options);
+        if (BlocksDeployment(plan)) return plan.Diagnostics;
+        DeploySchema(plan);
+        var diagnostics = new List<ProvisioningDiagnostic>(plan.Diagnostics);
         diagnostics.AddRange(await LoadDataAsync(contract, cancellationToken).ConfigureAwait(false));
         return diagnostics;
     }
+
+    private static bool BlocksDeployment(SchemaProvisioningPlan plan)
+        => plan.Script.Length == 0 && plan.Diagnostics.Any(item => item.Code is "PROV002" or "PROV003" or "PROV008" or "PROV009");
 
     protected internal ITableBuilder Map(DataAsset asset, DatabaseObjectName tableName, DataContract contract,
         IReadOnlyDictionary<DataAsset, DatabaseObjectName> identities, ContractProvisioningOptions options,

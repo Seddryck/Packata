@@ -18,6 +18,7 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
         => RelationalDdlCapabilities.For(Dialect).Validate(Dialect, assets, options ?? new());
     private sealed record ColumnMappingContext(DataAsset Asset, ContractProvisioningOptions Options,
         bool HasPrimaryKey, bool PrimaryKeyIsValid, IReadOnlyCollection<string> PrimaryKeyColumns,
+        IReadOnlySet<string>? PartitionFields,
         ICollection<ProvisioningDiagnostic> Diagnostics);
 
     private sealed record TableConstraintMappingContext(DataAsset Asset, DataContract Contract,
@@ -30,22 +31,65 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
     {
         ArgumentNullException.ThrowIfNull(contract);
         cancellationToken.ThrowIfCancellationRequested();
+        options ??= new();
+        if (options.PartitionPolicy is not { } policy)
+            return PlanCore(contract, options, assetId, cancellationToken, referencedAssets);
+
+        try
+        {
+            var qualified = RelationalPartitionPlanning.Qualify(Dialect, policy);
+            var creation = policy.DropIfExists ? SchemaCreationOptions.DropIfExists : SchemaCreationOptions.None;
+            var planner = new RelationalSchemaPlanner(qualified, new(qualified, creation), DbTypeMapper);
+            return planner.PlanCore(contract, options, assetId, cancellationToken, referencedAssets);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or InvalidOperationException)
+        {
+            return new(string.Empty,
+            [
+                new("PROV009", policy.Asset ?? "*", error.Message)
+                {
+                    SourcePath = (error as RelationalPartitionException)?.SourcePath ?? RelationalPartitionPlanning.Path
+                }
+            ]);
+        }
+    }
+
+    private SchemaProvisioningPlan PlanCore(DataContract contract, ContractProvisioningOptions options,
+        string? assetId, CancellationToken cancellationToken, IReadOnlyList<DataAsset>? referencedAssets)
+    {
         var assets = assetId is null ? contract.Assets : contract.Assets.Where(a => a.Id == assetId).ToArray();
         if (assetId is not null && assets.Count != 1) throw new ArgumentException("Select an unambiguous eligible asset ID.");
-        options ??= new();
         var diagnostics = new List<ProvisioningDiagnostic>();
         diagnostics.AddRange(ValidateCapabilities(assets, options));
         if (diagnostics.Any(d => d.Code == "PROV009")) return new(string.Empty, diagnostics);
         ReportCommentSupport(contract, options, diagnostics);
         var metadata = contract with { Assets = [.. assets, .. referencedAssets ?? []] };
         var identities = ResolveIdentities(metadata, metadata.Assets, diagnostics, cancellationToken);
-        var outputTables = assets.Where(identities.ContainsKey)
-            .Select(asset => Map(asset, identities[asset], metadata, identities, options, diagnostics).Build()).ToArray();
-        if (diagnostics.Any(d => d.Code == "PROV009")) return new(string.Empty, diagnostics);
+        var partition = options.PartitionPolicy is { } policy
+            ? RelationalPartitionPlanning.Resolve(policy, assets, identities) : null;
+        if (partition is not null)
+            identities[partition.Asset] = partition.Parent;
+        var outputTables = assets.Where(identities.ContainsKey).Select(asset =>
+            Map(asset, identities[asset], metadata, identities, options, diagnostics,
+                partition?.Asset == asset ? partition : null).Build()).ToArray();
+        if (diagnostics.Any(d => d.Code == "PROV009"
+            || (partition is not null && d.Code is "PROV002" or "PROV003" or "PROV008")))
+            return new(string.Empty, diagnostics);
         var selected = outputTables.Select(t => t.Identity.Key).ToHashSet(StringComparer.Ordinal);
-        var referenceTables = ReferenceTables(referencedAssets ?? [], identities, new HashSet<string>(selected, StringComparer.Ordinal), diagnostics);
+        var referenceTables = ReferenceTables(referencedAssets ?? [], metadata, identities, selected, options, diagnostics);
+        if (partition is not null && diagnostics.Any(d => d.Code is "PROV002" or "PROV003" or "PROV008" or "PROV009"))
+            return new(string.Empty, diagnostics);
         var schema = new Schema(outputTables, [], [], referenceTables);
         cancellationToken.ThrowIfCancellationRequested();
+        if (partition is not null)
+        {
+            var commands = ScriptRenderer.Plan(schema).Select(command =>
+                new ProvisioningSqlCommand(command.CommandText, command.Operation.ToString(), command.ObjectName, command.IsProceduralBlock)).ToArray();
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(string.Join(Environment.NewLine, commands.Select(command => command.CommandText.TrimEnd())), diagnostics.ToArray())
+            { Commands = Array.AsReadOnly(commands) };
+        }
+
         string script;
         try { script = ScriptRenderer.Render(schema); }
         catch (Exception error) when (error is NotSupportedException or ArgumentException)
@@ -57,14 +101,26 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
         return new(script, diagnostics.ToArray());
     }
 
-    private Table[] ReferenceTables(IReadOnlyList<DataAsset> assets,
+    private Table[] ReferenceTables(IReadOnlyList<DataAsset> assets, DataContract metadata,
         IReadOnlyDictionary<DataAsset, DatabaseObjectName> identities, HashSet<string> selected,
-        ICollection<ProvisioningDiagnostic> diagnostics)
+        ContractProvisioningOptions options, ICollection<ProvisioningDiagnostic> diagnostics)
     {
         var tables = new List<Table>();
         foreach (var asset in assets)
         {
             if (!identities.TryGetValue(asset, out var identity) || !selected.Add(identity.Key)) continue;
+            // A partition provider also verifies the target constraint in referenced table metadata.
+            if (options.PartitionPolicy is not null)
+            {
+                var keysOnly = options with
+                {
+                    Constraints = ContractConstraintOptions.PrimaryKey | ContractConstraintOptions.Unique,
+                    Descriptions = false
+                };
+                tables.Add(Map(asset, identity, metadata, identities, keysOnly, diagnostics).Build());
+                continue;
+            }
+
             // DubUrl validates key types at both endpoints; external tables are never rendered.
             tables.Add(new TableBuilder().WithIdentity(identity).WithColumns(columns =>
             {
@@ -105,7 +161,7 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
 
     internal ITableBuilder Map(DataAsset asset, DatabaseObjectName tableName, DataContract contract,
         IReadOnlyDictionary<DataAsset, DatabaseObjectName> identities, ContractProvisioningOptions options,
-        ICollection<ProvisioningDiagnostic> diagnostics)
+        ICollection<ProvisioningDiagnostic> diagnostics, ResolvedPartitionPolicy? partition = null)
     {
         var schema = asset.Schema ?? throw new InvalidOperationException($"Asset '{asset.Id}' requires a schema.");
         var hasPrimaryKey = options.Constraints.HasFlag(ContractConstraintOptions.PrimaryKey)
@@ -118,12 +174,14 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
             diagnostics.Add(new("PROV002", asset.Id, primaryKeyError!));
 
         var columnContext = new ColumnMappingContext(asset, options, hasPrimaryKey,
-            primaryKeyIsValid, primaryKeyColumns, diagnostics);
+            primaryKeyIsValid, primaryKeyColumns, partition?.Fields, diagnostics);
         var constraintContext = new TableConstraintMappingContext(asset, contract, identities, options,
             hasPrimaryKey, primaryKeyIsValid, primaryKeyColumns);
         var table = new TableBuilder().WithIdentity(tableName)
             .WithColumns(columns => AddColumns(columns, columnContext))
             .WithConstraints(constraints => AddTableConstraints(constraints, constraintContext, diagnostics));
+        if (partition is not null)
+            table.WithPartitioning(partition.Layout);
         return options.Descriptions && ScriptRenderer.SupportsComments
             ? table.WithDescription(asset.Description)
             : table;
@@ -138,7 +196,11 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
 
     private IColumnBuilder MapColumn(ColumnBuilder column, DataField field, ColumnMappingContext context)
     {
-        var constraints = MapStorageColumn(column, context.Asset, field, context.Diagnostics);
+        var partitionType = context.PartitionFields?.Contains(field.Name) == true
+            ? RelationalPartitionPlanning.QualifiedKeyType(field) : null;
+        var constraints = partitionType is { } builtIn
+            ? column.WithName(field.PhysicalName ?? field.Name).WithType(builtIn)
+            : MapStorageColumn(column, context.Asset, field, context.Diagnostics);
         ApplyColumnConstraints(constraints, field, context.Options, context.HasPrimaryKey,
             context.PrimaryKeyIsValid, context.PrimaryKeyColumns);
         if (context.Options.Descriptions && ScriptRenderer.SupportsComments)
@@ -376,6 +438,16 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
     {
         if (context.HasPrimaryKey && context.PrimaryKeyIsValid)
             constraints.AddPrimaryKey(primaryKey => primaryKey.WithColumnNames(context.PrimaryKeyColumns));
+        if (context.Options.PartitionPolicy is not null && context.Options.Constraints.HasFlag(ContractConstraintOptions.Unique))
+        {
+            foreach (var key in context.Asset.Schema!.UniqueKeys)
+            {
+                if (TryColumns(context.Asset.Schema, key, out var columns, out var error))
+                    constraints.AddUnique(unique => unique.WithColumnNames(columns));
+                else
+                    diagnostics.Add(new("PROV002", context.Asset.Id, error!));
+            }
+        }
         if (context.Options.Constraints.HasFlag(ContractConstraintOptions.ForeignKeys))
             AddForeignKeys(constraints, context, diagnostics);
         return constraints;
