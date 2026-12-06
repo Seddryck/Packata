@@ -5,10 +5,11 @@ using DubUrl.Querying.Dialects;
 using DubUrl.Schema;
 using Packata.Core.Contracts;
 using Packata.Core.Provisioning;
+using RelationalPartitionLayout = DubUrl.Schema.PartitionLayout;
 
 namespace Packata.Provisioners.Database;
 
-internal sealed record ResolvedPartitionPolicy(DataAsset Asset, DatabaseObjectName Parent, PartitionLayout Layout,
+internal sealed record ResolvedPartitionPolicy(DataAsset Asset, DatabaseObjectName Parent, RelationalPartitionLayout Layout,
     IReadOnlySet<string> Fields);
 
 internal static class RelationalPartitionPlanning
@@ -64,7 +65,7 @@ internal static class RelationalPartitionPlanning
     private static bool IsTabularResource(DataAsset asset)
         => asset.Kind is AssetKind.File or AssetKind.Unknown && asset.Extensions.TryGetNamespace("datapackage", out _);
 
-    private static PartitionLayout BuildLayout(RelationalPartitionPolicy policy, IReadOnlyList<DataField> fields)
+    private static RelationalPartitionLayout BuildLayout(RelationalPartitionPolicy policy, IReadOnlyList<DataField> fields)
     {
         if (policy.Partitions is not { Count: > 0 })
             throw Invalid("partitions", "Declare at least one named partition.");
