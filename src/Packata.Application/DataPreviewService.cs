@@ -28,6 +28,41 @@ public sealed class DataPreviewService(IDataEndpointReaderFactory readers)
     /// <summary>Resolves a binding without acquiring credentials, connectors or resource data.</summary>
     public static DataEndpointReadRequest SelectRequest(DataContract contract, DataAsset asset, int? bindingIndex = null)
     {
+        var transforms = asset.Lineage.Where(lineage => FieldLineage.GetExpressifExpression(lineage.Logic) is not null).ToArray();
+        if (transforms.Length == 0) return SelectBinding(contract, asset, bindingIndex);
+
+        var source = ResolveProjectionSource(contract, asset, transforms);
+        return SelectBinding(contract, source, bindingIndex) with
+        {
+            Schema = asset.Schema,
+            DerivedCsv = new(asset, source.Schema!)
+        };
+    }
+
+    private static DataAsset ResolveProjectionSource(DataContract contract, DataAsset asset, FieldLineage[] transforms)
+    {
+        var first = transforms[0];
+        var matches = first.Sources is [{ AssetId: { } sourceId }]
+            ? contract.Assets.Where(candidate => candidate.Id == sourceId).ToArray() : [];
+        if (matches is not [{ Schema: not null } source] || source.Id == asset.Id
+            || source.Lineage.Any(lineage => FieldLineage.GetExpressifExpression(lineage.Logic) is not null))
+            throw InvalidProjectionSource(asset, first);
+
+        foreach (var transform in transforms)
+        {
+            if (transform.Sources is not [{ AssetId: { } transformSourceId }] || transformSourceId != source.Id)
+                throw InvalidProjectionSource(asset, transform);
+        }
+
+        return source;
+    }
+
+    private static DataPreviewSelectionException InvalidProjectionSource(DataAsset asset, FieldLineage transform) =>
+        new(DataPreviewSelectionFailure.Binding,
+            $"Asset '{asset.Id}', property '{string.Join(".", transform.TargetPath)}': Expressif transformations must reference the same single physical source asset with a schema.");
+
+    private static DataEndpointReadRequest SelectBinding(DataContract contract, DataAsset asset, int? bindingIndex)
+    {
         if (bindingIndex is null && asset.EndpointBindings.Count != 1)
         {
             throw new DataPreviewSelectionException(DataPreviewSelectionFailure.Binding,

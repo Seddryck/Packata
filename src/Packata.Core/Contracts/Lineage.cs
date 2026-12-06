@@ -11,7 +11,17 @@ public sealed record FieldLineage(
     IReadOnlyList<LineageSource> Sources,
     string? Logic = null,
     string? Description = null,
-    bool IsIdentity = false);
+    bool IsIdentity = false)
+{
+    /// <summary>Returns the row expression when the transformation explicitly opts in to Expressif.</summary>
+    public static string? GetExpressifExpression(string? logic)
+    {
+        const string prefix = "expressif::";
+        var trimmed = logic?.Trim();
+        return trimmed?.StartsWith(prefix, StringComparison.Ordinal) == true
+            ? trimmed[prefix.Length..].Trim() : null;
+    }
+}
 
 /// <summary>A declared input dataset with optional resolved column dependencies.</summary>
 /// <param name="Reference">Original source reference from the contract.</param>

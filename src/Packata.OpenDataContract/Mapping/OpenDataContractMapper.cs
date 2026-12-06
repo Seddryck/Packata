@@ -93,7 +93,9 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
     private DataEndpoint[] MapEndpoints(DataContract document, LocalFilesServer? directory, ICollection<MappingDiagnostic> diagnostics)
     {
         if (directory is null) return document.Servers.Select(MapEndpoint).ToArray();
-        foreach (var schema in document.Schema.Where(schema => string.IsNullOrWhiteSpace(schema.PhysicalName)))
+        foreach (var schema in document.Schema.Where(schema => string.IsNullOrWhiteSpace(schema.PhysicalName)
+            && !schema.Properties.Any(property => property.SemanticType != "measure"
+                && FieldLineage.GetExpressifExpression(property.TransformLogic) is not null)))
         {
             diagnostics.Add(new("ODCS006", MappingSeverity.Error, $"schema/{schema.Name}/physicalName",
                 "A local directory server requires an explicit physicalName for each schema object."));

@@ -4,18 +4,21 @@ using Packata.Core.Contracts;
 
 namespace Packata.ResourceReaders;
 
-internal sealed class NamedSchemaDataReader(IDataReader inner, DataSchema schema) : IDataReader
+internal sealed class NamedSchemaDataReader(IDataReader inner, IReadOnlyList<NamedSchemaDataReader.Column> columns,
+    bool allowMissing = false) : IDataReader
 {
-    private readonly string[] _names = schema.Fields.Select(field => field.Name).ToArray();
-    private readonly Type[] _types = schema.Fields
-        .Select(field => new RuntimeTypeMapper().Resolve(field, TypeMappingOptions.LegacyCompatibility).RuntimeType!).ToArray();
+    internal sealed record Column(string Name, string SourceName, Type RuntimeType, int? SourceOrdinal = null);
+
+    internal NamedSchemaDataReader(IDataReader inner, DataSchema schema)
+        : this(inner, schema.Fields.Select(field => new Column(field.Name, field.Name,
+            new RuntimeTypeMapper().Resolve(field, TypeMappingOptions.LegacyCompatibility).RuntimeType!)).ToArray(), allowMissing: true) { }
 
     public object this[int i] => GetValue(i);
     public object this[string name] => GetValue(GetOrdinal(name));
     public int Depth => inner.Depth;
     public bool IsClosed => inner.IsClosed;
     public int RecordsAffected => inner.RecordsAffected;
-    public int FieldCount => _names.Length;
+    public int FieldCount => columns.Count;
     public void Close() => inner.Close();
     public DataTable? GetSchemaTable() => null;
     public bool NextResult() => inner.NextResult();
@@ -29,27 +32,28 @@ internal sealed class NamedSchemaDataReader(IDataReader inner, DataSchema schema
     public long GetChars(int i, long fieldOffset, char[]? buffer, int bufferOffset, int length) =>
         Copy(GetString(i).ToCharArray(), fieldOffset, buffer, bufferOffset, length);
     public IDataReader GetData(int i) => throw new NotSupportedException();
-    public string GetDataTypeName(int i) => _types[i].Name;
+    public string GetDataTypeName(int i) => GetFieldType(i).Name;
     public DateTime GetDateTime(int i) => Convert.ToDateTime(GetValue(i));
     public decimal GetDecimal(int i) => Convert.ToDecimal(GetValue(i));
     public double GetDouble(int i) => Convert.ToDouble(GetValue(i));
-    public Type GetFieldType(int i) => _types[i];
+    public Type GetFieldType(int i) => columns[i].RuntimeType;
     public float GetFloat(int i) => Convert.ToSingle(GetValue(i));
     public Guid GetGuid(int i) => GetValue(i) is Guid value ? value : Guid.Parse(GetString(i));
     public short GetInt16(int i) => Convert.ToInt16(GetValue(i));
     public int GetInt32(int i) => Convert.ToInt32(GetValue(i));
     public long GetInt64(int i) => Convert.ToInt64(GetValue(i));
-    public string GetName(int i) => _names[i];
+    public string GetName(int i) => columns[i].Name;
     public int GetOrdinal(string name)
     {
-        var index = Array.IndexOf(_names, name);
-        return index >= 0 ? index : throw new IndexOutOfRangeException($"Field '{name}' not found.");
+        for (var index = 0; index < columns.Count; index++)
+            if (columns[index].Name == name) return index;
+        throw new IndexOutOfRangeException($"Field '{name}' not found.");
     }
     public string GetString(int i) => Convert.ToString(GetValue(i))!;
     public object GetValue(int i)
     {
-        try { return inner.GetValue(inner.GetOrdinal(_names[i])); }
-        catch (Exception exception) when (exception is ArgumentException or IndexOutOfRangeException)
+        try { return inner.GetValue(columns[i].SourceOrdinal ?? inner.GetOrdinal(columns[i].SourceName)); }
+        catch (Exception exception) when (allowMissing && exception is ArgumentException or IndexOutOfRangeException)
         { return DBNull.Value; }
     }
     public int GetValues(object[] values)

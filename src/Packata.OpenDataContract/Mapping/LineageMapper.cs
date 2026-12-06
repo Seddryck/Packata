@@ -47,7 +47,8 @@ internal static partial class LineageMapper
             schemas.Where(schema => schema.Name == reference || schema.PhysicalName == reference).ToArray()).ToArray();
         var fields = references.Select(_ => new List<string>()).ToArray();
         var resolved = TryResolve(property.TransformLogic, matches, fields, out var identity);
-        if (!resolved)
+        if (!resolved && (FieldLineage.GetExpressifExpression(property.TransformLogic) is null
+            || matches.Length != 1 || matches[0].Length != 1))
         {
             diagnostics.Add(new("ODCS009", MappingSeverity.Warning, diagnosticPath,
                 "Transformation columns could not be resolved unambiguously. The declared sources and transformation metadata were retained."));

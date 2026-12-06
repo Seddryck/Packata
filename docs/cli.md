@@ -958,6 +958,26 @@ all output formats apply equally to ZIP and TAR previews. TAR containers materia
 entries under the default storage limits and retain them until preview finishes;
 streams and temporary storage are released after success, failure or cancellation.
 
+For an ODCS CSV projection, set `transformSourceObjects` to the same single
+source asset on every computed property and prefix each executable
+`transformLogic` with `expressif::`. The source supplies the paths and CSV
+settings. The derived asset declares the output columns in order, and any
+property without an executable expression selects a source column by name.
+An expression can reference source columns omitted from the output.
+
+```yaml
+- name: Timestamp
+  logicalType: timestamp
+  transformSourceObjects: [sensor_readings]
+  transformLogic: >-
+    expressif::
+    .sample_date | text-to-datetime("yyyy-MM-dd") | set-time(.sample_time)
+```
+
+Computed timestamps use `DateTime` unless the property explicitly declares
+`timezone: true`, which uses `DateTimeOffset`. Untagged transformation logic
+is lineage metadata.
+
 HTTP and archive streams that cannot seek are staged to disk for Excel/Parquet using
 the same adapter as schema inference. `--staging-maximum-bytes` bounds each staged data
 file; CSV remains streaming. `CLI132` identifies a staging-limit failure and no output

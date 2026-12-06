@@ -9,6 +9,7 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     private readonly IDataReader _inner;
     private readonly IDisposable[] _owned;
     private readonly ReaderBindingPlan? _plan;
+    private readonly IReadOnlyDictionary<string, int>? _sourceOrdinals;
     private Dictionary<int, object>? _converted;
     private bool _disposed;
 
@@ -16,11 +17,13 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
         : this(inner, owned, null)
     { }
 
-    internal OwnedDataReader(IDataReader inner, IDisposable[] owned, ReaderBindingPlan? plan)
+    internal OwnedDataReader(IDataReader inner, IDisposable[] owned, ReaderBindingPlan? plan,
+        IReadOnlyDictionary<string, int>? sourceOrdinals = null)
     {
         _inner = inner;
         _owned = owned;
         _plan = plan;
+        _sourceOrdinals = sourceOrdinals;
     }
 
     public IReadOnlyList<string>? OriginalColumnNames
@@ -190,7 +193,12 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     }
 
     private ReaderBindingPlan.ResolvedField? Bound(int ordinal)
-        => _plan is not null && _plan.TryGetField(ordinal, out var field) ? field : null;
+    {
+        if (_plan?.HasBindings != true) return null;
+        if (_sourceOrdinals is not null && !_sourceOrdinals.TryGetValue(_inner.GetName(ordinal), out ordinal))
+            return null;
+        return _plan.TryGetField(ordinal, out var field) ? field : null;
+    }
 
     private bool MatchesMissingMarker(int ordinal, ReaderBindingPlan.ResolvedField field)
         => field.Request.MissingValues.Count > 0

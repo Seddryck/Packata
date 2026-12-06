@@ -30,6 +30,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Expressif" Version="2.93.1" />
     <PackageReference Include="PocketCsvReader" Version="2.106.0" />
     <PackageReference Include="PocketCsvReader.Indexing" Version="2.105.0" />
     <PackageReference Include="PocketCsvReader.Json" Version="2.105.0" />
