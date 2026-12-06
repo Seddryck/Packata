@@ -8,6 +8,7 @@ namespace Packata.ResourceReaders;
 internal sealed class ReaderBindingPlan(IDataEndpointReaderProvider reader)
 {
     private readonly Dictionary<int, ResolvedField> _fields = [];
+    private readonly List<ReaderRepresentationRequest> _binaryFields = [];
     internal IReadOnlyDictionary<int, ReaderFieldBinding> NativeBindings =>
         _fields.Count == 0 ? ReadOnlyDictionary<int, ReaderFieldBinding>.Empty
             : new ReadOnlyDictionary<int, ReaderFieldBinding>(_fields.ToDictionary(entry => entry.Key, entry => entry.Value.Binding));
@@ -33,22 +34,49 @@ internal sealed class ReaderBindingPlan(IDataEndpointReaderProvider reader)
         });
         for (var ordinal = 0; ordinal < schema.Fields.Count; ordinal++)
         {
-            if (CreateRequest(reader, schema, schema.Fields[ordinal], profiles, converters) is { } request)
-                plan._fields.Add(ordinal, Resolve(reader.BindingKey, request, providers.Value, converters));
+            if (CreateRequest(reader, schema, schema.Fields[ordinal], profiles, converters) is not { } request)
+                continue;
+            var binding = Resolve(reader.BindingKey, request, converters, candidate =>
+                FindNative(reader.BindingKey, candidate, providers.Value));
+            if (binding is not null) plan._fields.Add(ordinal, binding);
+            else if (request.IsWkb) plan._binaryFields.Add(request);
+            else throw NoBinding(reader.BindingKey, request);
         }
 
         return plan;
     }
+
+    internal void BindBinaryFields(IDataRecord row, IReadOnlyList<ReaderValueConverter> converters)
+    {
+        foreach (var request in _binaryFields)
+        {
+            var ordinal = row.GetOrdinal(request.Field.PhysicalName ?? request.Field.Name);
+            var physicalType = row.GetFieldType(ordinal);
+            var binding = Resolve(reader.BindingKey, request, converters,
+                candidate => FindBinary(candidate.RuntimeType, physicalType))
+                ?? throw NoBinding(reader.BindingKey, request);
+            _fields.Add(ordinal, binding);
+        }
+    }
+
+    private static ReaderFieldBinding? FindBinary(Type target, Type physicalType)
+        => target == typeof(byte[]) && (physicalType == typeof(byte[]) || physicalType == typeof(ReadOnlyMemory<byte>))
+            ? new(typeof(byte[])) : null;
 
     private static ReaderRepresentationRequest? CreateRequest(IDataEndpointReaderProvider reader, DataSchema schema,
         DataField field, IReadOnlyList<ReaderRepresentationProfile> profiles, IReadOnlyList<ReaderValueConverter> converters)
     {
         var selection = ReaderRepresentationProfile.Resolve(profiles, field);
         var target = selection?.Type ?? reader.GetDefaultRepresentation(field);
+        if (target is null && field.Spatial?.Encoding is SpatialEncoding.Wkb or SpatialEncoding.Ewkb)
+            target = typeof(byte[]);
         if (target is not null)
         {
             return new(field, target, selection?.Profile.Name, ReaderMissingValues.Resolve(schema, field))
-            { ValidateValue = selection?.Profile.ValidateValue };
+            {
+                ValidateValue = selection?.Profile.ValidateValue,
+                ConvertBinary = selection?.Profile.ConvertBinary
+            };
         }
 
         if (converters.Count == 0 || FieldTypeResolver.Resolve(field, TypeMappingOptions.Strict).RuntimeType is not { } defaultType)
@@ -58,17 +86,21 @@ internal sealed class ReaderBindingPlan(IDataEndpointReaderProvider reader)
         return converters.Any(converter => converter.Matches(request)) ? request : null;
     }
 
-    private static ResolvedField Resolve(string key, ReaderRepresentationRequest request,
-        IReadOnlyList<IReaderBindingProvider> providers, IReadOnlyList<ReaderValueConverter> converters)
+    private static ResolvedField? Resolve(string key, ReaderRepresentationRequest request,
+        IReadOnlyList<ReaderValueConverter> converters, Func<ReaderRepresentationRequest, ReaderFieldBinding?> findNative)
     {
-        if (FindNative(key, request, providers) is { } native)
-            return new(request, native, null);
+        if (findNative(request) is { } native) return new(request, native, null);
+        return ResolveConverter(key, request, converters, findNative) ?? ResolveBinaryConverter(request, findNative);
+    }
 
+    private static ResolvedField? ResolveConverter(string key, ReaderRepresentationRequest request,
+        IReadOnlyList<ReaderValueConverter> converters, Func<ReaderRepresentationRequest, ReaderFieldBinding?> findNative)
+    {
         ResolvedField? result = null;
         foreach (var converter in converters.Where(candidate => candidate.Matches(request)))
         {
             var sourceRequest = request with { RuntimeType = converter.SourceType };
-            if (FindNative(key, sourceRequest, providers) is not { } source) continue;
+            if (findNative(sourceRequest) is not { } source) continue;
 
             if (!RepresentationType.Same(converter.OutputType, request.RuntimeType))
             {
@@ -81,9 +113,23 @@ internal sealed class ReaderBindingPlan(IDataEndpointReaderProvider reader)
             result = new(request, source, converter);
         }
 
-        return result ?? throw new NotSupportedException(
-            $"No binding for {Describe(key, request)}. Install a reader integration or configure a converter from a type supported by this reader.");
+        return result;
     }
+
+    private static ResolvedField? ResolveBinaryConverter(ReaderRepresentationRequest request,
+        Func<ReaderRepresentationRequest, ReaderFieldBinding?> findNative)
+    {
+        if (!request.IsWkb || request.ConvertBinary is not { } convert
+            || findNative(request with { RuntimeType = typeof(byte[]) }) is not { } source)
+            return null;
+
+        var converter = new ReaderValueConverter(typeof(byte[]), request.RuntimeType, request.RuntimeType,
+            value => convert(request.Field, (byte[])value), null, null, request.Encoding);
+        return new(request, source, converter);
+    }
+
+    private static NotSupportedException NoBinding(string key, ReaderRepresentationRequest request) =>
+        new($"No binding for {Describe(key, request)}. Install a reader integration or configure a converter from a type supported by this reader.");
 
     private static ReaderFieldBinding? FindNative(string key, ReaderRepresentationRequest request,
         IReadOnlyList<IReaderBindingProvider> providers)

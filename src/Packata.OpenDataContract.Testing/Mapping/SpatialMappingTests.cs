@@ -253,6 +253,21 @@ public sealed class SpatialMappingTests
         }
     }
 
+    [Test]
+    public void Wkb_transport_is_mapped_from_the_packata_field_property()
+    {
+        var yaml = Field("geometry", "{crs: 'EPSG:28992', encoding: wkb}") + """
+
+                    customProperties:
+                      - {property: wkbTransport, vendor: packata, value: base64}
+            """;
+        var native = Load(yaml);
+        var roundTrip = Load(new DataContractSerializer().Serialize(native));
+        var spatial = roundTrip.ToCanonicalContract(SpatialOptions).RequireValue().Assets[0].Schema!.Fields[0].Spatial!;
+        Assert.That(spatial.Encoding, Is.EqualTo(SpatialEncoding.Wkb));
+        Assert.That(spatial.TextTransport, Is.EqualTo("base64"));
+    }
+
     private static string Field(string type, string options, string? physicalType = null) => $$"""
         schema:
           - name: places

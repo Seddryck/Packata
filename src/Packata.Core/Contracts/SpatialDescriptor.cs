@@ -71,6 +71,10 @@ public sealed record SpatialDescriptor(
 
     public SpatialAxisLayout? AxisLayout { get; init; }
 
+    /// <summary>Identifies the per-field transport for WKB bytes in delimited text.</summary>
+    /// <value>Hex or Base64, when declared.</value>
+    public string? TextTransport { get; init; }
+
     public int? CoordinateCount => AxisLayout switch
     {
         SpatialAxisLayout.XY => 2,

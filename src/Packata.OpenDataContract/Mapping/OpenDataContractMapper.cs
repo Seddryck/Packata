@@ -257,8 +257,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
                 MapField(property.Map.Key, path + "/map/key", diagnostics, assetId, [..fieldPath, "key"], sourceContext),
                 MapField(property.Map.Value, path + "/map/value", diagnostics, assetId, [..fieldPath, "value"], sourceContext)))
         {
-            Spatial = SpatialRfc0048Mapper.Map(GetLogicalTypeName(property.LogicalType), property.DeclaredLogicalTypeOptions,
-                options.EnableSpatialRfc0048, path, diagnostics, property.PhysicalType),
+            Spatial = MapSpatial(property, path, diagnostics),
             Unit = MapUnit(property, path, diagnostics),
             PartitionKey = property is { Partitioned: null, PartitionKeyPosition: null } ? null
                 : new(property.Partitioned, property.PartitionKeyPosition, path),
@@ -266,6 +265,17 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         };
         SpatialDeclarations.CheckPhysicalContext(mapped, path, diagnostics);
         return ApplyColumnDefault(mapped, property.CustomProperties, path, diagnostics);
+    }
+
+    private SpatialDescriptor? MapSpatial(SchemaProperty property, string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        var spatial = SpatialRfc0048Mapper.Map(GetLogicalTypeName(property.LogicalType), property.DeclaredLogicalTypeOptions,
+            options.EnableSpatialRfc0048, path, diagnostics, property.PhysicalType);
+        if (spatial?.Encoding is not (SpatialEncoding.Wkb or SpatialEncoding.Ewkb)) return spatial;
+
+        var transport = property.CustomProperties.LastOrDefault(entry =>
+            entry.Property == "wkbTransport" && entry.Vendor == "packata");
+        return transport is null ? spatial : spatial with { TextTransport = transport.Value as string };
     }
 
     private string? MapUnit(SchemaProperty property, string path, ICollection<MappingDiagnostic> diagnostics)

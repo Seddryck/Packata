@@ -10,7 +10,7 @@ internal static class DelimitedSpatialFields
     {
         var logicalType = field.LogicalType?.Trim().ToLowerInvariant();
         var supported = logicalType is "geopoint" or "geojson"
-            || (logicalType is "geometry" or "geography" && field.Spatial?.Encoding is SpatialEncoding.Wkt or SpatialEncoding.GeoJson);
+            || (logicalType is "geometry" or "geography" && field.Spatial?.Encoding is SpatialEncoding.Wkt or SpatialEncoding.GeoJson or SpatialEncoding.Wkb or SpatialEncoding.Ewkb);
         if (!supported) return null;
 
         var resolution = FieldTypeResolver.Resolve(field, TypeMappingOptions.Strict);
@@ -25,6 +25,12 @@ internal static class DelimitedSpatialFields
 
     internal static DelimitedFieldBinding? TryBind(ReaderRepresentationRequest request)
     {
+        if (request.IsWkb)
+        {
+            var decode = WkbTextTransport.Bind(request.Field);
+            return request.RuntimeType == typeof(byte[]) ? BindWkb(request.Field, decode) : null;
+        }
+
         if (request.RuntimeType == typeof(GeoPoint)
             && string.Equals(request.Field.LogicalType?.Trim(), "geopoint", StringComparison.OrdinalIgnoreCase))
         {
@@ -48,6 +54,11 @@ internal static class DelimitedSpatialFields
 
         return null;
     }
+
+    private static DelimitedFieldBinding BindWkb(DataField field, Func<string, byte[]> decode)
+        => new((schema, _, type) => schema.WithField(type, field.Name,
+            builder => builder.WithDataSourceTypeName(field.LogicalType!)
+                .WithParser<byte[]>(text => decode(text.ToString()))));
 
     internal static GeoPointFormat GetGeoPointFormat(DataField field) => field.Format?.Trim().ToLowerInvariant() switch
     {

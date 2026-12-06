@@ -124,5 +124,7 @@ packata data validate areas.odcs.yaml --asset areas
 A spatial violation has a stable record-level code for a malformed payload, a
 subtype mismatch, or an axis-layout mismatch. Constraint evaluation continues
 after a malformed geometry. Null and missing values use the independent
-nullability check. Supported encodings include WKT/EWKT, WKB/EWKB (binary or hex
-text), and GeoJSON geometry with XY or XYZ ordinates.
+nullability check. Supported encodings include WKT/EWKT, WKB/EWKB, and GeoJSON
+geometry with XY or XYZ ordinates. WKB validation accepts binary values and uses
+the declared `hex` or `base64` transport for text. Raw validation defaults
+undeclared WKB text to hex.

@@ -47,6 +47,22 @@ internal static class NetTopologySuiteProfile
         throw new NotSupportedException($"NetTopologySuite has no binding for field '{field.Name}' with encoding '{encoding}'.");
     }
 
+    internal static Geometry DecodeWkb(DataField field, byte[] bytes)
+    {
+        Geometry geometry;
+        try
+        {
+            geometry = SpatialGeometryDecoder.Decode(bytes, field.Spatial!);
+        }
+        catch (Exception error) when (error is FormatException or NotSupportedException or ArgumentException)
+        {
+            throw new FormatException($"Spatial field '{field.Name}' contains invalid WKB.", error);
+        }
+
+        ValidateValue(field, geometry);
+        return geometry;
+    }
+
     internal static void ValidateValue(DataField field, object value)
     {
         if (field.Spatial is not { Model: SpatialModel.Geometry or SpatialModel.Geography } spatial
