@@ -1,136 +1,97 @@
-using System.Collections;
 using System.Data;
-using System.Reflection;
-using Parquet;
-using Parquet.Data;
-using Parquet.Schema;
+using ParquetSharp;
+using PocketReader = PocketCsvReader.Parquet.ParquetReader;
 
 namespace Packata.ResourceReaders.Parquet.Tabular;
 
+/// <summary>Reads Parquet rows through PocketCsvReader and preserves Packata's tabular column names.</summary>
 public class ParquetDataReader : IDataReader
 {
-    private static readonly MethodInfo ReadValueColumnMethod = typeof(ParquetDataReader)
-        .GetMethod(nameof(ReadValueColumnAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
-    private static readonly MethodInfo ReadNullableColumnMethod = typeof(ParquetDataReader)
-        .GetMethod(nameof(ReadNullableColumnAsync), BindingFlags.NonPublic | BindingFlags.Static)!;
-    private readonly List<ParquetReader> _readers = [];
-    private readonly List<object[]> _rows = [];
-    private int _fieldCount = -1;
-    private int _currentRowIndex = -1;
-    private DataField[] _dataFields = [];
+    private const int UnixEpochJulianDay = 2440588;
+    private const int TicksPerMicrosecond = 10;
+    private readonly List<IDataReader> _readers = [];
+    private readonly CancellationToken _cancellationToken;
+    private Column[] _columns = [];
+    private int _index;
+    private bool _hasCurrentRow;
     private bool _disposed;
 
-    private ParquetDataReader() { }
+    private ParquetDataReader(CancellationToken cancellationToken) => _cancellationToken = cancellationToken;
+
+    /// <summary>Whether the Parquet row reader is available on the current operating system.</summary>
+    /// <value>False on Alpine Linux.</value>
+    public static bool IsAvailable => !OperatingSystem.IsLinux() || !File.Exists("/etc/alpine-release");
 
     public static Task<ParquetDataReader> CreateAsync(IEnumerable<Stream> streams) => CreateAsync(streams, CancellationToken.None);
 
     public static async Task<ParquetDataReader> CreateAsync(IEnumerable<Stream> streams, CancellationToken cancellationToken)
     {
-        var reader = new ParquetDataReader();
+        ArgumentNullException.ThrowIfNull(streams);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsAvailable) throw new ParquetRowReaderUnavailableException();
+
+        var result = new ParquetDataReader(cancellationToken);
+        var pocket = new PocketReader();
         try
         {
             foreach (var stream in streams)
             {
-                var parquetReader = await ParquetReader.CreateAsync(stream, leaveStreamOpen: true, cancellationToken: cancellationToken).ConfigureAwait(false);
-                reader._readers.Add(parquetReader);
-                reader.SetSchema(parquetReader.Schema.GetDataFields());
-                await reader.LoadRowsFromReaderAsync(parquetReader, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                var columns = await ReadColumnMetadataAsync(stream, cancellationToken).ConfigureAwait(false);
+                var reader = pocket.ToDataReader(stream, leaveOpen: true);
+                result._readers.Add(reader);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (columns.Length != reader.FieldCount)
+                    throw new InvalidDataException("Parquet row and footer column counts differ.");
+                if (result._readers.Count == 1) result._columns = columns;
+                else if (!HaveSameSchema(result._columns, columns))
+                    throw new InvalidOperationException("Inconsistent schema across parquet files.");
             }
-            return reader;
+            return result;
         }
         catch
         {
-            reader.DisposeAfterFailure();
+            ResourceDisposal.Run([result.Dispose], suppressFailures: true);
             throw;
         }
     }
 
-    private void SetSchema(DataField[] fields)
+    private static async Task<Column[]> ReadColumnMetadataAsync(Stream stream, CancellationToken token)
     {
-        if (_fieldCount == -1) { _fieldCount = fields.Length; _dataFields = fields; }
-        else if (!AreSchemasEqual(_dataFields, fields))
+        // The footer supplies literal leaf names. Splitting a qualified reader name would also split
+        // a flat field such as "Sepal.Length", which must retain its original spelling.
+        var position = stream.Position;
+        try
         {
-            throw new InvalidOperationException("Inconsistent schema across parquet files.");
+            await using var metadata = await global::Parquet.ParquetReader.CreateAsync(
+                stream, leaveStreamOpen: true, cancellationToken: token).ConfigureAwait(false);
+            return metadata.Schema.GetDataFields()
+                .Select(field => new Column(field.Name, field.SchemaType.ToString(), field.ClrType)).ToArray();
         }
+        finally { stream.Position = position; }
     }
 
-    private void DisposeAfterFailure()
-    {
-        try { Dispose(); }
-        catch (Exception) { /* Preserve the parser/transfer/cancellation failure. */ }
-    }
+    private static bool HaveSameSchema(Column[] first, Column[] next) =>
+        first.Length == next.Length && first.Zip(next).All(pair =>
+            pair.First.Name == pair.Second.Name && pair.First.Type == pair.Second.Type);
 
-    private bool AreSchemasEqual(DataField[] a, DataField[] b) =>
-        a.Length == b.Length && a.Zip(b).All(pair =>
-            pair.First.Name == pair.Second.Name && pair.First.ClrType == pair.Second.ClrType);
-
-    private async Task LoadRowsFromReaderAsync(ParquetReader reader, CancellationToken cancellationToken)
+    public bool Read()
     {
-        for (var i = 0; i < reader.RowGroupCount; i++)
+        _cancellationToken.ThrowIfCancellationRequested();
+        _hasCurrentRow = false;
+        while (!_disposed && _index < _readers.Count)
         {
-            using var groupReader = reader.OpenRowGroupReader(i);
-            var columns = new object?[_dataFields.Length][];
-            var rowCount = checked((int)groupReader.RowCount);
-            for (var j = 0; j < _dataFields.Length; j++)
-                columns[j] = await ReadColumnAsync(groupReader, _dataFields[j], rowCount, cancellationToken).ConfigureAwait(false);
-            for (var row = 0; row < rowCount; row++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var values = new object[_dataFields.Length];
-                for (var column = 0; column < _dataFields.Length; column++) values[column] = columns[column][row]!;
-                _rows.Add(values);
-            }
+            if (Current.Read()) return _hasCurrentRow = true;
+            _index++;
         }
+        return false;
     }
 
-    private static Task<object?[]> ReadColumnAsync(ParquetRowGroupReader reader, DataField field, int rowCount, CancellationToken cancellationToken)
-    {
-        if (field.ClrType == typeof(string) || field.ClrType == typeof(ReadOnlyMemory<char>))
-            return ReadStringColumnAsync(reader, field, rowCount, cancellationToken);
-        if (field.ClrType == typeof(byte[]) || field.ClrType == typeof(ReadOnlyMemory<byte>))
-            return ReadByteArrayColumnAsync(reader, field, rowCount, cancellationToken);
-        if (!field.ClrType.IsValueType)
-            throw new NotSupportedException($"Parquet column type '{field.ClrType}' is not supported.");
-        var method = field.IsNullable ? ReadNullableColumnMethod : ReadValueColumnMethod;
-        return (Task<object?[]>)method.MakeGenericMethod(field.ClrType).Invoke(null, [reader, field, rowCount, cancellationToken])!;
-    }
-
-    private static async Task<object?[]> ReadValueColumnAsync<T>(ParquetRowGroupReader reader, DataField field, int rowCount, CancellationToken cancellationToken)
-        where T : struct
-    {
-        var values = new T[rowCount];
-        await reader.ReadAsync(field, values.AsMemory(), cancellationToken: cancellationToken).ConfigureAwait(false);
-        return values.Cast<object?>().ToArray();
-    }
-
-    private static async Task<object?[]> ReadNullableColumnAsync<T>(ParquetRowGroupReader reader, DataField field, int rowCount, CancellationToken cancellationToken)
-        where T : struct
-    {
-        var values = new T?[rowCount];
-        await reader.ReadAsync(field, values.AsMemory(), cancellationToken: cancellationToken).ConfigureAwait(false);
-        return values.Cast<object?>().ToArray();
-    }
-
-    private static async Task<object?[]> ReadStringColumnAsync(ParquetRowGroupReader reader, DataField field, int rowCount, CancellationToken cancellationToken)
-    {
-        var values = new string?[rowCount];
-        await reader.ReadAsync(field, values.AsMemory(), cancellationToken: cancellationToken).ConfigureAwait(false);
-        return values.Cast<object?>().ToArray();
-    }
-
-    private static async Task<object?[]> ReadByteArrayColumnAsync(ParquetRowGroupReader reader, DataField field, int rowCount, CancellationToken cancellationToken)
-    {
-        var values = new byte[]?[rowCount];
-        await reader.ReadAsync(field, values.AsMemory(), cancellationToken: cancellationToken).ConfigureAwait(false);
-        return values.Cast<object?>().ToArray();
-    }
-
-    public bool Read() => ++_currentRowIndex < _rows.Count;
-    public int FieldCount => _dataFields.Length;
-    public object GetValue(int i) => _rows[_currentRowIndex][i];
-    public string GetName(int i) => _dataFields[i].Name;
-    public string GetDataTypeName(int i) => _dataFields[i].SchemaType.ToString();
-    public Type GetFieldType(int i) => _dataFields[i].ClrType switch
+    private IDataReader Current => _readers[_index];
+    public int FieldCount => _columns.Length;
+    public string GetName(int i) => _columns[i].Name;
+    public string GetDataTypeName(int i) => _columns[i].PhysicalType;
+    public Type GetFieldType(int i) => _columns[i].Type switch
     {
         var type when type == typeof(ReadOnlyMemory<char>) => typeof(string),
         var type when type == typeof(ReadOnlyMemory<byte>) => typeof(byte[]),
@@ -138,45 +99,85 @@ public class ParquetDataReader : IDataReader
     };
     public int GetOrdinal(string name)
     {
-        for (var i = 0; i < _dataFields.Length; i++) if (_dataFields[i].Name == name) return i;
+        for (var i = 0; i < _columns.Length; i++)
+            if (_columns[i].Name == name) return i;
         throw new ArgumentException($"Column name '{name}' not found", nameof(name));
     }
-    public bool IsDBNull(int i) => GetValue(i) is null;
-    public int GetInt32(int i) => (int)GetValue(i);
-    public long GetInt64(int i) => (long)GetValue(i);
-    public string GetString(int i) => (string)GetValue(i);
-    public bool GetBoolean(int i) => (bool)GetValue(i);
-    public DateTime GetDateTime(int i) => (DateTime)GetValue(i);
+
+    public object GetValue(int i)
+    {
+        var type = _columns[i].Type;
+        // PocketCsvReader exposes the native logical values. Adapt the temporal types that
+        // Parquet.Net exposed differently so values still agree with Packata's field metadata.
+        return Current.GetValue(i) switch
+        {
+            DBNull => null!,
+            Date date when type == typeof(DateTime) => DateTime.SpecifyKind(date.DateTime, DateTimeKind.Utc),
+            Date date when type == typeof(DateOnly) => DateOnly.FromDateTime(date.DateTime),
+            Int96 stamp when type == typeof(DateTime) => ReadLegacyTimestamp(stamp),
+            DateTimeNanos stamp when type == typeof(DateTime) => stamp.DateTime,
+            TimeSpan time when type == typeof(int) => checked((int)(time.Ticks / TimeSpan.TicksPerMillisecond)),
+            TimeSpan time when type == typeof(long) => time.Ticks / TicksPerMicrosecond,
+            TimeSpan time when type == typeof(TimeOnly) => TimeOnly.FromTimeSpan(time),
+            TimeSpanNanos time when type == typeof(long) => time.Ticks,
+            TimeSpanNanos time when type == typeof(TimeSpan) => time.TimeSpan,
+            TimeSpanNanos time when type == typeof(TimeOnly) => TimeOnly.FromTimeSpan(time.TimeSpan),
+            var value => value
+        };
+    }
+
+    private static DateTime ReadLegacyTimestamp(Int96 stamp)
+    {
+        // INT96 stores nanoseconds since midnight followed by a Julian day number.
+        var nanosSinceMidnight = ((long)(uint)stamp.B << 32) | (uint)stamp.A;
+        var daysSinceEpoch = stamp.C - (long)UnixEpochJulianDay;
+        var ticksAtMidnight = daysSinceEpoch * TimeSpan.TicksPerDay;
+        var ticksSinceMidnight = nanosSinceMidnight / 100;
+        return DateTime.SpecifyKind(DateTime.UnixEpoch.AddTicks(ticksAtMidnight + ticksSinceMidnight), DateTimeKind.Unspecified);
+    }
+
     public object this[int i] => GetValue(i);
     public object this[string name] => GetValue(GetOrdinal(name));
+    public bool IsDBNull(int i) => Current.IsDBNull(i);
+    public int GetInt32(int i) => (int)GetValue(i);
+    public long GetInt64(int i) => (long)GetValue(i);
+    public string GetString(int i) => Current.GetString(i);
+    public bool GetBoolean(int i) => Current.GetBoolean(i);
+    public DateTime GetDateTime(int i) => (DateTime)GetValue(i);
+    public char GetChar(int i) => Current.GetChar(i);
+    public Guid GetGuid(int i) => Current.GetGuid(i);
+    public short GetInt16(int i) => Current.GetInt16(i);
+    public float GetFloat(int i) => Current.GetFloat(i);
+    public double GetDouble(int i) => Current.GetDouble(i);
+    public decimal GetDecimal(int i) => Current.GetDecimal(i);
     public int Depth => 0;
     public bool IsClosed => _disposed;
     public int RecordsAffected => -1;
     public void Close() => Dispose();
     public DataTable? GetSchemaTable() => throw new NotSupportedException();
     public bool NextResult() => false;
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        ResourceDisposal.Run(_readers.Select(reader => (Action)(() => reader.DisposeAsync().AsTask().GetAwaiter().GetResult())));
+        _hasCurrentRow = false;
+        ResourceDisposal.Run(_readers.Select(reader => (Action)reader.Dispose));
         GC.SuppressFinalize(this);
     }
+
     public long GetBytes(int i, long fieldOffset, byte[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
     public long GetChars(int i, long fieldOffset, char[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
-    public char GetChar(int i) => (char)GetValue(i);
-    public Guid GetGuid(int i) => (Guid)GetValue(i);
-    public short GetInt16(int i) => (short)GetValue(i);
-    public float GetFloat(int i) => (float)GetValue(i);
-    public double GetDouble(int i) => (double)GetValue(i);
-    public decimal GetDecimal(int i) => (decimal)GetValue(i);
     public IDataReader GetData(int i) => throw new NotSupportedException();
     public byte GetByte(int i) => throw new NotSupportedException();
+
     public int GetValues(object[] values)
     {
-        if (_currentRowIndex < 0 || _currentRowIndex >= _rows.Count) return 0;
-        var length = Math.Min(values.Length, _rows[_currentRowIndex].Length);
-        Array.Copy(_rows[_currentRowIndex], values, length);
+        if (!_hasCurrentRow) return 0;
+        var length = Math.Min(values.Length, FieldCount);
+        for (var i = 0; i < length; i++) values[i] = GetValue(i);
         return length;
     }
+
+    private sealed record Column(string Name, string PhysicalType, Type Type);
 }

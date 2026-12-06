@@ -22,6 +22,7 @@ foreach (var diagnostic in result.Diagnostics)
 The options support contract identity/metadata, asset id/name/physical name/description,
 and endpoint id/name overrides. No reader-provider registration is needed for inference.
 Register `AddParquet()` when subsequently reading rows through `ResourceReaderFactory`.
+On Alpine Linux, Parquet schema inference is available and Parquet row reading is unavailable.
 
 Parquet inference reads the footer schema, never column data or row groups. It works
 with empty files and preserves declared nullability, names, order, physical types,
