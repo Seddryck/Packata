@@ -23,7 +23,7 @@ internal static class SlaCheckReport
             {
                 commitmentId = result.Descriptor.ExecutionId,
                 endpoint,
-                observationTime,
+                observationTime = result.ObservationTime,
                 policy = PolicyName(binding.Policy),
                 target = result.Descriptor.Target,
                 sourceId = binding.SourceId,
@@ -56,6 +56,8 @@ internal static class SlaCheckReport
         foreach (var result in results)
         {
             output.WriteLine(CommandOutput.Redact($"{result.outcome}: {result.commitmentId} ({result.policy})"));
+            if (result.observationTime != observationTime)
+                output.WriteLine($"  Evaluation time: {result.observationTime:O}");
             if (result.measuredValue is { } value)
                 output.WriteLine($"  Measured: {Display(value)} ({result.unit})");
             output.WriteLine($"  Threshold: {result.threshold.Operator} {Display(result.threshold.Value)}");

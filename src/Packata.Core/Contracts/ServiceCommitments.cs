@@ -31,9 +31,25 @@ public sealed record DurationCommitment(
     /// <summary>The original quantity and unit, when retained by the source mapping.</summary>
     /// <value>The mapped source quantity and unit or null when no declaration was retained.</value>
     public DurationDeclaration? DeclaredDuration { get; init; }
+
+    /// <summary>Contract-driven timestamp operands and schedule, when declared.</summary>
+    /// <value>The resolved temporal semantics, if enabled for the source.</value>
+    public SlaTemporalSemantics? TemporalSemantics { get; init; }
+
+    /// <summary>Native spelling of the timestamp operands, for round trips.</summary>
+    /// <value>The original ODCS element declarations, if retained.</value>
+    public SlaElementDeclaration? DeclaredElements { get; init; }
 }
 
 public sealed record DurationDeclaration(decimal Value, string Unit);
+
+public sealed record SlaTimeElement(ElementReference Reference, string Column, bool IsDate = false, string? DefaultTimezone = null);
+
+public sealed record SlaTemporalSemantics(SlaTimeElement? EventTime, SlaTimeElement? AvailabilityTime = null,
+    string? Scheduler = null, string? Schedule = null);
+
+public sealed record SlaElementDeclaration(string? Element, string? AvailabilityElement,
+    ElementReference? EventReference, ElementReference? AvailabilityReference);
 
 public sealed record Availability(
     IReadOnlyList<AvailabilityTarget>? Target = null,

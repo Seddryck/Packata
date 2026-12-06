@@ -31,6 +31,12 @@
     "dialect": "draft2019-09"
   },
   {
+    "id": "odcs-sla-semantics-rfc0071",
+    "uri": "https://seddryck.github.io/Packata/profiles/odcs-sla-semantics-rfc0071/1.0",
+    "label": "Packata ODCS SLA semantics RFC-0071 proposal profile",
+    "format": "odcs"
+  },
+  {
     "id": "odcs-imports-rfc0032",
     "uri": "https://seddryck.github.io/Packata/profiles/odcs-imports-rfc0032/1.0",
     "label": "Packata ODCS imports RFC-0032 proposal profile",

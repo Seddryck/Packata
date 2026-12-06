@@ -32,9 +32,15 @@ public sealed record SlaEvaluationBinding(SlaCommitmentReference Commitment, Qua
     string TimestampField, ContractDuration? Lookback = null, string? EndTimestampField = null,
     string? AvailabilityField = null, TimeZoneInfo? SourceTimeZone = null, TimeZoneInfo? CalendarTimeZone = null)
 {
-    /// <summary>Use the latest timestamp over the entire source through the observation time.</summary>
-    /// <value>True for freshness observations that have no lower time bound.</value>
+    /// <summary>Measure over a complete scan of the selected source.</summary>
+    /// <value>True when no explicit lookback window applies.</value>
     public bool ScanEntireSource { get; init; }
+
+    /// <summary>Resolved contract semantics, assigned by the SLA compiler.</summary>
+    /// <value>The temporal operands and schedule carried by the declaration.</value>
+    public SlaTemporalSemantics? TemporalSemantics { get; internal init; }
+
+    internal TimeZoneInfo? EndSourceTimeZone { get; init; }
 }
 
 public sealed class SlaEvaluationBindings
@@ -56,7 +62,8 @@ public sealed record SlaObservationRequest(SlaEvaluationBinding Binding, string 
     DateTimeOffset ObservationTime, SlaObservationWindow Window)
 {
     /// <summary>Interprets a typed observation timestamp using the binding's source time zone.</summary>
-    public DateTimeOffset ResolveTimestamp(object? value) => SlaObservationTime.Timestamp(value, Binding.SourceTimeZone);
+    public DateTimeOffset ResolveTimestamp(object? value, bool endTimestamp = false) =>
+        SlaObservationTime.Timestamp(value, endTimestamp ? Binding.EndSourceTimeZone ?? Binding.SourceTimeZone : Binding.SourceTimeZone);
 }
 
 /// <summary>

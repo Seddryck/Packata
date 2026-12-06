@@ -128,7 +128,8 @@ internal static class ContractDiffValues
         if (previous is DurationCommitment leftDuration && current is DurationCommitment rightDuration)
         {
             return leftDuration.Duration == rightDuration.Duration && leftDuration.Description == rightDuration.Description
-                && Equal(leftDuration.Elements, rightDuration.Elements);
+                && Equal(leftDuration.Elements, rightDuration.Elements)
+                && Equal(leftDuration.TemporalSemantics, rightDuration.TemporalSemantics);
         }
         // Canonical records contain collections whose record equality is reference-based.
         if (previous is not Enum && previous.GetType().Namespace == typeof(DataContract).Namespace)

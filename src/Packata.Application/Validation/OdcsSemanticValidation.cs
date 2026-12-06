@@ -85,16 +85,24 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
         Servers();
         Governance();
         Metadata(root, "$");
-        Objects(root, "slaProperties", "$");
-        if (options.EnableUcumUnits) ValidateSlaUnits(root, findings, ValidationLayers.Semantic, options.AllowLegacySlaUnits);
+        var sla = Objects(root, "slaProperties", "$");
+        if (options.EnableSlaSemanticsRfc0071)
+        {
+            foreach (var (declaration, path) in sla)
+            {
+                if (declaration.ContainsKey("availabilityElement") && Text(declaration["availabilityElement"]) is null)
+                    Error("ODCS_SLA_SEMANTICS", At(path, "availabilityElement"), "The availability element must be a field reference.");
+            }
+        }
+        if (options.EnableUcumUnits) ValidateSlaUnits(root, findings, ValidationLayers.Semantic, options.AllowLegacySlaUnits, options.EnableSlaSemanticsRfc0071);
     }
 
-    internal static void ValidateSlaUnits(JsonObject root, List<ValidationFinding> findings, ValidationLayers layer, bool allowLegacy)
+    internal static void ValidateSlaUnits(JsonObject root, List<ValidationFinding> findings, ValidationLayers layer, bool allowLegacy, bool slaSemantics)
     {
         if (root["slaProperties"] is not JsonArray declarations) return;
         for (var index = 0; index < declarations.Count; index++)
         {
-            if (declarations[index] is not JsonObject declaration || !ServiceCommitmentMapper.IsDuration(Text(declaration["property"]))
+            if (declarations[index] is not JsonObject declaration || !ServiceCommitmentMapper.IsDuration(Text(declaration["property"]), slaSemantics)
                 || !declaration.ContainsKey("unit")) continue;
             var issue = Text(declaration["unit"]) is { } unit ? SlaDurationUnits.Inspect(unit, allowLegacy)
                 : new("ODCS_SLA_UNIT", MappingSeverity.Error, "A duration unit must be a string.");

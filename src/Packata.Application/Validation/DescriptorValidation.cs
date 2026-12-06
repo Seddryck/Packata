@@ -243,7 +243,7 @@ public static class DescriptorValidation
                 new EvaluationOptions { OutputFormat = OutputFormat.Hierarchical, RequireFormatValidation = true });
             findings.AddRange(SchemaDiagnostics.Project(schema, evaluation, instance, profile));
             if (profile.Format == "odcs" && mappingOptions.Odcs.EnableUcumUnits)
-                OdcsSemanticValidation.ValidateSlaUnits(root, findings, layer, mappingOptions.Odcs.AllowLegacySlaUnits);
+                OdcsSemanticValidation.ValidateSlaUnits(root, findings, layer, mappingOptions.Odcs.AllowLegacySlaUnits, mappingOptions.Odcs.EnableSlaSemanticsRfc0071);
             return;
         }
         if (profile.Format == "odcs") OdcsSemanticValidation.Validate(root, findings, mappingOptions.Odcs);

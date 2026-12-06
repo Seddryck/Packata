@@ -16,14 +16,14 @@ internal static class CompatibilityCoverage
     private const string Format = "format";
 
     internal static IEnumerable<string> Unsupported(IReadOnlyDictionary<string, object?> descriptor, ContractStandard standard,
-        bool satisfactionFacets = false, bool slaDurations = false)
+        bool satisfactionFacets = false, bool slaDurations = false, bool slaTemporal = false)
     {
-        var visitor = new DescriptorVisitor(satisfactionFacets, slaDurations);
+        var visitor = new DescriptorVisitor(satisfactionFacets, slaDurations, slaTemporal);
         visitor.Visit(descriptor, standard == ContractStandard.Odcs ? "odcs" : "package", "$", null);
         return visitor.Paths.Order(StringComparer.Ordinal);
     }
 
-    private sealed class DescriptorVisitor(bool satisfactionFacets, bool slaDurations)
+    private sealed class DescriptorVisitor(bool satisfactionFacets, bool slaDurations, bool slaTemporal)
     {
         internal List<string> Paths { get; } = [];
 
@@ -100,6 +100,7 @@ internal static class CompatibilityCoverage
         private string? Rule(string context, string key, string? type) => context switch
         {
             "odcs" when slaDurations && key == "slaProperties" => "odcs-sla-duration[]",
+            "odcs-sla-duration" when slaTemporal && key is "availabilityElement" or "schedule" or "scheduler" => "leaf",
             "odcs-sla-duration" => key is "property" or "element" or "description" or "value" or "unit" ? "leaf" : null,
             "odcs" => OdcsRule(key),
             "odcs-description" => key is "purpose" or "usage" or "limitations" ? "leaf" : null,

@@ -38,13 +38,23 @@ internal static class SlaLinkedEvidence
         }
 
         var files = new Dictionary<string, EvidenceFile?>(StringComparer.Ordinal);
-        foreach (var (commitment, declaration) in SupportedCommitments(native, diagnostics, token))
+        var slaSemantics = source.MappingOptions.Odcs.EnableSlaSemanticsRfc0071;
+        foreach (var (commitment, declaration) in SupportedCommitments(native, diagnostics, slaSemantics, token))
         {
             var executionId = identities.GetExecutionId(commitment);
             var (link, finding) = ReadLink(declaration.CustomProperties, executionId);
             if (finding is not null)
             {
-                findings.Add(finding);
+                if (slaSemantics && finding.Code == "MISSING_SLA_EVIDENCE")
+                {
+                    var (derived, derivationFinding) = DeriveBinding(contract, commitment, endpoint, executionId);
+                    if (derived is not null) bindings.Add(derived);
+                    if (derivationFinding is not null) findings.Add(derivationFinding);
+                }
+                else
+                {
+                    findings.Add(finding);
+                }
                 continue;
             }
 
@@ -92,7 +102,7 @@ internal static class SlaLinkedEvidence
     }
 
     private static IEnumerable<(SlaCommitmentReference Reference, Packata.OpenDataContract.ServiceLevelAgreementProperty Declaration)> SupportedCommitments(
-        Packata.OpenDataContract.DataContract native, IReadOnlyList<MappingDiagnostic> diagnostics, CancellationToken token)
+        Packata.OpenDataContract.DataContract native, IReadOnlyList<MappingDiagnostic> diagnostics, bool slaSemantics, CancellationToken token)
     {
         var rejected = diagnostics.Where(item => item.Code is "ODCS004" or "ODCS005")
             .Select(item => item.SourcePath).ToHashSet(StringComparer.Ordinal);
@@ -106,6 +116,7 @@ internal static class SlaLinkedEvidence
             var reference = declaration.Property.ToLowerInvariant() switch
             {
                 "freshness" => new SlaCommitmentReference(SlaCommitmentKind.Freshness, freshness++),
+                "fr" when slaSemantics => new SlaCommitmentReference(SlaCommitmentKind.Freshness, freshness++),
                 "latency" or "ly" => new SlaCommitmentReference(SlaCommitmentKind.Latency, latency++),
                 _ => (SlaCommitmentReference?)null
             };
@@ -133,12 +144,36 @@ internal static class SlaLinkedEvidence
         return ((file, entry), null);
     }
 
+    private static (SlaEvaluationBinding? Binding, CompilationFinding? Finding) DeriveBinding(
+        DataContract contract, SlaCommitmentReference commitment, string endpoint, string executionId)
+    {
+        var semantics = ResolveCommitment(contract, commitment)?.TemporalSemantics;
+        var freshness = commitment.Kind == SlaCommitmentKind.Freshness;
+        if (!freshness && semantics?.AvailabilityTime is null)
+        {
+            return (null, new(executionId, CompilationFindingKind.MissingBinding, "SLA_DELIVERY_EVIDENCE_MISSING",
+                "Latency needs explicit evidence or a declared availability timestamp."));
+        }
+
+        var target = ResolveCommitmentTarget(contract, commitment, endpoint);
+        if (target is null || semantics?.EventTime is not { } eventTime)
+        {
+            return (null, new(executionId, CompilationFindingKind.MissingBinding, "SLA_EVIDENCE_TARGET_UNRESOLVED",
+                "The declared timestamps must resolve to one asset on the selected endpoint."));
+        }
+
+        var policy = freshness ? SlaMeasurementPolicy.AgeOfLatestTimestamp : SlaMeasurementPolicy.MaximumPairedDeliveryLatency;
+        return (new(commitment, target, endpoint, SlaEndpointObservations.SourceId, policy, eventTime.Column,
+            EndTimestampField: semantics.AvailabilityTime?.Column) { ScanEntireSource = true }, null);
+    }
+
     private static QualityTarget? ResolveCommitmentTarget(DataContract contract, SlaCommitmentReference commitment, string endpoint)
+        => ResolveCommitment(contract, commitment) is { } declaration ? ResolveTarget(contract, declaration.Elements, endpoint) : null;
+
+    private static DurationCommitment? ResolveCommitment(DataContract contract, SlaCommitmentReference commitment)
     {
         var declarations = commitment.Kind == SlaCommitmentKind.Freshness ? contract.Sla?.Freshness : contract.Sla?.Latency;
-        return declarations is not null && commitment.Index < declarations.Count
-            ? ResolveTarget(contract, declarations[commitment.Index].Elements, endpoint)
-            : null;
+        return declarations is not null && commitment.Index < declarations.Count ? declarations[commitment.Index] : null;
     }
 
     private static QualityTarget? ResolveTarget(DataContract contract, IReadOnlyList<ElementReference> elements, string endpoint)

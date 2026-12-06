@@ -178,6 +178,56 @@ Other SLA metrics keep their existing rules. For example, availability
 takes a percentage, and custom metrics can retain UCUM, ISO 4217 or free-text
 units as metadata even when Packata has no evaluator for the metric.
 
+### Experimental SLA freshness and latency
+
+The SLA semantics profile implements Option A and both Option C forms from
+[RFC-0071 at revision 57a1af4](https://github.com/bitol-io/tsc/blob/57a1af41befcc6b4a87ae55be854e2db956ac41f/rfcs/0071-sla-latency-freshness.md).
+Enable it with `ContractMappingOptions.Default.WithSlaSemantics()` or
+`packata config set mapping.odcs.enableSlaSemanticsRfc0071 true`. The profile
+composes with `WithSpatialTypes()` and `WithUcumUnits()`. To use RFC-0070
+duration units, enable the units profile separately.
+
+```yaml
+slaProperties:
+  - property: freshness
+    value: 2
+    unit: h
+    element: orders.order_ts
+  - property: latency
+    value: 30
+    unit: min
+    element: orders.order_ts
+    availabilityElement: orders.loaded_at
+```
+
+For latency, `element: orders.order_ts, orders.loaded_at` is equivalent to
+the separate `availabilityElement` form. Both timestamp fields must belong
+to the same dataset. Native round trips preserve the syntax, and canonical
+export without source spelling uses `availabilityElement`. A single-element
+latency commitment needs delivery evidence to execute. To migrate a
+commitment about the age of the newest record, use `freshness` or `fr`.
+
+```sh
+packata contract validate orders.odcs.yaml
+packata sla check orders.odcs.yaml --endpoint production --as-of 2026-12-06T08:00:00Z --output-format json
+```
+
+Validation resolves fields without reading rows. Execution checks freshness
+against the latest non-null value. Dates age in whole UTC days. Offsetless
+timestamps use the field's `defaultTimezone`, which defaults to UTC. A
+scheduled freshness commitment uses `--scheduled-at` when supplied and the
+evaluation time otherwise. A complete freshness scan with no timestamp
+violates the SLA.
+
+A paired latency check must satisfy the inclusive threshold for every row,
+which is equivalent to checking the maximum observed delivery delay. Both
+timestamps are needed on each row. Negative intervals, missing pairs, a scan
+limit or an incomplete read produce an incomplete check. The draft leaves
+empty paired latency unspecified, so Packata retains its existing incomplete
+outcome for that case. Valid linked evidence takes precedence. Incompatible
+or ambiguous evidence is diagnosed. These are experimental semantics and the
+profile reports official schema validation separately.
+
 ### Experimental RFC-0032 definition resolution
 
 Use `packata contract resolve source.odcs.yaml --output resolved.odcs.yaml`

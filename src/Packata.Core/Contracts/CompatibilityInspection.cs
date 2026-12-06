@@ -30,10 +30,12 @@ internal sealed class CompatibilityInspection(List<CompatibilityDiagnostic> diag
         if (input.Descriptor is not { } descriptor) return;
         var sla = input.Contract?.Sla;
         var durationCount = sla?.Freshness.Concat(sla.Latency).Concat(sla.Frequency).Concat(sla.Retention)
-            .Count(commitment => commitment.DeclaredDuration is not null) ?? 0;
+            .Count(commitment => commitment.DeclaredDuration is not null || commitment.TemporalSemantics is not null) ?? 0;
         var coversSla = durationCount > 0 && descriptor.GetValueOrDefault("slaProperties") is IEnumerable<object?> entries
             && entries.Count() == durationCount;
-        foreach (var path in CompatibilityCoverage.Unsupported(descriptor, input.Standard, slaDurations: coversSla))
+        var coversTemporal = coversSla && sla!.Freshness.Concat(sla.Latency).Any(commitment => commitment.TemporalSemantics is not null);
+        foreach (var path in CompatibilityCoverage.Unsupported(descriptor, input.Standard, slaDurations: coversSla,
+            slaTemporal: coversTemporal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             diagnostics.Add(new(name, "CMP020", MappingSeverity.Warning, path, "Source semantics are not covered by this compatibility policy."));

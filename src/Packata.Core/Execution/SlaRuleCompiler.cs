@@ -26,7 +26,7 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
                     "The observation host does not support this commitment kind."));
                 continue;
             }
-            var matches = byCommitment[reference].ToArray();
+            var matches = byCommitment[reference].Select(binding => ApplyTemporalSemantics(binding, commitment.Semantics)).ToArray();
             var finding = Validate(reference.Kind, commitment, matches, context);
             if (finding is { } problem)
             {
@@ -71,6 +71,22 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
             _ => reference.Kind.ToString()
         };
         return $"/sla/{category}/{reference.Index.ToString(CultureInfo.InvariantCulture)}";
+    }
+
+    private static SlaEvaluationBinding ApplyTemporalSemantics(SlaEvaluationBinding binding, SlaTemporalSemantics? semantics)
+    {
+        if (semantics is null) return binding;
+        var eventZone = Zone(semantics.EventTime);
+        return binding with
+        {
+            TemporalSemantics = semantics,
+            SourceTimeZone = binding.SourceTimeZone ?? eventZone,
+            EndSourceTimeZone = binding.SourceTimeZone ?? Zone(semantics.AvailabilityTime),
+            CalendarTimeZone = binding.CalendarTimeZone ?? eventZone
+        };
+
+        static TimeZoneInfo Zone(SlaTimeElement? element) => element?.DefaultTimezone is { } zone
+            ? TimeZoneInfo.FindSystemTimeZoneById(zone) : TimeZoneInfo.Utc;
     }
 
     private static BindingFinding? Validate(SlaCommitmentKind kind, Commitment commitment,
@@ -132,7 +148,10 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
     private static bool ValidWindow(SlaCommitmentKind kind, SlaEvaluationBinding binding)
     {
         if (binding.ScanEntireSource)
-            return kind == SlaCommitmentKind.Freshness && binding.Lookback is null;
+        {
+            return binding.Lookback is null && (kind == SlaCommitmentKind.Freshness
+                || (kind == SlaCommitmentKind.Latency && binding.TemporalSemantics?.AvailabilityTime is not null));
+        }
         return kind == SlaCommitmentKind.AvailabilityWindow ? binding.Lookback is null
             : binding.Lookback is { } duration && duration != default && NonNegative(duration);
     }
@@ -158,6 +177,16 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
             asset = FindBoundAsset(binding, contract);
             if (asset is null)
                 return TargetMismatch();
+        }
+
+        if ((commitment.Semantics?.EventTime is { } eventTime
+                && (binding.TimestampField != eventTime.Column || !MatchesElement(binding.Target, eventTime.Reference, asset)))
+            || (commitment.Semantics?.AvailabilityTime is { } availability
+                && (binding.EndTimestampField != availability.Column
+                    || (availability.Reference.Dataset != binding.Target.AssetId && availability.Reference.Dataset != asset?.Name))))
+        {
+            return new(CompilationFindingKind.Invalid, "SLA_EVIDENCE_FIELD_MISMATCH",
+                "The evidence timestamp fields must match the declared event and availability fields.");
         }
 
         if (commitment.Elements.Count == 0 || MatchesElement(binding.Target, commitment.Elements[0], asset))
@@ -226,8 +255,8 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
 
     private static IEnumerable<(SlaCommitmentReference Reference, Commitment Commitment)> Durations(
         IReadOnlyList<DurationCommitment> items, SlaCommitmentKind kind)
-        => items.Select((item, index) => (new SlaCommitmentReference(kind, index), new Commitment(item.Elements, item.Duration)));
+        => items.Select((item, index) => (new SlaCommitmentReference(kind, index), new Commitment(item.Elements, item.Duration, Semantics: item.TemporalSemantics)));
 
     private sealed record Commitment(IReadOnlyList<ElementReference> Elements,
-        ContractDuration? Duration = null, decimal? Percentage = null, AvailabilityWindow? Window = null);
+        ContractDuration? Duration = null, decimal? Percentage = null, AvailabilityWindow? Window = null, SlaTemporalSemantics? Semantics = null);
 }

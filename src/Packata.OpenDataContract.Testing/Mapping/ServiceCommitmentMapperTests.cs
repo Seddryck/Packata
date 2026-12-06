@@ -259,6 +259,29 @@ public class ServiceCommitmentMapperTests
         });
     }
 
+    [TestCase("orders.event_ts, orders.loaded_at", null)]
+    [TestCase("orders.event_ts", "orders.loaded_at")]
+    public void LatencyOperandsRoundTripInYamlAndJson(string element, string? availability)
+    {
+        var source = new DataContract { Id = "orders", SlaProperties = [Property("latency", 30, "min")] };
+        source.SlaProperties[0].Element = element;
+        source.SlaProperties[0].AvailabilityElement = availability;
+        var serializer = new DataContractSerializer();
+        var yaml = serializer.Serialize(source);
+        var tree = new YamlDotNet.Serialization.DeserializerBuilder().WithAttemptingUnquotedStringTypeDeserialization()
+            .Build().Deserialize<object>(yaml);
+        var json = new YamlDotNet.Serialization.SerializerBuilder().JsonCompatible().Build().Serialize(tree);
+
+        foreach (var text in new[] { yaml, json })
+        {
+            using var reader = new StreamReader(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)));
+            var native = serializer.Deserialize(reader, Mock.Of<IDocumentContainer>(), new StorageProvider());
+            Assert.That(native.SlaProperties.Single().Element, Is.EqualTo(element));
+            Assert.That(native.SlaProperties.Single().AvailabilityElement, Is.EqualTo(availability));
+            Assert.That(native.SlaProperties.Single().Unit, Is.EqualTo("min"));
+        }
+    }
+
     [Test]
     public void Serialized_yaml_normalizes_under_a_non_english_culture()
     {

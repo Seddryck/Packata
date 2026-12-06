@@ -116,11 +116,17 @@ packata sla check orders.odcs.yaml --endpoint production --as-of 2026-11-28T10:0
 | --- | --- |
 | `--endpoint <ID>` | Select the exact endpoint ID, such as the ODCS server name. Omit it when exactly one endpoint applies. |
 | `--as-of <TIMESTAMP>` | Set the observation time in ISO 8601 with seconds and an explicit offset. The default is the current UTC time captured once at startup. |
+| `--scheduled-at <TIMESTAMP>` | Set the reference time for experimental freshness commitments that declare a schedule. |
 | `--input-format auto\|odcs\|datapackage` | Select the contract parser. The default is auto. |
 | `--output-format text\|json` | Write a readable report or JSON to stdout. The default is text. |
 
-Declare each threshold on the SLA property and link that property to its evidence entry.
-Packata resolves the referenced evidence file relative to the contract.
+With the experimental RFC-0071 profile enabled, Packata can derive the check
+from the declared freshness field or paired latency fields. See the [SLA
+semantics profile](contract-validation.md#experimental-sla-freshness-and-latency)
+for activation and examples.
+
+For linked evidence, declare each threshold on the SLA property and link it to
+its evidence entry. Packata resolves the evidence file relative to the contract.
 
 ```yaml
 slaProperties:
@@ -167,12 +173,12 @@ Both entries read the inherited contract endpoint and asset. If an SLA property
 omits its `element`, the selected endpoint must have a unique applicable asset.
 Freshness takes the latest timestamp in the supplied snapshot. Latency uses a
 positive lookback and selects rows whose end timestamp is at or after
-`as-of - lookback` and before `as-of`. For database endpoints, the query applies
-those bounds and returns the two timestamp columns. The policy finds the
-maximum end-minus-start duration. Each selected row must contain both
-timestamps for the same delivery. Use a stable snapshot as of
-the observation time to reproduce a result. Timestamps from text files use ISO
-8601 with seconds and an explicit offset.
+`as-of - lookback` and before `as-of`. For database endpoints under the default
+profile, the query applies those bounds and returns the two timestamp columns.
+The policy finds the maximum end-minus-start duration. Each selected row must
+contain both timestamps for the same delivery. Use a stable snapshot as of the
+observation time to reproduce a result. The default profile reads text
+timestamps in ISO 8601 with seconds and an explicit offset.
 
 The report includes the endpoint, observation time, and each commitment's result
 or finding with its normalized threshold when available. Executed checks include

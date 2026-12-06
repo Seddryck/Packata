@@ -46,6 +46,10 @@ public sealed record OdcsMappingOptions
     /// <value>True when the experimental profile is enabled.</value>
     public bool EnableUcumUnits { get; init; }
 
+    /// <summary>Enables experimental RFC-0071 freshness and latency declarations.</summary>
+    /// <value>True when the experimental semantics profile is enabled.</value>
+    public bool EnableSlaSemanticsRfc0071 { get; init; }
+
     /// <summary>Accepts unambiguous legacy SLA duration units when RFC-0069 is enabled.</summary>
     /// <value>True to accept unambiguous aliases when the units profile is enabled.</value>
     public bool AllowLegacySlaUnits { get; init; }

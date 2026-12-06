@@ -12,6 +12,9 @@ internal sealed class SlaRulePlan(RuleDescriptor descriptor, SlaEvaluationBindin
     public async ValueTask<RuleResult> ExecuteAsync(RuleExecutionContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (binding.Commitment.Kind == SlaCommitmentKind.Freshness && !string.IsNullOrWhiteSpace(binding.TemporalSemantics?.Schedule)
+            && context.ScheduledObservationTime is { } scheduled)
+            context = context with { ObservationTime = scheduled };
         SlaObservationWindow? window = null;
         TimeSpan? limit = null;
         string? temporalIssue = null;
@@ -49,7 +52,9 @@ internal sealed class SlaRulePlan(RuleDescriptor descriptor, SlaEvaluationBindin
         };
         if (percentage.HasValue && measurement.Value?.ToObject() is long availableTicks)
             measurement = measurement with { Value = QualityValue.From(100m * availableTicks / monitoringTicks) };
-        return result with { Measurement = measurement, Expectations = Array.AsReadOnly(new[] { declared }) };
+        var outcome = measurement.Complete && measurement.Diagnostics.Any(item => item.Code == SlaMeasurementPlan.NoFreshTimestamp)
+            ? RuleOutcome.Failed : result.Outcome;
+        return result with { Measurement = measurement, Outcome = outcome, Expectations = Array.AsReadOnly(new[] { declared }) };
     }
 
     internal static QualityExpectation DeclaredThreshold(SlaCommitmentKind kind, ContractDuration? duration, decimal? percentage)
