@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using System.Numerics;
 using Json.Schema;
 using Packata.Core.Contracts;
+using Packata.OpenDataContract.Mapping;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
 
@@ -242,6 +243,8 @@ public static class DescriptorValidation
             var evaluation = schema.Evaluate(instance,
                 new EvaluationOptions { OutputFormat = OutputFormat.Hierarchical, RequireFormatValidation = true });
             findings.AddRange(SchemaDiagnostics.Project(schema, evaluation, instance, profile));
+            if (profile.Format == "odcs" && mappingOptions.Odcs.EnableSpatialRfc0048)
+                ValidateSpatialCrs(instance, findings);
             if (profile.Format == "odcs" && mappingOptions.Odcs.EnableUcumUnits)
                 OdcsSemanticValidation.ValidateSlaUnits(root, findings, layer, mappingOptions.Odcs.AllowLegacySlaUnits, mappingOptions.Odcs.EnableSlaSemanticsRfc0071);
             return;
@@ -249,6 +252,49 @@ public static class DescriptorValidation
         if (profile.Format == "odcs") OdcsSemanticValidation.Validate(root, findings, mappingOptions.Odcs);
         NativeSemantics(syntax, format, baseUri, findings, profile.Format == "odcs", mappingOptions);
     }
+
+    private static void ValidateSpatialCrs(JsonElement root, List<ValidationFinding> findings)
+    {
+        if (SpatialMember(root, "schema") is not { ValueKind: JsonValueKind.Array } schemas) return;
+        var index = 0;
+        foreach (var table in schemas.EnumerateArray())
+            VisitSpatialProperties(table, $"$/schema/{index++}", findings);
+    }
+
+    private static void VisitSpatialProperties(JsonElement owner, string path, List<ValidationFinding> findings)
+    {
+        if (SpatialMember(owner, "properties") is not { ValueKind: JsonValueKind.Array } properties) return;
+        var ordinal = 0;
+        foreach (var field in properties.EnumerateArray())
+            VisitSpatialField(field, $"{path}/properties/{ordinal++}", findings);
+    }
+
+    private static void VisitSpatialField(JsonElement field, string path, List<ValidationFinding> findings)
+    {
+        if (field.ValueKind != JsonValueKind.Object) return;
+        CheckSpatialFieldCrs(field, path, findings);
+        VisitSpatialProperties(field, path, findings);
+        VisitSpatialField(SpatialMember(field, "items"), path + "/items", findings);
+        var map = SpatialMember(field, "map");
+        VisitSpatialField(SpatialMember(map, "key"), path + "/map/key", findings);
+        VisitSpatialField(SpatialMember(map, "value"), path + "/map/value", findings);
+    }
+
+    private static void CheckSpatialFieldCrs(JsonElement field, string path, List<ValidationFinding> findings)
+    {
+        var logicalType = SpatialMember(field, "logicalType");
+        var type = logicalType.ValueKind == JsonValueKind.String ? logicalType.GetString() : null;
+        if (type is not ("geometry" or "geography"))
+            return;
+
+        var crs = SpatialMember(SpatialMember(field, "logicalTypeOptions"), "crs");
+        var text = crs.ValueKind == JsonValueKind.String ? crs.GetString() : null;
+        if (SpatialRfc0048Mapper.CheckCrs(type, crs.ValueKind != JsonValueKind.Undefined, text) is { } issue)
+            findings.Add(new(ValidationLayers.Schema, issue.Code, MappingSeverity.Error, path + "/logicalTypeOptions/crs", issue.Message));
+    }
+
+    private static JsonElement SpatialMember(JsonElement element, string key)
+        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(key, out var value) ? value : default;
 
     private static void NativeSemantics(ContractSyntax syntax, string format, Uri? baseUri, List<ValidationFinding> findings, bool odcs, ContractMappingOptions mappingOptions)
     {

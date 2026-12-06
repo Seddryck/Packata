@@ -8,7 +8,8 @@ namespace Packata.Core.Execution;
 
 /// <summary>Compiles canonical value requirements over explicitly bound inputs and structural prerequisites.</summary>
 public sealed class ConstraintCompiler(IEnumerable<ConstraintInput> inputs,
-    IEnumerable<ConstraintRelationshipPrerequisite>? relationships = null) : IRuleCompiler<DataAsset>
+    IEnumerable<ConstraintRelationshipPrerequisite>? relationships = null,
+    Func<object, SpatialDescriptor, SpatialValueInspection>? inspectSpatial = null) : IRuleCompiler<DataAsset>
 {
     private readonly ConstraintInput[] _inputs = inputs.ToArray();
     private readonly ConstraintRelationshipPrerequisite[] _relationships = relationships?.ToArray() ?? [];
@@ -88,10 +89,7 @@ public sealed class ConstraintCompiler(IEnumerable<ConstraintInput> inputs,
     private IEnumerable<IExecutableRule> FieldPlans(DataSchema schema, ConstraintInput input, DataField field, string prefix)
     {
         var parser = new ConstraintValueParser(schema, field);
-        var type = field.LogicalType ?? "any";
-        var expectedType = field.Format is null ? $"logical type {type}" : $"logical type {type} ({field.Format})";
-        yield return CellPlan(input, field, $"{prefix}:logicalType", expectedType,
-            parser.Supported ? cell => cell.State == ConstraintCellState.Invalid : null, "LOGICAL_TYPE_OR_FORMAT_UNSUPPORTED");
+        yield return LogicalTypePlan(input, field, prefix, parser);
 
         if (!field.Nullable)
             yield return CellPlan(input, field, $"{prefix}:required", "non-null value", cell => cell.State is ConstraintCellState.Invalid or ConstraintCellState.Missing);
@@ -105,6 +103,58 @@ public sealed class ConstraintCompiler(IEnumerable<ConstraintInput> inputs,
             yield return CategoryPlan(input, field, $"{prefix}:category", domain, reference, parser.Supported);
         }
     }
+
+    private IExecutableRule LogicalTypePlan(ConstraintInput input, DataField field, string prefix, ConstraintValueParser parser)
+    {
+        if (field.Spatial is { Model: SpatialModel.Geometry or SpatialModel.Geography, Content: SpatialContent.Geometry } spatial)
+            return SpatialPlan(input, field, spatial, prefix);
+
+        var type = field.LogicalType ?? "any";
+        var expected = field.Format is null ? $"logical type {type}" : $"logical type {type} ({field.Format})";
+        return CellPlan(input, field, $"{prefix}:logicalType", expected,
+            parser.Supported ? cell => cell.State == ConstraintCellState.Invalid : null, "LOGICAL_TYPE_OR_FORMAT_UNSUPPORTED");
+    }
+
+    private IExecutableRule SpatialPlan(ConstraintInput input, DataField field, SpatialDescriptor spatial, string prefix)
+    {
+        var allowed = spatial.AllowedSubtypes;
+        var expected = allowed.Count == 0 ? "spatial geometry" : string.Join(", ", allowed);
+        var id = allowed.Count == 0 ? "spatial-value" : "spatial-subtype";
+        return Plan(input, $"{prefix}:{id}", [field.Name], QualityInputScope.Row, async (context, token) =>
+        {
+            if (inspectSpatial is null) return Incomplete("SPATIAL_DECODER_UNAVAILABLE");
+            var scan = await ScanAsync(input, [field.Name], context, token).ConfigureAwait(false);
+            var ordinal = scan.Ordinal(field.Name);
+            var tally = new ConstraintTally(context.Limits, expected);
+            var diagnostic = scan.DiagnosticCode;
+            for (var index = 0; index < scan.Rows.Count; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (scan.Rows[index][ordinal].Raw is not { } raw) continue;
+                var inspection = inspectSpatial(raw, spatial);
+                if (inspection.DiagnosticCode is { } code)
+                {
+                    diagnostic ??= code;
+                    continue;
+                }
+                if (SpatialViolation(inspection, allowed, spatial.AxisLayout) is { } violation)
+                    tally.Record(input.Source, index, [violation]);
+            }
+            return WithAllowedSubtypes(tally.Measure(scan.Rows.Count, diagnostic), allowed, context.Limits);
+        });
+    }
+
+    private static string? SpatialViolation(SpatialValueInspection inspection, IReadOnlyList<SpatialSubtype> allowed, SpatialAxisLayout? layout)
+    {
+        if (inspection.Subtype is not { } actual) return "invalid spatial value";
+        if (allowed.Count > 0 && !allowed.Contains(actual)) return actual.ToString();
+        return inspection.AxisLayoutMatches == false ? "coordinate layout differs from " + layout : null;
+    }
+
+    private static RuleMeasurement WithAllowedSubtypes(RuleMeasurement measurement, IReadOnlyList<SpatialSubtype> allowed, RuleLimits limits)
+        => allowed.Count > 0 && measurement.Evidence.Count == 0 && limits.MaxEvidence > 0
+            ? measurement with { Evidence = [new("allowedSubtypes", QualityValue.From(allowed.Select(type => type.ToString()).ToArray()))] }
+            : measurement;
 
     private static IEnumerable<IExecutableRule> DeclaredCellPlans(ConstraintInput input, DataField field, string prefix, ConstraintValueParser parser)
     {
@@ -249,6 +299,9 @@ public sealed class ConstraintCompiler(IEnumerable<ConstraintInput> inputs,
             => measure(context, cancellationToken);
     }
 }
+
+/// <summary>Decoded geometry information or an explicit capability diagnostic. A missing subtype without a diagnostic means invalid input.</summary>
+public readonly record struct SpatialValueInspection(SpatialSubtype? Subtype, bool? AxisLayoutMatches = null, string? DiagnosticCode = null);
 
 internal sealed class ConstraintTally(RuleLimits limits, object? expected)
 {

@@ -6,6 +6,12 @@ internal static class SpatialDeclarations
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    internal static IReadOnlySet<string> Rfc0048OptionNames { get; } = new HashSet<string>(StringComparer.Ordinal)
+    { "subType", "crs", "dimensions", "encoding", "algorithm", "bbox", "orientation", "epoch" };
+
+    internal static bool IsRfc0048Field(DataField field) => (field.LogicalType, field.Spatial?.Model) is
+        ("geometry", SpatialModel.Geometry) or ("geography", SpatialModel.Geography);
+
     internal static SpatialDescriptor? DataPackage(string? type, string? format) => type switch
     {
         "geopoint" => new(SubType: SpatialSubtype.Point, Dimensions: 2),

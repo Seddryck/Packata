@@ -19,6 +19,9 @@
     "id": "odcs-spatial-rfc0048",
     "uri": "https://seddryck.github.io/Packata/profiles/odcs-spatial-rfc0048/1.0",
     "label": "Packata ODCS spatial RFC-0048 proposal profile",
+    "status": "experimental",
+    "upstreamRevision": "8a4be1b6c52bd8f8b47ef71ef2aa53bc3aa6796d",
+    "upstreamUrl": "https://github.com/bitol-io/tsc/blob/8a4be1b6c52bd8f8b47ef71ef2aa53bc3aa6796d/rfcs/0048-geometry-geography.md",
     "format": "odcs",
     "dialect": "draft2019-09"
   },

@@ -162,7 +162,7 @@ public sealed class DefinitionResolutionTests
         using var workspace = new Workspace();
         workspace.Write("local.yaml", "description: Only explicit resolution inherits this");
         var text = Contract("""
-            {"name":"zone","logicalType":"geography","unit":"MW",
+            {"name":"zone","logicalType":"geography","unit":"MW","logicalTypeOptions":{"crs":"OGC:CRS84"},
              "authoritativeDefinitions":[{"type":"semanticDefinition","url":"local.yaml"}]}
             """, """ "slaProperties":[{"property":"latency","value":2,"unit":"hours"}], """);
         var source = workspace.Write("contract.json", text);

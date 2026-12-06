@@ -1,16 +1,32 @@
 using System.Collections;
 using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Packata.Core.Contracts;
 
 namespace Packata.OpenDataContract.Mapping;
 
-internal static class SpatialRfc0048Mapper
+internal static partial class SpatialRfc0048Mapper
 {
+    private const string AuthorityCode = "[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9][A-Za-z0-9._-]*";
+    private const string OgcUrn = "urn:ogc:def:crs:[A-Za-z][A-Za-z0-9._-]*:[A-Za-z0-9._-]*:[A-Za-z0-9][A-Za-z0-9._-]*";
+    internal const string CrsPattern = "^(?:" + AuthorityCode + "|" + OgcUrn + "|[\\s]*\\{[\\s\\S]*\\}[\\s]*)$";
+
+    [GeneratedRegex("^(?:" + AuthorityCode + "|" + OgcUrn + ")$", RegexOptions.CultureInvariant)]
+    private static partial Regex CrsLocator();
+
+    private static readonly HashSet<string> ProjJsonCrsTypes =
+    [
+        "GeographicCRS", "GeodeticCRS", "ProjectedCRS", "CompoundCRS", "BoundCRS", "VerticalCRS", "EngineeringCRS",
+        "TemporalCRS", "ParametricCRS", "DerivedGeographicCRS", "DerivedGeodeticCRS", "DerivedProjectedCRS",
+        "DerivedVerticalCRS", "DerivedEngineeringCRS", "DerivedTemporalCRS", "DerivedParametricCRS"
+    ];
+
     private static readonly HashSet<string> Algorithms = ["spherical", "vincenty", "thomas", "andoyer", "karney"];
     private static readonly HashSet<string> OptionNames = ["subType", "crs", "dimensions", "encoding", "algorithm", "bbox", "orientation", "epoch"];
 
     internal static SpatialDescriptor? Map(string? type, IReadOnlyDictionary<string, object>? options, bool enabled,
-        string path, ICollection<MappingDiagnostic> diagnostics)
+        string path, ICollection<MappingDiagnostic> diagnostics, string? physicalType)
     {
         if (type is not ("geometry" or "geography")) return null;
         if (!enabled)
@@ -23,28 +39,89 @@ internal static class SpatialRfc0048Mapper
         options ??= new Dictionary<string, object>();
         foreach (var key in options.Keys.Where(key => !OptionNames.Contains(key)))
             Error($"Unsupported spatial option '{key}' was retained in source metadata.", path, diagnostics);
-        var crs = Text(options, "crs", path, diagnostics);
+        var crs = ReadCrs(type, options, path, diagnostics);
         var algorithm = Text(options, "algorithm", path, diagnostics);
         var orientation = Text(options, "orientation", path, diagnostics);
-        var dimensions = Integer(options, "dimensions", path, diagnostics);
-        var subtype = EnumOption<SpatialSubtype>(options, "subType", path, diagnostics);
+        var layout = AxisLayout(options, path, diagnostics);
+        var (subtype, subtypes) = Subtypes(options, path, diagnostics);
         var encoding = EnumOption<SpatialEncoding>(options, "encoding", path, diagnostics);
         var epoch = Number(options, "epoch", path, diagnostics);
         var bbox = BoundingBox(options, path, diagnostics);
         var spatial = new SpatialDescriptor(type == "geometry" ? SpatialModel.Geometry : SpatialModel.Geography,
-            subtype, crs, dimensions, encoding, Algorithm: algorithm, Orientation: orientation, Epoch: epoch)
-        { BoundingBox = bbox };
+            subtype, crs, Encoding: encoding, Algorithm: algorithm, Orientation: orientation, Epoch: epoch)
+        { AxisLayout = layout, SubTypes = subtypes, BoundingBox = bbox };
         CheckCoordinates(spatial, path, diagnostics);
         CheckInterpretation(spatial, path, diagnostics);
+        CheckEncodingHint(options, physicalType, path, diagnostics);
         return spatial;
+    }
+
+    private static string? ReadCrs(string type, IReadOnlyDictionary<string, object> options, string path,
+        ICollection<MappingDiagnostic> diagnostics)
+    {
+        var hasCrs = options.TryGetValue("crs", out var crsValue);
+        var crs = crsValue as string;
+        if (CheckCrs(type, hasCrs, crs) is { } issue)
+            diagnostics.Add(new(issue.Code, MappingSeverity.Error, path + "/logicalTypeOptions/crs", issue.Message));
+        return crs;
+    }
+
+    private static void CheckEncodingHint(IReadOnlyDictionary<string, object> options, string? physicalType, string path,
+        ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (options.ContainsKey("encoding") || physicalType?.Trim().ToUpperInvariant() is not ("STRING" or "BINARY" or "JSON"))
+            return;
+
+        diagnostics.Add(new("SPATIAL_ENCODING_HINT", MappingSeverity.Warning, path + "/logicalTypeOptions/encoding",
+            "Declare the serialization encoding for spatial values stored in a generic physical type."));
+    }
+
+    internal static (string Code, string Message)? CheckCrs(string type, bool declared, string? crs)
+    {
+        if (!declared)
+            return ("SPATIAL_CRS_REQUIRED", $"Declare logicalTypeOptions.crs explicitly for {type}, for example OGC:CRS84 or EPSG:4326.");
+        if (string.IsNullOrWhiteSpace(crs))
+            return ("SPATIAL_CRS_MALFORMED", "Spatial CRS must be a non-empty string.");
+        if (crs.TrimStart().StartsWith('{'))
+            return IsProjJson(crs) ? null : ("SPATIAL_CRS_MALFORMED", "Inline PROJJSON must contain a valid CRS JSON object.");
+        if (crs.StartsWith("srid:", StringComparison.OrdinalIgnoreCase)
+            || crs.StartsWith("projjson:", StringComparison.OrdinalIgnoreCase)
+            || crs.Contains("://", StringComparison.Ordinal)
+            || (crs.StartsWith("urn:", StringComparison.OrdinalIgnoreCase)
+                && !crs.StartsWith("urn:ogc:def:crs:", StringComparison.OrdinalIgnoreCase)))
+        {
+            return ("SPATIAL_CRS_UNSUPPORTED", "Use an authority code, OGC CRS URN, or inline PROJJSON for the spatial CRS.");
+        }
+        if (CrsLocator().IsMatch(crs) && !char.IsWhiteSpace(crs[^1])) return null;
+        return ("SPATIAL_CRS_MALFORMED", "Use a valid authority code, OGC CRS URN, or inline PROJJSON for the spatial CRS.");
+    }
+
+    private static bool IsProjJson(string crs)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(crs);
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type)
+                || type.ValueKind != JsonValueKind.String || type.GetString() is not { } kind
+                || !ProjJsonCrsTypes.Contains(kind)) return false;
+            if (kind == "BoundCRS")
+            {
+                return root.TryGetProperty("source_crs", out _) && root.TryGetProperty("target_crs", out _)
+                    && root.TryGetProperty("transformation", out _);
+            }
+            return root.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(name.GetString());
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static void CheckCoordinates(SpatialDescriptor spatial, string path, ICollection<MappingDiagnostic> diagnostics)
     {
-        if (spatial.Model == SpatialModel.Geometry && string.IsNullOrWhiteSpace(spatial.Crs))
-            Error("Geometry requires an explicit CRS.", path, diagnostics);
-        if (spatial.Dimensions is not (null or 2 or 3 or 4)) Error("Spatial dimensions must be 2, 3, or 4.", path, diagnostics);
-        if (spatial.BoundingBox is { } bbox && bbox.Count != 2 * (spatial.Dimensions ?? 2))
+        if (spatial.BoundingBox is { } bbox && bbox.Count != 2 * (spatial.CoordinateCount ?? 2))
             Error("Spatial bbox must contain two bounds per coordinate dimension.", path, diagnostics);
     }
 
@@ -76,12 +153,44 @@ internal static class SpatialRfc0048Mapper
         return null;
     }
 
-    private static int? Integer(IReadOnlyDictionary<string, object> options, string key, string path, ICollection<MappingDiagnostic> diagnostics)
+    private static (SpatialSubtype? Scalar, IReadOnlyList<SpatialSubtype>? Array) Subtypes(
+        IReadOnlyDictionary<string, object> options, string path, ICollection<MappingDiagnostic> diagnostics)
     {
-        if (!options.TryGetValue(key, out var value)) return null;
-        if (value is not (string or bool) && int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer))
-            return integer;
-        Error($"Spatial option '{key}' must be an integer.", path, diagnostics);
+        if (!options.TryGetValue("subType", out var value)) return default;
+        if (value is string && TrySubtype(value, out var scalar)) return (scalar, null);
+        if (value is IEnumerable sequence and not (string or IDictionary))
+        {
+            var allowed = new List<SpatialSubtype>();
+            foreach (var item in sequence)
+            {
+                if (!TrySubtype(item, out var subtype) || allowed.Contains(subtype))
+                {
+                    Error("Spatial subType arrays must contain only distinct RFC-0048 geometry subtypes.", path, diagnostics);
+                    return default;
+                }
+                allowed.Add(subtype);
+            }
+            if (allowed.Count > 0) return (null, allowed);
+        }
+        Error("Spatial subType must be an RFC-0048 geometry subtype or a non-empty array of distinct subtypes.", path, diagnostics);
+        return default;
+    }
+
+    private static bool TrySubtype(object? value, out SpatialSubtype subtype)
+    {
+        subtype = default;
+        return value is string text && Enum.TryParse(text, out subtype)
+            && Enum.IsDefined(subtype) && text == subtype.ToString();
+    }
+
+    private static SpatialAxisLayout? AxisLayout(IReadOnlyDictionary<string, object> options, string path,
+        ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (!options.TryGetValue("dimensions", out var value)) return null;
+        if (value is string text && text is "XY" or "XYZ" or "XYM" or "XYZM")
+            return Enum.Parse<SpatialAxisLayout>(text);
+        Error("Spatial dimensions must be XY, XYZ, XYM, or XYZM. Replace legacy 2 with XY and 4 with XYZM. For 3, choose XYZ (elevation) or XYM (measure).",
+            path, diagnostics);
         return null;
     }
 

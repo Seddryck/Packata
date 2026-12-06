@@ -13,6 +13,8 @@ public sealed record ReaderRepresentationRequest(
     /// <value>The declared spatial encoding, when the field has one.</value>
     public SpatialEncoding? Encoding => Field.Spatial?.Encoding;
 
+    internal Action<DataField, object>? ValidateValue { get; init; }
+
     /// <summary>Identifies the field format.</summary>
     /// <value>The declared field format.</value>
     public string? Format => Field.Format;

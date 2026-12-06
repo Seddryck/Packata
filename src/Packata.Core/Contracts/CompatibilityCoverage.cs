@@ -152,6 +152,7 @@ internal static class CompatibilityCoverage
             ("integer" or "number" or "decimal", Format or "minimum" or "maximum" or ExclusiveMinimum or ExclusiveMaximum) => "leaf",
             ("array", "minItems" or "maxItems" or "uniqueItems") => "leaf",
             ("object", "minProperties" or "maxProperties" or Required) => "leaf",
+            ("geometry" or "geography", _) when SpatialDeclarations.Rfc0048OptionNames.Contains(key) => "leaf",
             // Temporal bound implications and additional logical types remain unsupported.
             ("date" or "time" or "timestamp" or "datetime", Format) => "leaf",
             _ => null

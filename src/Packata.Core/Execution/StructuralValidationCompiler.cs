@@ -3,7 +3,10 @@ using Packata.Core.Contracts;
 namespace Packata.Core.Execution;
 
 /// <summary>Observed column identity and authoritative logical type, when available. No inferred value guarantees.</summary>
-public sealed record ObservedColumn(string Name, string? LogicalType = null);
+public sealed record ObservedColumn(string Name, string? LogicalType = null)
+{
+    public string? PhysicalType { get; init; }
+}
 
 /// <summary>One input's unprojected structure. Null columns mean unavailable evidence, not an empty schema.</summary>
 public sealed record DatasetStructure(string AssetId, string Source, IReadOnlyList<ObservedColumn>? Columns,
@@ -144,9 +147,29 @@ public sealed class StructuralValidationCompiler : IRuleCompiler<DataAsset>
         var columns = input.Columns!.Where(c => c.Name == PhysicalName(field)).ToArray();
         if (columns.Length != 1) return Unknown("TYPE_COLUMN_UNAVAILABLE");
         var actual = columns[0].LogicalType;
+        if (field.Spatial is { Model: SpatialModel.Geometry or SpatialModel.Geography } spatial)
+            return MatchSpatialStorage(field, spatial, columns[0]);
         if (!KnownType(actual) || !KnownType(field.LogicalType)) return Unknown("TYPE_UNSUPPORTED");
         return Boolean(TypeFits(actual, field.LogicalType), 1,
             new("expected", QualityValue.From(field.LogicalType)), new("actual", QualityValue.From(actual)));
+    }
+
+    private static RuleMeasurement MatchSpatialStorage(DataField field, SpatialDescriptor spatial, ObservedColumn column)
+    {
+        if (column.LogicalType == field.LogicalType)
+            return Boolean(true, 1);
+        var actual = column.LogicalType;
+        if (actual is null && column.PhysicalType is "BYTE_ARRAY" or "FIXED_LEN_BYTE_ARRAY") actual = "binary";
+        if (actual is null) return Unknown("TYPE_UNSUPPORTED");
+        var expected = spatial.Encoding switch
+        {
+            SpatialEncoding.Wkt or SpatialEncoding.Ewkt => "string",
+            SpatialEncoding.Wkb or SpatialEncoding.Ewkb => "binary",
+            SpatialEncoding.GeoJson => "string",
+            _ => null
+        };
+        return expected is null ? Unknown("SPATIAL_STORAGE_UNSUPPORTED")
+            : Boolean(actual == expected, 1, new("expected", QualityValue.From(expected)), new("actual", QualityValue.From(actual)));
     }
 
     private RuleMeasurement Relationship(DataAsset sourceAsset, DatasetStructure source, DataRelationship relationship, DataContract? contract)
