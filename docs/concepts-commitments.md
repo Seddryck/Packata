@@ -58,7 +58,7 @@ timezone; Packata leaves that timezone unspecified instead of assuming one.
 ## Evaluate observed commitments
 
 The CLI can derive freshness and paired latency checks from ODCS declarations
-with the experimental [SLA semantics profile](contract-validation.md#experimental-sla-freshness-and-latency).
+with the experimental [SLA semantics profile]({{ '/standards/validation/' | relative_url }}#experimental-sla-freshness-and-latency).
 Deployment hosts can also supply the bindings directly.
 
 `Packata.Core.Execution.SlaRuleCompiler` compiles a normalized `Sla` with

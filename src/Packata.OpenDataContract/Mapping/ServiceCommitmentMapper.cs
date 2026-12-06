@@ -136,38 +136,67 @@ internal static class ServiceCommitmentMapper
         {
             var freshness = kind == CommitmentKind.Freshness;
             var elements = ParseTemporalElements(ElementPath(source, document, kind), "element", document);
-            if (elements.Length > (freshness ? 1 : 2) || (freshness && elements.Length != 1))
-            {
-                throw new SlaElementException("element", freshness ? "Freshness requires one date or timestamp field."
-                    : "Latency accepts at most two ordered timestamp fields.");
-            }
-
-            var available = ParseTemporalElements(source.AvailabilityElement, "availabilityElement", document);
-            if (source.AvailabilityElement is not null && (freshness || elements.Length == 0 || available.Length != 1))
-                throw new SlaElementException("availabilityElement", "Declare one availability field and an event field for latency.");
-
-            var eventReference = elements.FirstOrDefault();
-            var hasAvailability = elements.Length == 2 || available.Length == 1;
-            var eventTime = eventReference is null ? null : ResolveTimeElement(eventReference, "element", freshness,
-                allowDataset: !freshness && !hasAvailability, assets);
-            var listAvailability = elements.Length == 2
-                ? ResolveTimeElement(elements[1], "element", false, false, assets) : null;
-            var explicitAvailability = available.Length == 1
-                ? ResolveTimeElement(available[0], "availabilityElement", false, false, assets) : null;
-            if (listAvailability is not null && explicitAvailability is not null && listAvailability != explicitAvailability)
-                throw new SlaElementException("availabilityElement", "The availability field conflicts with the second element in the list.");
-
-            var availabilityTime = explicitAvailability ?? listAvailability;
-            eventReference = eventTime?.Reference ?? eventReference;
-            if (availabilityTime is not null && (eventTime is null || eventTime.Reference.Dataset != availabilityTime.Reference.Dataset
-                || eventTime.Column == availabilityTime.Column))
-                throw new SlaElementException("availabilityElement", "Event and availability must be distinct timestamp fields of the same dataset.");
-
+            var (eventTime, availability) = freshness
+                ? (ResolveFreshness(elements, source.AvailabilityElement, document), null)
+                : ResolveLatency(elements, source.AvailabilityElement, document);
+            var eventReference = eventTime?.Reference ?? elements.FirstOrDefault();
             AddDuration(source, kind, eventReference is null ? [] : [eventReference],
-                new(eventTime, availabilityTime, source.Scheduler, source.Schedule),
-                new(source.Element, source.AvailabilityElement, eventReference, availabilityTime?.Reference));
+                new(eventTime, availability, source.Scheduler, source.Schedule),
+                new(source.Element, source.AvailabilityElement, eventReference, availability?.Reference));
         }
 
+        private SlaTimeElement? ResolveFreshness(ElementReference[] elements, string? availability, DataContract document)
+        {
+            if (elements.Length != 1)
+                throw new SlaElementException("element", "Freshness requires one date or timestamp field.");
+            if (availability is not null)
+            {
+                _ = ParseTemporalElements(availability, "availabilityElement", document);
+                throw new SlaElementException("availabilityElement", "Declare one availability field and an event field for latency.");
+            }
+            return ResolveTimeElement(elements[0], "element", allowDate: true, allowDataset: false, assets);
+        }
+
+        private (SlaTimeElement? Event, SlaTimeElement? Availability) ResolveLatency(
+            ElementReference[] elements, string? availability, DataContract document)
+        {
+            if (elements.Length > 2)
+                throw new SlaElementException("element", "Latency accepts at most two ordered timestamp fields.");
+
+            var listed = elements.Length == 2 ? elements[1] : null;
+            var explicitReference = ParseAvailability(availability, elements.Length, document);
+            if (elements.Length == 0) return default;
+            var eventTime = ResolveTimeElement(elements[0], "element", allowDate: false,
+                allowDataset: listed is null && explicitReference is null, assets);
+            return (eventTime, ResolveAvailability(eventTime, listed, explicitReference));
+        }
+
+        private static ElementReference? ParseAvailability(string? availability, int eventCount, DataContract document)
+        {
+            var elements = ParseTemporalElements(availability, "availabilityElement", document);
+            if (availability is null) return null;
+            if (eventCount == 0 || elements.Length != 1)
+                throw new SlaElementException("availabilityElement", "Declare one availability field and an event field for latency.");
+            return elements[0];
+        }
+
+        private SlaTimeElement? ResolveAvailability(SlaTimeElement? eventTime, ElementReference? listed, ElementReference? explicitReference)
+        {
+            var listTime = listed is null ? null : ResolveTimeElement(listed, "element", false, false, assets);
+            var explicitTime = explicitReference is null ? null : ResolveTimeElement(explicitReference, "availabilityElement", false, false, assets);
+            if (listTime is not null && explicitTime is not null && listTime != explicitTime)
+                throw new SlaElementException("availabilityElement", "The availability field conflicts with the second element in the list.");
+
+            var availability = explicitTime ?? listTime;
+            if (availability is not null) ValidateTimestampPair(eventTime, availability);
+            return availability;
+        }
+
+        private static void ValidateTimestampPair(SlaTimeElement? eventTime, SlaTimeElement availability)
+        {
+            if (eventTime is null || eventTime.Reference.Dataset != availability.Reference.Dataset || eventTime.Column == availability.Column)
+                throw new SlaElementException("availabilityElement", "Event and availability must be distinct timestamp fields of the same dataset.");
+        }
         private void AddDuration(ServiceLevelAgreementProperty source, CommitmentKind kind, IReadOnlyList<ElementReference> elements,
             SlaTemporalSemantics? semantics = null, SlaElementDeclaration? provenance = null)
         {
@@ -339,10 +368,24 @@ internal static class ServiceCommitmentMapper
         if (reference.Field is null)
             throw new SlaElementException(member, "The reference must identify a field.");
 
-        var fields = matches[0].Schema?.Fields ?? [];
+        var (field, column) = ResolveField(matches[0], reference, member);
+        var isDate = allowDate && field.LogicalType == "date";
+        if (!isDate && field.LogicalType != "timestamp")
+        {
+            throw new SlaElementException(member, allowDate ? "Freshness requires a date or timestamp field."
+                : "Latency requires timestamp fields.");
+        }
+        var timezone = field.Constraints.FirstOrDefault(item => item.Kind == "defaultTimezone")?.Value as string;
+        if (!isDate) ValidateDefaultTimezone(timezone, member);
+        return new(new(matches[0].Id, reference.Field), column, isDate, timezone);
+    }
+
+    private static (DataField Field, string Column) ResolveField(DataAsset asset, ElementReference reference, string member)
+    {
+        var fields = asset.Schema?.Fields ?? [];
         var columns = new List<string>();
         DataField? field = null;
-        foreach (var segment in reference.Field.Split('.'))
+        foreach (var segment in reference.Field!.Split('.'))
         {
             var candidates = fields.Where(item => item.Name == segment).Take(2).ToArray();
             if (candidates.Length != 1)
@@ -351,19 +394,14 @@ internal static class ServiceCommitmentMapper
             columns.Add(field.PhysicalName ?? field.Name);
             fields = field.Children;
         }
-
-        var isDate = allowDate && field?.LogicalType == "date";
-        if (!isDate && field?.LogicalType != "timestamp")
-        {
-            throw new SlaElementException(member, allowDate ? "Freshness requires a date or timestamp field."
-                : "Latency requires timestamp fields.");
-        }
-        var timezone = field!.Constraints.FirstOrDefault(item => item.Kind == "defaultTimezone")?.Value as string;
-        if (!isDate && timezone is not null && !TimeZoneInfo.TryFindSystemTimeZoneById(timezone, out _))
-            throw new SlaElementException(member, $"The timestamp field declares an unknown defaultTimezone '{timezone}'.");
-        return new(new(matches[0].Id, reference.Field), string.Join('.', columns), isDate, timezone);
+        return (field!, string.Join('.', columns));
     }
 
+    private static void ValidateDefaultTimezone(string? timezone, string member)
+    {
+        if (timezone is not null && !TimeZoneInfo.TryFindSystemTimeZoneById(timezone, out _))
+            throw new SlaElementException(member, $"The timestamp field declares an unknown defaultTimezone '{timezone}'.");
+    }
     private static IReadOnlyList<ElementReference> ParseElements(string? text, DataContract document)
         => string.IsNullOrWhiteSpace(text) ? [] : text.Split(',').Select(item => ParseElement(item.Trim(), document)).ToArray();
 

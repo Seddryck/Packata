@@ -122,7 +122,7 @@ packata sla check orders.odcs.yaml --endpoint production --as-of 2026-11-28T10:0
 
 With the experimental RFC-0071 profile enabled, Packata can derive the check
 from the declared freshness field or paired latency fields. See the [SLA
-semantics profile](contract-validation.md#experimental-sla-freshness-and-latency)
+semantics profile]({{ '/standards/validation/' | relative_url }}#experimental-sla-freshness-and-latency)
 for activation and examples.
 
 For linked evidence, declare each threshold on the SLA property and link it to

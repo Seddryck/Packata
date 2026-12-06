@@ -101,26 +101,12 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
         var database = partition.Endpoint.Location is ConnectionLocation;
         var column = request.Binding.TimestampField;
         var deliveryColumn = request.Binding.EndTimestampField;
-        var semantics = request.Binding.TemporalSemantics;
-        if (semantics is not null && request.Binding.ScanEntireSource)
-        {
-            var delimited = partition.Endpoint.Format?.Name is "csv" or "tsv" or "psv";
-            var observation = new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                [column] = ParseDeclaredValue(reader.GetValue(timestampOrdinal), database, delimited, semantics.EventTime?.IsDate == true)
-            };
-            if (deliveryColumn is not null)
-                observation[deliveryColumn] = ParseDeclaredValue(reader.GetValue(windowOrdinal), database, delimited, date: false);
-            return observation;
-        }
+        if (request.Binding.TemporalSemantics is { } semantics && request.Binding.ScanEntireSource)
+            return ReadDeclaredObservation(reader, timestampOrdinal, windowOrdinal, partition, request.Binding, semantics);
 
         var timestamp = request.ResolveTimestamp(ParseTimestamp(reader.GetValue(windowOrdinal), database),
             endTimestamp: deliveryColumn is not null);
-        if (deliveryColumn is null && timestamp > request.Window.End)
-            throw new IncompleteRuleInputException("SLA_OUT_OF_WINDOW_TIMESTAMP");
-        if (partition.TimestampWindow is null && (timestamp < request.Window.Start
-            || (deliveryColumn is not null && timestamp >= request.Window.End)))
-            return null;
+        if (!IncludesTimestamp(timestamp, partition, request, deliveryColumn is not null)) return null;
 
         return deliveryColumn is null
             ? new Dictionary<string, object?>(StringComparer.Ordinal) { [column] = timestamp }
@@ -129,6 +115,29 @@ internal sealed class SlaEndpointObservations(DataContract contract, IDataEndpoi
                 [deliveryColumn] = timestamp,
                 [column] = ParseTimestamp(reader.GetValue(timestampOrdinal), database)
             };
+    }
+
+    private static bool IncludesTimestamp(DateTimeOffset timestamp, DataEndpointReadRequest partition,
+        SlaObservationRequest request, bool delivery)
+    {
+        if (!delivery && timestamp > request.Window.End)
+            throw new IncompleteRuleInputException("SLA_OUT_OF_WINDOW_TIMESTAMP");
+        return partition.TimestampWindow is not null || (timestamp >= request.Window.Start
+            && (!delivery || timestamp < request.Window.End));
+    }
+
+    private static IReadOnlyDictionary<string, object?> ReadDeclaredObservation(IDataReader reader, int timestampOrdinal,
+        int windowOrdinal, DataEndpointReadRequest partition, SlaEvaluationBinding binding, SlaTemporalSemantics semantics)
+    {
+        var database = partition.Endpoint.Location is ConnectionLocation;
+        var delimited = partition.Endpoint.Format?.Name is "csv" or "tsv" or "psv";
+        var observation = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            [binding.TimestampField] = ParseDeclaredValue(reader.GetValue(timestampOrdinal), database, delimited, semantics.EventTime?.IsDate == true)
+        };
+        if (binding.EndTimestampField is { } deliveryColumn)
+            observation[deliveryColumn] = ParseDeclaredValue(reader.GetValue(windowOrdinal), database, delimited, date: false);
+        return observation;
     }
 
     private static int ResolveColumn(IReadOnlyList<string> names, string column)

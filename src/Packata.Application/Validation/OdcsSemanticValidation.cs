@@ -85,16 +85,23 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
         Servers();
         Governance();
         Metadata(root, "$");
-        var sla = Objects(root, "slaProperties", "$");
+        ValidateSlaProperties();
+    }
+
+    private void ValidateSlaProperties()
+    {
+        var declarations = Objects(root, "slaProperties", "$");
         if (options.EnableSlaSemanticsRfc0071)
         {
-            foreach (var (declaration, path) in sla)
+            foreach (var (declaration, path) in declarations)
             {
                 if (declaration.ContainsKey("availabilityElement") && Text(declaration["availabilityElement"]) is null)
                     Error("ODCS_SLA_SEMANTICS", At(path, "availabilityElement"), "The availability element must be a field reference.");
             }
         }
-        if (options.EnableUcumUnits) ValidateSlaUnits(root, findings, ValidationLayers.Semantic, options.AllowLegacySlaUnits, options.EnableSlaSemanticsRfc0071);
+
+        if (options.EnableUcumUnits)
+            ValidateSlaUnits(root, findings, ValidationLayers.Semantic, options.AllowLegacySlaUnits, options.EnableSlaSemanticsRfc0071);
     }
 
     internal static void ValidateSlaUnits(JsonObject root, List<ValidationFinding> findings, ValidationLayers layer, bool allowLegacy, bool slaSemantics)

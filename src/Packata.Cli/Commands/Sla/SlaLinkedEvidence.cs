@@ -43,50 +43,43 @@ internal static class SlaLinkedEvidence
         {
             var executionId = identities.GetExecutionId(commitment);
             var (link, finding) = ReadLink(declaration.CustomProperties, executionId);
-            if (finding is not null)
-            {
-                if (slaSemantics && finding.Code == "MISSING_SLA_EVIDENCE")
-                {
-                    var (derived, derivationFinding) = DeriveBinding(contract, commitment, endpoint, executionId);
-                    if (derived is not null) bindings.Add(derived);
-                    if (derivationFinding is not null) findings.Add(derivationFinding);
-                }
-                else
-                {
-                    findings.Add(finding);
-                }
-                continue;
-            }
+            var (binding, problem) = finding is null
+                ? await BindLinkedEvidenceAsync(link, files, streams, contract, commitment, endpoint, executionId, token).ConfigureAwait(false)
+                : BindWithoutLink(finding, slaSemantics, contract, commitment, endpoint, executionId);
+            if (binding is not null) bindings.Add(binding);
+            if (problem is not null) findings.Add(problem);
+        }
+        return (new(slaId, bindings), findings.ToArray());
+    }
 
-            var measurement = await ReadEntryAsync(link, files, streams, token).ConfigureAwait(false);
-            if (measurement is null)
-            {
-                findings.Add(new(executionId, CompilationFindingKind.Invalid, "SLA_EVIDENCE_UNAVAILABLE",
-                    "The evidence file could not be read or does not contain the requested entry."));
-                continue;
-            }
+    private static (SlaEvaluationBinding? Binding, CompilationFinding? Finding) BindWithoutLink(
+        CompilationFinding finding, bool slaSemantics, DataContract contract, SlaCommitmentReference commitment,
+        string endpoint, string executionId)
+        => slaSemantics && finding.Code == "MISSING_SLA_EVIDENCE" ? DeriveBinding(contract, commitment, endpoint, executionId) : (null, finding);
 
-            var target = ResolveCommitmentTarget(contract, commitment, endpoint);
-            if (target is null)
-            {
-                findings.Add(new(executionId, CompilationFindingKind.Invalid, "SLA_EVIDENCE_TARGET_UNRESOLVED",
-                    "The commitment must resolve to one contract asset on the selected endpoint."));
-                continue;
-            }
-
-            var binding = measurement.Bind(commitment, target, endpoint);
-            if (binding is null)
-            {
-                findings.Add(new(executionId, CompilationFindingKind.Invalid, "INVALID_SLA_EVIDENCE_ENTRY",
-                    "The evidence entry must declare one applicable policy and its required fields."));
-            }
-            else
-            {
-                bindings.Add(binding);
-            }
+    private static async Task<(SlaEvaluationBinding? Binding, CompilationFinding? Finding)> BindLinkedEvidenceAsync(
+        (string File, string Entry) link, Dictionary<string, EvidenceFile?> files, IEndpointStreamResolver streams,
+        DataContract contract, SlaCommitmentReference commitment, string endpoint, string executionId, CancellationToken token)
+    {
+        var measurement = await ReadEntryAsync(link, files, streams, token).ConfigureAwait(false);
+        if (measurement is null)
+        {
+            return (null, new(executionId, CompilationFindingKind.Invalid, "SLA_EVIDENCE_UNAVAILABLE",
+                "The evidence file could not be read or does not contain the requested entry."));
         }
 
-        return (new(slaId, bindings), findings.ToArray());
+        var target = ResolveCommitmentTarget(contract, commitment, endpoint);
+        if (target is null)
+        {
+            return (null, new(executionId, CompilationFindingKind.Invalid, "SLA_EVIDENCE_TARGET_UNRESOLVED",
+                "The commitment must resolve to one contract asset on the selected endpoint."));
+        }
+
+        var binding = measurement.Bind(commitment, target, endpoint);
+        return binding is null
+            ? (null, new(executionId, CompilationFindingKind.Invalid, "INVALID_SLA_EVIDENCE_ENTRY",
+                "The evidence entry must declare one applicable policy and its required fields."))
+            : (binding, null);
     }
 
     private static async Task<Entry?> ReadEntryAsync((string File, string Entry) link, Dictionary<string, EvidenceFile?> files,

@@ -162,8 +162,7 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
 
     private static BindingFinding? ValidateContext(Commitment commitment, SlaEvaluationBinding binding, RuleCompilationContext context)
     {
-        if (binding.CalendarTimeZone is null && (commitment.Duration?.CalendarMonths > 0 || binding.Lookback?.CalendarMonths > 0
-            || commitment.Window is { UtcOffset: null }))
+        if (NeedsCalendarTimeZone(commitment, binding))
         {
             return new(CompilationFindingKind.MissingBinding, "MISSING_SLA_TIME_ZONE",
                 "Calendar months and offsetless daily windows require an explicit calendar time zone.");
@@ -179,19 +178,28 @@ public sealed class SlaRuleCompiler(SlaEvaluationBindings bindings) : IRuleCompi
                 return TargetMismatch();
         }
 
-        if ((commitment.Semantics?.EventTime is { } eventTime
-                && (binding.TimestampField != eventTime.Column || !MatchesElement(binding.Target, eventTime.Reference, asset)))
-            || (commitment.Semantics?.AvailabilityTime is { } availability
-                && (binding.EndTimestampField != availability.Column
-                    || (availability.Reference.Dataset != binding.Target.AssetId && availability.Reference.Dataset != asset?.Name))))
+        if (!MatchesTemporalFields(commitment.Semantics, binding, asset))
         {
             return new(CompilationFindingKind.Invalid, "SLA_EVIDENCE_FIELD_MISMATCH",
                 "The evidence timestamp fields must match the declared event and availability fields.");
         }
-
         if (commitment.Elements.Count == 0 || MatchesElement(binding.Target, commitment.Elements[0], asset))
             return null;
         return TargetMismatch();
+    }
+
+    private static bool NeedsCalendarTimeZone(Commitment commitment, SlaEvaluationBinding binding) =>
+        binding.CalendarTimeZone is null && (commitment.Duration?.CalendarMonths > 0 || binding.Lookback?.CalendarMonths > 0
+            || commitment.Window is { UtcOffset: null });
+
+    private static bool MatchesTemporalFields(SlaTemporalSemantics? semantics, SlaEvaluationBinding binding, DataAsset? asset)
+    {
+        if (semantics?.EventTime is { } eventTime
+            && (binding.TimestampField != eventTime.Column || !MatchesElement(binding.Target, eventTime.Reference, asset)))
+            return false;
+
+        return semantics?.AvailabilityTime is not { } availability || (binding.EndTimestampField == availability.Column
+            && (availability.Reference.Dataset == binding.Target.AssetId || availability.Reference.Dataset == asset?.Name));
     }
 
     private static DataAsset? FindBoundAsset(SlaEvaluationBinding binding, DataContract contract)

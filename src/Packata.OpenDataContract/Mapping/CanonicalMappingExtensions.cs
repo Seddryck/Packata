@@ -26,6 +26,23 @@ public static class CanonicalMappingExtensions
         var declaration = !normalizeUnit && SlaDurationUnits.Matches(commitment.DeclaredDuration, commitment.Duration)
             ? commitment.DeclaredDuration! : SlaDurationUnits.StandardDeclaration(commitment.Duration);
         var semantics = commitment.TemporalSemantics;
+        var (element, availabilityElement) = ProjectElements(commitment);
+        return new()
+        {
+            Property = property,
+            Value = declaration.Value,
+            Unit = declaration.Unit,
+            Description = commitment.Description,
+            Element = element,
+            AvailabilityElement = availabilityElement,
+            Scheduler = semantics?.Scheduler,
+            Schedule = semantics?.Schedule
+        };
+    }
+
+    private static (string? Element, string? Availability) ProjectElements(DurationCommitment commitment)
+    {
+        var semantics = commitment.TemporalSemantics;
         var eventReference = semantics?.EventTime?.Reference;
         var availability = semantics?.AvailabilityTime?.Reference;
         var element = eventReference is not null ? ElementText(eventReference)
@@ -38,17 +55,7 @@ public static class CanonicalMappingExtensions
             availabilityElement = native.AvailabilityElement;
         }
 
-        return new()
-        {
-            Property = property,
-            Value = declaration.Value,
-            Unit = declaration.Unit,
-            Description = commitment.Description,
-            Element = element,
-            AvailabilityElement = availabilityElement,
-            Scheduler = semantics?.Scheduler,
-            Schedule = semantics?.Schedule
-        };
+        return (element, availabilityElement);
     }
 
     private static string ElementText(ElementReference item) =>

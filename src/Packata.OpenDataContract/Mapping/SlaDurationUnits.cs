@@ -14,23 +14,25 @@ internal static class SlaDurationUnits
         if (StandardTicks(token) != 0) return null;
         if (token is null) return Invalid("A duration requires a unit. Use ms, s, min, h, d, wk, mo or a.");
         if (token == "m") return Invalid("The unit 'm' denotes metres in UCUM. Use 'min' for minutes.");
-        if (Alias(token) is { } alias)
-        {
-            var migration = alias.Calendar
-                ? $"The fixed UCUM code '{alias.Code}' changes its meaning. Use it only if you intend a fixed duration."
-                : token is "y" or "yr" or "years"
-                    ? "Use 'a' for a fixed 365.25-day year. Review commitments that used calendar years in earlier Packata versions."
-                    : $"Use '{alias.Code}' instead.";
-            return allowLegacy
-                ? new("ODCS_SLA_UNIT_DEPRECATED", MappingSeverity.Warning, $"Legacy SLA unit '{token}'. {migration}")
-                : new("ODCS_SLA_UNIT_POLICY", MappingSeverity.Error,
-                    $"Strict experimental SLA unit policy disallows the legacy unit '{token}'. {migration}");
-        }
+        if (Alias(token) is { } alias) return LegacyFinding(token, alias, allowLegacy);
 
         var lower = token.ToLowerInvariant();
         if (StandardTicks(lower) != 0 || Alias(lower) is not null)
             return Invalid($"The SLA unit '{token}' has incorrect casing. Use the case-sensitive code '{Alias(lower)?.Code ?? lower}'.");
         return Invalid($"Unsupported SLA duration unit '{token}'. Use ms, s, min, h, d, wk, mo or a.");
+    }
+
+    private static UnitFinding LegacyFinding(string token, LegacyAlias alias, bool allowLegacy)
+    {
+        var migration = alias.Calendar
+            ? $"The fixed UCUM code '{alias.Code}' changes its meaning. Use it only if you intend a fixed duration."
+            : token is "y" or "yr" or "years"
+                ? "Use 'a' for a fixed 365.25-day year. Review commitments that used calendar years in earlier Packata versions."
+                : $"Use '{alias.Code}' instead.";
+        return allowLegacy
+            ? new("ODCS_SLA_UNIT_DEPRECATED", MappingSeverity.Warning, $"Legacy SLA unit '{token}'. {migration}")
+            : new("ODCS_SLA_UNIT_POLICY", MappingSeverity.Error,
+                $"Strict experimental SLA unit policy disallows the legacy unit '{token}'. {migration}");
     }
 
     private static UnitFinding Invalid(string message) => new("ODCS_SLA_UNIT", MappingSeverity.Error, message);

@@ -97,12 +97,13 @@ internal static class CompatibilityCoverage
                 && (context != OdcsOptions || (decimal.TryParse(text, out var mapped) && mapped == invariant));
         }
 
-        private string? Rule(string context, string key, string? type) => context switch
+        private string? Rule(string context, string key, string? type)
+            => OdcsMemberRule(context, key, type) ?? PackageMemberRule(context, key);
+
+        private string? OdcsMemberRule(string context, string key, string? type) => context switch
         {
-            "odcs" when slaDurations && key == "slaProperties" => "odcs-sla-duration[]",
-            "odcs-sla-duration" when slaTemporal && key is "availabilityElement" or "schedule" or "scheduler" => "leaf",
-            "odcs-sla-duration" => key is "property" or "element" or "description" or "value" or "unit" ? "leaf" : null,
-            "odcs" => OdcsRule(key),
+            "odcs" => OdcsRootRule(key),
+            "odcs-sla-duration" => OdcsSlaRule(key),
             "odcs-description" => key is "purpose" or "usage" or "limitations" ? "leaf" : null,
             "odcs-dataset" => OdcsDatasetRule(key),
             OdcsField => OdcsFieldRule(key),
@@ -110,6 +111,11 @@ internal static class CompatibilityCoverage
             OdcsOptions => satisfactionFacets && type is "number" or "decimal" && key is "precision" or "scale"
                 ? "leaf" : OdcsOptionsRule(type, key),
             "server" => ServerRule(key),
+            _ => null
+        };
+
+        private string? PackageMemberRule(string context, string key) => context switch
+        {
             "package" => PackageRule(key),
             "resource" => ResourceRule(key),
             "dp-schema" => satisfactionFacets && key == "fieldsMatch" ? "leaf" : DataPackageSchemaRule(key),
@@ -119,12 +125,20 @@ internal static class CompatibilityCoverage
             _ => null
         };
 
-        private static string? OdcsRule(string key) => key switch
+        private string? OdcsSlaRule(string key) => key switch
+        {
+            "availabilityElement" or "schedule" or "scheduler" when slaTemporal => "leaf",
+            "property" or "element" or "description" or "value" or "unit" => "leaf",
+            _ => null
+        };
+
+        private string? OdcsRootRule(string key) => key switch
         {
             "apiVersion" or "kind" or "id" or "name" or "version" or "status" or "domain" or "tags" => "leaf",
             Description => "odcs-description",
             "schema" => "odcs-dataset[]",
             "servers" => "server[]",
+            "slaProperties" when slaDurations => "odcs-sla-duration[]",
             _ => null
         };
 
