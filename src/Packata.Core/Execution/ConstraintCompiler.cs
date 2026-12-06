@@ -138,17 +138,20 @@ public sealed class ConstraintCompiler(IEnumerable<ConstraintInput> inputs,
                     continue;
                 }
                 if (SpatialViolation(inspection, allowed, spatial.AxisLayout) is { } violation)
-                    tally.Record(input.Source, index, [violation]);
+                    tally.Record(input.Source, index, [violation.Observed], violation.Code);
             }
             return WithAllowedSubtypes(tally.Measure(scan.Rows.Count, diagnostic), allowed, context.Limits);
         });
     }
 
-    private static string? SpatialViolation(SpatialValueInspection inspection, IReadOnlyList<SpatialSubtype> allowed, SpatialAxisLayout? layout)
+    private static (string Observed, string Code)? SpatialViolation(SpatialValueInspection inspection,
+        IReadOnlyList<SpatialSubtype> allowed, SpatialAxisLayout? layout)
     {
-        if (inspection.Subtype is not { } actual) return "invalid spatial value";
-        if (allowed.Count > 0 && !allowed.Contains(actual)) return actual.ToString();
-        return inspection.AxisLayoutMatches == false ? "coordinate layout differs from " + layout : null;
+        if (inspection.Subtype is not { } actual) return ("invalid spatial value", "SPATIAL_VALUE_INVALID");
+        if (allowed.Count > 0 && !allowed.Contains(actual)) return (actual.ToString(), "SPATIAL_SUBTYPE_MISMATCH");
+        return inspection.AxisLayoutMatches == false
+            ? ("coordinate layout differs from " + layout, "SPATIAL_AXIS_LAYOUT_MISMATCH")
+            : null;
     }
 
     private static RuleMeasurement WithAllowedSubtypes(RuleMeasurement measurement, IReadOnlyList<SpatialSubtype> allowed, RuleLimits limits)
@@ -308,17 +311,19 @@ internal sealed class ConstraintTally(RuleLimits limits, object? expected)
     private readonly List<RuleEvidence> _evidence = [];
     private long _violations;
 
-    public void Record(string source, int rowIndex, IEnumerable<object?> observed)
+    public void Record(string source, int rowIndex, IEnumerable<object?> observed, string? code = null)
     {
         _violations++;
         if (_evidence.Count >= limits.MaxEvidence) return;
-        _evidence.Add(new("violation", QualityValue.From(new Dictionary<string, object?>
+        var evidence = new Dictionary<string, object?>
         {
             ["file"] = source,
             ["record"] = rowIndex + 1L,
             ["observed"] = observed.Select(EvidenceValue).ToArray(),
             ["expected"] = EvidenceValue(expected)
-        })));
+        };
+        if (code is not null) evidence["code"] = code;
+        _evidence.Add(new("violation", QualityValue.From(evidence)));
     }
 
     public RuleMeasurement Measure(long population, string? diagnostic = null)

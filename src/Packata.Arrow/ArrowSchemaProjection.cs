@@ -25,6 +25,8 @@ public static class ArrowSchemaProjection
     public static ArrowSchemaResult Map(DataSchema schema)
     {
         var diagnostics = new List<ArrowDiagnostic>();
+        if (schema.SpatialExtent is not null)
+            diagnostics.Add(new("SPATIAL_EXTENT_EXPORT", "$/spatialExtent", "The Arrow projection omits the declared dataset spatial extent."));
         var fields = schema.Fields.Select(f => Field(FieldTypeResolver.Resolve(f, new(SourcePath: f.Name)), diagnostics)).ToArray();
         diagnostics.Add(new("ARROW_CONSTRAINTS", "$", "Arrow nullability describes values; field presence, uniqueness, quality rules and other contract constraints require separate validation."));
         return new(diagnostics.Any(d => d.IsError) ? null : new Schema(fields!, Metadata(schema.Extensions)), diagnostics);

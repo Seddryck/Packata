@@ -70,6 +70,7 @@ public sealed record DataSchema(
     public IReadOnlyList<DataMeasure> Measures { get; init; } = [];
     public IReadOnlyList<IReadOnlyList<string>> UniqueKeys { get; init; } = [];
     public IReadOnlyList<DataIndex> Indexes { get; init; } = [];
+    public SpatialExtent? SpatialExtent { get; init; }
     public IReadOnlyList<string> PrimaryKey { get; init; } = PrimaryKey ?? [];
     public IReadOnlyList<DataRelationship> Relationships { get; init; } = Relationships ?? [];
     public ExtensionMetadata Extensions { get; init; } = Extensions ?? ExtensionMetadata.Empty;

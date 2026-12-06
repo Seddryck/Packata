@@ -224,6 +224,35 @@ public sealed class SpatialMappingTests
             Is.EqualTo(new PhysicalTypeContext("postgresql", "postgis", "source")));
     }
 
+    [TestCase("")]
+    [TestCase("      crs: OGC:CRS84\n")]
+    public void Native_extent_round_trip_keeps_dataset_and_property_bounds_separate(string crs)
+    {
+        var yaml = $$"""
+            schema:
+              - name: places
+                spatialExtent:
+                  bbox: [2.5, 49.5, 6.4, 51.6]
+            {{crs}}    properties:
+                  - name: boundary
+                    logicalType: geometry
+                    logicalTypeOptions: {crs: 'EPSG:28992', bbox: [12000, 300000, 280000, 620000]}
+                  - name: location
+                    logicalType: geography
+                    logicalTypeOptions: {crs: 'OGC:CRS84', bbox: [0, 10, 1, 15]}
+            """;
+        var native = Load(yaml);
+        var serialized = new DataContractSerializer().Serialize(native);
+        foreach (var document in new[] { native, Load(serialized) })
+        {
+            var mapped = document.ToCanonicalContract(SpatialOptions).RequireValue().Assets[0].Schema!;
+            Assert.That(mapped.SpatialExtent!.BoundingBox, Is.EqualTo(new[] { 2.5, 49.5, 6.4, 51.6 }));
+            Assert.That(mapped.SpatialExtent.DeclaredCrs, Is.EqualTo(crs.Length == 0 ? null : "OGC:CRS84"));
+            Assert.That(mapped.Fields[0].Spatial!.BoundingBox, Is.EqualTo(new[] { 12000d, 300000d, 280000d, 620000d }));
+            Assert.That(mapped.Fields[1].Spatial!.BoundingBox, Is.EqualTo(new[] { 0d, 10d, 1d, 15d }));
+        }
+    }
+
     private static string Field(string type, string options, string? physicalType = null) => $$"""
         schema:
           - name: places
