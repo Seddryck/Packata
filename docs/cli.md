@@ -34,7 +34,7 @@ The existing `packata infer` command remains available.
 | `sla check` | [Observed service commitments](#check-service-commitments) |
 | `quality plan` | [Plan quality rules]({{ '/cli-quality/#plan-and-execute-quality-rules' | relative_url }}) |
 | `quality run` | [Quality execution and OORS reports]({{ '/cli-quality/' | relative_url }}) |
-| lineage export | [OpenLineage](#export-declared-lineage) |
+| `lineage export` | [OpenLineage](#export-declared-lineage) |
 | `custom render` | [Project-defined rendering](#render-with-a-net-plugin) |
 | `dialect export` | [CSV dialect](#export-a-csv-dialect) |
 | `dialect infer` | [Infer CSV parsing settings](#infer-csv-parsing-settings) |
