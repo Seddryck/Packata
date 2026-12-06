@@ -49,6 +49,11 @@ internal sealed partial class StructuredSchemaExport(string outputFormat, List<G
 
     private void ReportSchemaPolicies(DataAsset asset)
     {
+        if (asset.Schema?.SpatialExtent is not null)
+        {
+            diagnostics.Add(new("SPATIAL_EXTENT_EXPORT", "Warning", asset.Id + "/spatialExtent",
+                "The target format omits the declared dataset spatial extent.", outputFormat));
+        }
         if (format is "iceberg-json" or "paimon-json") { ReportLakehousePolicies(asset); return; }
         if (asset.Schema!.PrimaryKey.Count > 0 || asset.Schema.Relationships.Count > 0)
             Info("SCHEMA_RELATIONAL", asset.Id, "Primary keys and relationships cannot be enforced by this schema format. Their declarations are preserved in Packata metadata.");

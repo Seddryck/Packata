@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Packata.Core;
+using YamlDotNet.Serialization;
 
 namespace Packata.OpenDataContract;
 public class SchemaObject : SchemaElement
@@ -34,6 +35,24 @@ public class SchemaObject : SchemaElement
     /// </value>
     [Label("Data Granularity")]
     public string? DataGranularityDescription { get; set; }
+
+    private object? spatialExtent;
+
+    /// <summary>Native experimental RFC-0048 extent declaration.</summary>
+    /// <value>The dataset bounding box and optional CRS in the source descriptor.</value>
+    [Label("Spatial Extent")]
+    public object? SpatialExtent
+    {
+        get => spatialExtent;
+        set
+        {
+            spatialExtent = value;
+            HasSpatialExtent = true;
+        }
+    }
+
+    [YamlIgnore]
+    internal bool HasSpatialExtent { get; private set; }
 
     /// <summary>
     /// A list of properties for the object.

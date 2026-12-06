@@ -97,16 +97,26 @@ internal static class CompatibilityCoverage
                 && (context != OdcsOptions || (decimal.TryParse(text, out var mapped) && mapped == invariant));
         }
 
-        private string? Rule(string context, string key, string? type) => context switch
+        private string? Rule(string context, string key, string? type)
+            => context == "server" || context.StartsWith("odcs", StringComparison.Ordinal)
+                ? OdcsMemberRule(context, key, type) : PackageMemberRule(context, key);
+
+        private string? OdcsMemberRule(string context, string key, string? type) => context switch
         {
             "odcs" => OdcsRule(key),
             "odcs-description" => key is "purpose" or "usage" or "limitations" ? "leaf" : null,
             "odcs-dataset" => OdcsDatasetRule(key),
+            "odcs-spatial-extent" => key is "bbox" or "crs" ? "leaf" : null,
             OdcsField => OdcsFieldRule(key),
             "odcs-enum" => key == "value" ? "leaf" : null,
             OdcsOptions => satisfactionFacets && type is "number" or "decimal" && key is "precision" or "scale"
                 ? "leaf" : OdcsOptionsRule(type, key),
             "server" => ServerRule(key),
+            _ => null
+        };
+
+        private string? PackageMemberRule(string context, string key) => context switch
+        {
             "package" => PackageRule(key),
             "resource" => ResourceRule(key),
             "dp-schema" => satisfactionFacets && key == "fieldsMatch" ? "leaf" : DataPackageSchemaRule(key),
@@ -129,6 +139,7 @@ internal static class CompatibilityCoverage
         {
             "name" or "physicalName" or "physicalType" or Description => "leaf",
             "properties" => "odcs-field[]",
+            "spatialExtent" => "odcs-spatial-extent",
             _ => null
         };
 

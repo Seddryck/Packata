@@ -193,6 +193,20 @@ public class DataValidateCommandTests
             Is.EqualTo(new[] { "SPATIAL_SUBTYPE_MISMATCH", "SPATIAL_VALUE_INVALID" }));
     }
 
+    [Test]
+    public async Task Spatial_extent_is_declaration_metadata_during_dataset_validation()
+    {
+        using var workspace = new CliWorkspace();
+        var (source, environment) = SpatialContract(workspace, "wkt", nullable: null);
+        var contract = File.ReadAllText(source).Replace("    properties:",
+            "    spatialExtent: {bbox: [2.5, 49.5, 6.4, 51.6]}\n    properties:", StringComparison.Ordinal);
+        workspace.Write("contract.yaml", contract);
+        workspace.Write("orders.csv", "id,name\n1,POINT (100 40)\n");
+        var result = await CliWorkspace.RunWithEnvironment(environment, "data", "validate", source, "--output-format", "json");
+        Assert.That(result.ExitCode, Is.Zero, result.Error + result.Output);
+        Assert.That((string?)Check(JObject.Parse(result.Output), ":name:spatial-subtype")["outcome"], Is.EqualTo("Passed"));
+    }
+
     private static string CsvCell(string value) => "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 
     private static (string Source, Dictionary<string, string?> Environment) SpatialContract(CliWorkspace workspace, string encoding, bool? nullable)
