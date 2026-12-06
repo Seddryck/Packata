@@ -13,7 +13,7 @@ public sealed class SpatialProfileValidationTests
 
     [TestCase("geometry", "{\"crs\":\"EPSG:4326\",\"subType\":\"Point\",\"encoding\":\"geojson\"}")]
     [TestCase("geography", "{}")]
-    [TestCase("geography", "{\"dimensions\":3,\"bbox\":[0,0,0,1,1,1],\"epoch\":2024.5,\"algorithm\":\"karney\",\"orientation\":\"counterclockwise\"}")]
+    [TestCase("geography", "{\"dimensions\":\"XYZ\",\"bbox\":[0,0,0,1,1,1],\"epoch\":2024.5,\"algorithm\":\"karney\",\"orientation\":\"counterclockwise\"}")]
     public void ProposedSpatialProfile_IsExplicitAndDoesNotWeakenStandardSchema(string type, string options)
     {
         var text = Document(type, options);
@@ -57,7 +57,7 @@ public sealed class SpatialProfileValidationTests
     [TestCase("geography", "{\"subType\":\"Feature\"}")]
     [TestCase("geography", "{\"encoding\":\"topojson\"}")]
     [TestCase("geography", "{\"bbox\":[0,0,1]}")]
-    [TestCase("geography", "{\"dimensions\":4,\"bbox\":[0,0,1,1]}")]
+    [TestCase("geography", "{\"dimensions\":\"XYZM\",\"bbox\":[0,0,1,1]}")]
     [TestCase("geography", "{\"epoch\":\"2024.5\"}")]
     [TestCase("geography", "{\"unknownOption\":true}")]
     [TestCase("integer", "{\"encoding\":\"geojson\"}")]
@@ -66,6 +66,28 @@ public sealed class SpatialProfileValidationTests
         var result = Validate(Document(type, options));
         Assert.That(result.Valid, Is.False);
         Assert.That(result.Layers[0].State, Is.EqualTo(ValidationState.Failed));
+    }
+
+    [TestCase("XY")]
+    [TestCase("XYZ")]
+    [TestCase("XYM")]
+    [TestCase("XYZM")]
+    public void ExplicitAxesSurviveJsonMapping(string layout)
+    {
+        var text = Document("geography", $$"""{"crs":"OGC:CRS84","dimensions":"{{layout}}"}""");
+        Assert.That(Validate(text).Valid, Is.True);
+        var mapped = (ContractDocument.Parse(text) with { MappingOptions = SpatialOptions }).Map();
+        Assert.That(mapped.RequireValue().Assets[0].Schema!.Fields[0].Spatial!.AxisLayout,
+            Is.EqualTo(Enum.Parse<SpatialAxisLayout>(layout)));
+    }
+
+    [TestCase(ValidationLayers.Schema)]
+    [TestCase(ValidationLayers.Semantic)]
+    public void NumericDimensionsProvideMigrationGuidance(ValidationLayers layer)
+    {
+        var report = Validate(Document("geography", """{"crs":"OGC:CRS84","dimensions":3}"""), layer);
+        Assert.That(report.Valid, Is.False);
+        Assert.That(report.Diagnostics.Select(item => item.Message), Has.Some.Contains("choose XYZ (elevation) or XYM (measure)"));
     }
 
     [Test]

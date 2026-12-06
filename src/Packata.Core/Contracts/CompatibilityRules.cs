@@ -182,6 +182,12 @@ internal static class CompatibilityRules
                 NestedUnits(beforeMap.Key, afterMap.Key, change.Path.Append("map").Append("key"));
                 NestedUnits(beforeMap.Value, afterMap.Value, change.Path.Append("map").Append("value"));
             }
+            if (previous.Spatial?.AxisLayout is { } beforeLayout && current.Spatial?.AxisLayout is { } afterLayout
+                && beforeLayout != afterLayout)
+            {
+                Add("spatial-axis-layout", CompatibilityClassification.Breaking,
+                    "The coordinate axes changed. Consumers cannot assume equivalent ordinates.", "spatial", "axisLayout");
+            }
             if (!Equal(previous.Spatial, current.Spatial))
                 Add("spatial-semantics", CompatibilityClassification.Unknown, "Spatial model, CRS, dimensions, or encoding changed; spatial containment requires a dedicated policy.", "spatial");
             if (!Equal(previous.Extensions, current.Extensions))

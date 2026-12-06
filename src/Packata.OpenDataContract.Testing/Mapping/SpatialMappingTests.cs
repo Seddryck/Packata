@@ -15,7 +15,7 @@ public sealed class SpatialMappingTests
     [TestCase("geography", SpatialModel.Geography)]
     public void Map_SameCoordinates_PreservesDeclaredSpatialModel(string type, SpatialModel expected)
     {
-        var native = Load(Field(type, "{subType: Point, crs: 'EPSG:4326', dimensions: 2, encoding: geojson}"));
+        var native = Load(Field(type, "{subType: Point, crs: 'EPSG:4326', dimensions: XY, encoding: geojson}"));
         var result = native.ToCanonicalContract(SpatialOptions);
         var field = result.RequireValue().Assets.Single().Schema!.Fields.Single();
         Assert.That(result.Diagnostics, Is.Empty);
@@ -26,12 +26,13 @@ public sealed class SpatialMappingTests
         Assert.That(native.Schema[0].Properties[0].Examples!.Single(), Does.Contain("[4.35,50.85]"));
     }
 
-    [TestCase(2, "[-180, -90, 180, 90]")]
-    [TestCase(3, "[-180, -90, 0, 180, 90, 100]")]
-    [TestCase(4, "[-180, -90, 0, 0, 180, 90, 100, 10]")]
-    public void NativeRoundTrip_PreservesSpatialOptionsAndScalarKinds(int dimensions, string bbox)
+    [TestCase(SpatialAxisLayout.XY, 2, "[-180, -90, 180, 90]")]
+    [TestCase(SpatialAxisLayout.XYZ, 3, "[-180, -90, 0, 180, 90, 100]")]
+    [TestCase(SpatialAxisLayout.XYM, 3, "[-180, -90, 0, 180, 90, 100]")]
+    [TestCase(SpatialAxisLayout.XYZM, 4, "[-180, -90, 0, 0, 180, 90, 100, 10]")]
+    public void NativeRoundTrip_PreservesSpatialOptionsAndScalarKinds(SpatialAxisLayout layout, int dimensions, string bbox)
     {
-        var yaml = Field("geography", $"{{subType: Point, crs: 'OGC:CRS84', dimensions: {dimensions}, encoding: ewkb, algorithm: karney, bbox: {bbox}, orientation: counterclockwise, epoch: 2024.5}}");
+        var yaml = Field("geography", $"{{subType: Point, crs: 'OGC:CRS84', dimensions: {layout}, encoding: ewkb, algorithm: karney, bbox: {bbox}, orientation: counterclockwise, epoch: 2024.5}}");
         var first = Load(yaml);
         var second = Load(new DataContractSerializer().Serialize(first));
         foreach (var native in new[] { first, second })
@@ -41,7 +42,8 @@ public sealed class SpatialMappingTests
             var field = result.RequireValue().Assets[0].Schema!.Fields[0];
             var spatial = field.Spatial!;
             Assert.That(spatial.Model, Is.EqualTo(SpatialModel.Geography));
-            Assert.That(spatial.Dimensions, Is.EqualTo(dimensions));
+            Assert.That(spatial.AxisLayout, Is.EqualTo(layout));
+            Assert.That(spatial.CoordinateCount, Is.EqualTo(dimensions));
             Assert.That(spatial.Crs, Is.EqualTo("OGC:CRS84"));
             Assert.That(spatial.Encoding, Is.EqualTo(SpatialEncoding.Ewkb));
             Assert.That(spatial.Algorithm, Is.EqualTo("karney"));

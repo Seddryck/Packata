@@ -112,10 +112,11 @@ is a proposal, outside official ODCS v3.2.0. Mapping `logicalType: geometry` or
 `geography` requires `new OdcsMappingOptions { EnableSpatialRfc0048 = true }`.
 The existing ODCS mapper maps `logicalTypeOptions` into the spatial descriptor and
 also retains the original options in `Extensions["odcs"]["logicalTypeOptions"]`.
-`geometry` requires an explicit CRS. Omitted geography CRS and dimensions stay absent
-in the canonical declaration, even though the RFC defines interpretation defaults
-of EPSG:4326 and two dimensions. Three dimensions do not establish whether the third
-ordinate is Z or M; four dimensions represent XYZM.
+`dimensions` accepts `XY`, `XYZ`, `XYM`, or `XYZM`. The canonical descriptor
+retains the declared axis layout separately from coordinate count and CRS axis order.
+An omitted layout stays unspecified. To migrate numeric declarations, replace
+`2` with `XY` and `4` with `XYZM` when appropriate. For `3`, choose `XYZ` for
+elevation or `XYM` for a measure.
 
 | Canonical geometry/geography encoding | Default CLR type |
 | --- | --- |

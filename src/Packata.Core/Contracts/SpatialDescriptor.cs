@@ -18,6 +18,15 @@ public enum SpatialSubtype
     GeometryCollection
 }
 
+/// <summary>Ordinates present in each position, independent of CRS axis order.</summary>
+public enum SpatialAxisLayout
+{
+    XY,
+    XYZ,
+    XYM,
+    XYZM
+}
+
 public enum SpatialEncoding
 {
     Wkt,
@@ -47,6 +56,16 @@ public sealed record SpatialDescriptor(
     string? Orientation = null,
     double? Epoch = null)
 {
+    public SpatialAxisLayout? AxisLayout { get; init; }
+
+    public int? CoordinateCount => AxisLayout switch
+    {
+        SpatialAxisLayout.XY => 2,
+        SpatialAxisLayout.XYZ or SpatialAxisLayout.XYM => 3,
+        SpatialAxisLayout.XYZM => 4,
+        _ => Dimensions
+    };
+
     private IReadOnlyList<double>? boundingBox;
 
     public IReadOnlyList<double>? BoundingBox

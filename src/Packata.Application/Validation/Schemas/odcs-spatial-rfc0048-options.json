@@ -3,7 +3,7 @@
   "properties": {
     "subType": { "enum": ["Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon", "GeometryCollection"] },
     "crs": { "type": "string", "minLength": 1 },
-    "dimensions": { "enum": [2, 3, 4] },
+    "dimensions": { "enum": ["XY", "XYZ", "XYM", "XYZM"] },
     "encoding": { "enum": ["wkt", "wkb", "geojson", "ewkt", "ewkb"] },
     "algorithm": { "enum": ["spherical", "vincenty", "thomas", "andoyer", "karney"] },
     "bbox": { "type": "array", "items": { "type": "number" } },
@@ -12,10 +12,10 @@
   },
   "additionalProperties": false,
   "allOf": [{
-    "if": { "required": ["dimensions"], "properties": { "dimensions": { "const": 3 } } },
+    "if": { "required": ["dimensions"], "properties": { "dimensions": { "enum": ["XYZ", "XYM"] } } },
     "then": { "properties": { "bbox": { "minItems": 6, "maxItems": 6 } } },
     "else": {
-      "if": { "required": ["dimensions"], "properties": { "dimensions": { "const": 4 } } },
+      "if": { "required": ["dimensions"], "properties": { "dimensions": { "const": "XYZM" } } },
       "then": { "properties": { "bbox": { "minItems": 8, "maxItems": 8 } } },
       "else": { "properties": { "bbox": { "minItems": 4, "maxItems": 4 } } }
     }

@@ -26,14 +26,14 @@ internal static class SpatialRfc0048Mapper
         var crs = Text(options, "crs", path, diagnostics);
         var algorithm = Text(options, "algorithm", path, diagnostics);
         var orientation = Text(options, "orientation", path, diagnostics);
-        var dimensions = Integer(options, "dimensions", path, diagnostics);
+        var layout = AxisLayout(options, path, diagnostics);
         var subtype = EnumOption<SpatialSubtype>(options, "subType", path, diagnostics);
         var encoding = EnumOption<SpatialEncoding>(options, "encoding", path, diagnostics);
         var epoch = Number(options, "epoch", path, diagnostics);
         var bbox = BoundingBox(options, path, diagnostics);
         var spatial = new SpatialDescriptor(type == "geometry" ? SpatialModel.Geometry : SpatialModel.Geography,
-            subtype, crs, dimensions, encoding, Algorithm: algorithm, Orientation: orientation, Epoch: epoch)
-        { BoundingBox = bbox };
+            subtype, crs, Encoding: encoding, Algorithm: algorithm, Orientation: orientation, Epoch: epoch)
+        { AxisLayout = layout, BoundingBox = bbox };
         CheckCoordinates(spatial, path, diagnostics);
         CheckInterpretation(spatial, path, diagnostics);
         return spatial;
@@ -43,8 +43,7 @@ internal static class SpatialRfc0048Mapper
     {
         if (spatial.Model == SpatialModel.Geometry && string.IsNullOrWhiteSpace(spatial.Crs))
             Error("Geometry requires an explicit CRS.", path, diagnostics);
-        if (spatial.Dimensions is not (null or 2 or 3 or 4)) Error("Spatial dimensions must be 2, 3, or 4.", path, diagnostics);
-        if (spatial.BoundingBox is { } bbox && bbox.Count != 2 * (spatial.Dimensions ?? 2))
+        if (spatial.BoundingBox is { } bbox && bbox.Count != 2 * (spatial.CoordinateCount ?? 2))
             Error("Spatial bbox must contain two bounds per coordinate dimension.", path, diagnostics);
     }
 
@@ -76,12 +75,14 @@ internal static class SpatialRfc0048Mapper
         return null;
     }
 
-    private static int? Integer(IReadOnlyDictionary<string, object> options, string key, string path, ICollection<MappingDiagnostic> diagnostics)
+    private static SpatialAxisLayout? AxisLayout(IReadOnlyDictionary<string, object> options, string path,
+        ICollection<MappingDiagnostic> diagnostics)
     {
-        if (!options.TryGetValue(key, out var value)) return null;
-        if (value is not (string or bool) && int.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer))
-            return integer;
-        Error($"Spatial option '{key}' must be an integer.", path, diagnostics);
+        if (!options.TryGetValue("dimensions", out var value)) return null;
+        if (value is string text && text is "XY" or "XYZ" or "XYM" or "XYZM")
+            return Enum.Parse<SpatialAxisLayout>(text);
+        Error("Spatial dimensions must be XY, XYZ, XYM, or XYZM. Replace legacy 2 with XY and 4 with XYZM. For 3, choose XYZ (elevation) or XYM (measure).",
+            path, diagnostics);
         return null;
     }
 
