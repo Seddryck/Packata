@@ -4,7 +4,7 @@ using Spectre.Console.Cli;
 
 namespace Packata.Cli;
 
-internal sealed class PreviewSettings : StagingCommandSettings
+internal sealed class PreviewSettings : RequiredStagingCommandSettings
 {
     [CommandOption("--decode-categories")]
     [Description("Decode inline and local category-table codes to labels (PocketCsvReader CSV/TSV/PSV only; default: disabled).")]

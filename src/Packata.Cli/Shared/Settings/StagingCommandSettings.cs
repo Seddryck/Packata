@@ -5,6 +5,13 @@ using Spectre.Console.Cli;
 
 namespace Packata.Cli;
 
+internal abstract class RequiredStagingCommandSettings : StagingCommandSettings
+{
+    [CommandArgument(0, "<SOURCE>")]
+    [Description("Contract document to read. Supported locations depend on the command.")]
+    public required string Source { get; init; }
+}
+
 internal abstract class StagingCommandSettings : DatabaseCommandSettings
 {
     [CommandOption("--staging-maximum-bytes <COUNT>")]

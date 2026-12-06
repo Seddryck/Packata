@@ -15,6 +15,8 @@ permalink: /cli-inference/
 packata schema infer <SOURCE> --asset <ID> [OPTIONS]
 packata infer <SOURCE> --asset <ID> [OPTIONS]
 packata schema infer <SOURCE> --input-format json-schema [--asset <ID>] [--output <PATH> --output-format <FORMAT>]
+packata schema infer --file <PATH_OR_URL> [--file-format <FORMAT>] [OPTIONS]
+packata schema infer --table <NAME> --connection-env <VARIABLE> [--catalog <NAME>] [--schema <NAME>] [OPTIONS]
 ```
 
 The `infer` entry point is an alias for schema inference, with the same options and behavior.
@@ -60,9 +62,9 @@ queries, fragments and user information. Native `s3://` and Azure schemes are un
 | Option | Values / default | Meaning |
 | --- | --- | --- |
 | `--input-format <FORMAT>` | `auto`, `odcs`, `datapackage`, `json-schema` | Defaults to `auto` for descriptor detection. Select `json-schema` explicitly for JSON Schema. |
-| `--asset <ID>` | Required for descriptor input | Exact canonical asset identifier. With JSON Schema input, sets the new asset and contract ID and defaults to `dataset`. |
+| `--asset <ID>` | Required for descriptor input | Exact canonical asset identifier. With direct or JSON Schema input, sets the new asset and contract ID and defaults to `dataset`. |
 | `--output <PATH>`, `-o <PATH>` | Omitted | Write a descriptor to a **new** file. Missing parent directories are created. |
-| `--output-format <FORMAT>` | `odcs` or `datapackage` | Required with `--output` in JSON Schema mode. |
+| `--output-format <FORMAT>` | `odcs` or `datapackage` | Required with `--output` in direct and JSON Schema modes. |
 | `--write` | Off | Atomically replace an ordinary local descriptor; rejected for remote/archive sources; mutually exclusive with `--output` |
 | `--maximum-records <COUNT>` | Positive integer; `1000` | Maximum sampled CSV/Excel data records; ignored for databases, rejected for Parquet |
 | `--maximum-bytes <COUNT>` | Positive integer; CSV unlimited, Excel 64 MiB when omitted | CSV sample byte limit or complete Excel workbook byte limit; ignored for databases, rejected for Parquet |
@@ -96,6 +98,42 @@ packata schema infer parquet-contract.yaml --asset measurements --output enriche
 packata schema infer https://example.org/contracts/contract.yaml --asset customers
 packata schema infer https://example.org/packages/package.tar.gz --asset customers
 ```
+
+## Infer fields directly from files and databases
+
+Choose `--file` for one CSV, TSV, PSV, Excel, or Parquet file. The CLI accepts local paths, file
+URIs, and HTTP(S) URLs. It recognizes the format from the extension. Use `--file-format` when
+the extension is missing or misleading. The sampling, header, worksheet, and staging options
+above apply to the same formats as they do with a descriptor.
+
+```console
+packata schema infer --file customers.csv --header present
+packata schema infer --file workbook.xlsx --sheet-name Measurements
+packata schema infer --file https://example.org/download --file-format parquet
+packata schema infer --file customers.csv --asset customers --output datapackage.json --output-format datapackage
+```
+
+Choose `--table` for a database table or view. With this mode, pass only the environment
+variable name to `--connection-env`. Set the variable to a DubUrl connection URL. Use
+`--catalog` or `--schema` with an unqualified object name, or supply a qualified name
+directly to `--table`. Existing connector preferences and `--connector SCHEME=ID` apply.
+For SQL Server token authentication, use `--access-token-file-env source=VARIABLE`.
+
+```console
+packata schema infer --table customers --schema sales --connection-env WAREHOUSE_URL
+packata schema infer --table sales.customers --connection-env WAREHOUSE_URL --asset customers --output customers.odcs.yaml --output-format odcs
+```
+
+Both modes report fields by default. To create a descriptor, supply `--output` and
+`--output-format`. Direct inference accepts neither a positional descriptor nor `--write`.
+The asset and contract ID default to `dataset`. ODCS output uses version `1.0.0` and status
+`draft`. Packata validates the descriptor before creating the file.
+
+Generated file bindings omit user information, URL queries, and fragments. A local Data
+Package resource must be in the output directory or one of its subdirectories to keep its path. Otherwise
+Packata writes a schema-only Data Package. Database bindings omit URL credentials and provider
+options. For subsequent descriptor-based invocations, use `--connection-env source=VARIABLE`
+with ODCS or `--connection-env <ASSET>-endpoint=VARIABLE` with a Data Package.
 
 ## Infer fields from JSON Schema
 

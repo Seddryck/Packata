@@ -9,9 +9,10 @@ internal static class InferencePresenter
         IReadOnlyList<MappingDiagnostic> mappingDiagnostics,
         DataContractInferenceResult result,
         DataAsset asset,
-        DataEndpoint endpoint)
+        DataEndpoint endpoint,
+        string? sourceDescription = null)
     {
-        WriteFields(asset, Display(endpoint.Location), showRequired: false);
+        WriteFields(asset, sourceDescription ?? Display(endpoint.Location), showRequired: false);
 
         if (endpoint.Kind == EndpointKind.File && endpoint.Format is { Name: "csv" or "tsv" or "psv" } format)
         {
