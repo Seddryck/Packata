@@ -1,7 +1,9 @@
 using DubUrl.Authentication;
 using Packata.Application;
 using Packata.Core.Contracts;
+using Packata.Core.Reading;
 using Packata.Database;
+using Packata.ResourceReaders;
 using InferenceSelection = Packata.Application.ContractInferenceService.InferenceSelection;
 
 namespace Packata.Cli;
@@ -17,12 +19,16 @@ internal static class InferenceService
         ["--sheet-name"] = InferenceOptions.SheetName, ["--sheet-number"] = InferenceOptions.SheetNumber
     };
 
-    internal static async Task<InferenceSelection> InferFileAsync(ContractDocument document, DataAsset asset,
+    internal static Task<InferenceSelection> InferFileAsync(ContractDocument document, DataAsset asset,
+        DataEndpoint endpoint, InferSettings settings, IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+        InferFileAsync(Input(document), asset, endpoint, settings, arguments, cancellationToken);
+
+    internal static async Task<InferenceSelection> InferFileAsync(InferenceInput input, DataAsset asset,
         DataEndpoint endpoint, InferSettings settings, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
         try
         {
-            return await ContractInferenceService.InferFileAsync(Input(document), asset, endpoint,
+            return await ContractInferenceService.InferFileAsync(input, asset, endpoint,
                 Options(settings, arguments), cancellationToken).ConfigureAwait(false);
         }
         catch (UnsupportedInferenceOptionsException error)
@@ -32,19 +38,33 @@ internal static class InferenceService
         }
     }
 
-    internal static async Task<InferenceSelection> InferDatabaseAsync(ContractDocument document, DataAsset asset,
+    internal static Task<InferenceSelection> InferDatabaseAsync(ContractDocument document, DataAsset asset,
         DataEndpoint endpoint, InferSettings settings, IReadOnlyDictionary<string, DatabaseRuntimeOptions> tokenOverrides,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        InferDatabaseAsync(document.Contract, asset, endpoint, Path.GetDirectoryName(document.SourcePath) ?? "",
+            settings.Connectors, settings.ConnectionEnvironment, tokenOverrides, cancellationToken);
+
+    internal static async Task<InferenceSelection> InferDatabaseAsync(DataContract contract, DataAsset asset,
+        DataEndpoint endpoint, string rootPath, string[] connectors, string[] connectionEnvironment,
+        IReadOnlyDictionary<string, DatabaseRuntimeOptions> tokenOverrides, CancellationToken cancellationToken,
+        bool direct = false)
     {
-        using var database = new CliDatabase(new CliConfiguration(), Path.GetDirectoryName(document.SourcePath) ?? "",
-            document.Contract.Endpoints, settings.Connectors, settings.ConnectionEnvironment, tokenOverrides: tokenOverrides);
+        using var database = new CliDatabase(new CliConfiguration(), rootPath,
+            contract.Endpoints, connectors, connectionEnvironment, tokenOverrides: tokenOverrides);
         try
         {
             var connection = await database.ResolveAsync(endpoint, cancellationToken).ConfigureAwait(false);
-            return await ContractInferenceService.InferDatabaseAsync(document.Contract, asset, endpoint, connection,
-                database.HasOverride(endpoint.Id), cancellationToken).ConfigureAwait(false);
+            return await ContractInferenceService.InferDatabaseAsync(contract, asset, endpoint, connection,
+                omitConnectionLocation: !direct && database.HasOverride(endpoint.Id), matchObjectQualifiers: direct,
+                cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
+        catch (ContractAssetSelectionException error) when (direct)
+        {
+            throw new CliException(error.Ambiguous
+                ? "The database object is ambiguous. Supply its catalog or schema."
+                : "The database object was not found. Check its name, qualifiers and discovery permissions.");
+        }
         catch (ConnectionAuthenticationException error)
         {
             var failure = DubUrlConnectionService.TokenAuthenticationFailure(error);
@@ -62,6 +82,15 @@ internal static class InferenceService
     }
 
     internal static InferenceInput Input(ContractDocument document) => new(document.Contract, new Streams(document));
+    internal static InferenceInput DirectFileInput(DataContract contract) => new(contract, new DirectFileStreams());
+
+    private sealed class DirectFileStreams : IInferenceStreamSource
+    {
+        public ValueTask<Stream> OpenAsync(DataAsset asset, DataEndpoint endpoint, long stagingMaximumBytes,
+            long? workbookMaximumBytes, CancellationToken cancellationToken) =>
+            new ResourceAcquisition(new DefaultEndpointStreamResolver(), new DataFormatResolver().Resolve(endpoint),
+                stagingMaximumBytes, workbookMaximumBytes).OpenAsync(((PathLocation)endpoint.Location).Paths.Single(), cancellationToken);
+    }
     internal static ContractInferenceOptions Options(InferSettings settings, IReadOnlyList<string>? arguments = null) => new()
     {
         SuppliedOptions = OptionNames.Where(pair => arguments?.Any(argument => argument == pair.Key
