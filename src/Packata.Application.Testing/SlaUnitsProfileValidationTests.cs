@@ -76,7 +76,7 @@ public sealed class SlaUnitsProfileValidationTests
     private static string Document(string metric, string? token, bool spatial = false, bool propertyUnit = false)
     {
         var unit = token is null ? "" : ",\"unit\":" + System.Text.Json.JsonSerializer.Serialize(token);
-        var field = spatial ? """{"name":"place","logicalType":"geography"},""" : "";
+        var field = spatial ? """{"name":"place","logicalType":"geography","logicalTypeOptions":{"crs":"OGC:CRS84"}},""" : "";
         field += propertyUnit ? """{"name":"energy","logicalType":"number","unit":"kW.h"}""" : """{"name":"energy","logicalType":"number"}""";
         return $$"""
             {"apiVersion":"v3.2.0","kind":"DataContract","id":"observations","version":"1.0.0","status":"draft",

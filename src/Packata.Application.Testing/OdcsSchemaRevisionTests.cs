@@ -80,7 +80,7 @@ public sealed class OdcsSchemaRevisionTests
         var options = ContractMappingOptions.Default;
         if (spatial) options = options.WithSpatialTypes();
         if (units) options = options.WithUcumUnits(sla => sla.AllowLegacyUnits());
-        var fields = spatial ? """{"name":"location","logicalType":"geography"},""" : "";
+        var fields = spatial ? """{"name":"location","logicalType":"geography","logicalTypeOptions":{"crs":"OGC:CRS84"}},""" : "";
         fields += units ? """{"name":"energy","logicalType":"number","unit":"kW.h"}""" : """{"name":"energy","logicalType":"number"}""";
         var text = Document($$"""{"name":"orders","properties":[{{fields}}]}""", sla: """
             "slaProperties":[{"property":"latency","value":2,"unit":"hours"}],

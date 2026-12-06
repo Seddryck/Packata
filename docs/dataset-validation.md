@@ -97,3 +97,13 @@ unavailable evidence; an explicit empty list represents a known empty field set.
 observations. ConstraintCompiler supplies value plans to the same runner.
 
 <!-- end-cli -->
+
+### Spatial subtypes
+
+With the experimental ODCS spatial profile enabled, `logicalTypeOptions.subType`
+accepts one geometry subtype or a nonempty array of distinct alternatives.
+Dataset constraint validation decodes each non-null value, reports actual subtypes
+outside the declared set and includes bounded evidence with source record numbers.
+A geometry collection is a subtype in its own right. Malformed values fail the
+check and unavailable spatial decoders make it incomplete. Structure-only validation
+does not inspect geometry values. The checks are independent of the CLR reader profile.

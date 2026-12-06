@@ -1,7 +1,9 @@
 using System.Data;
 using System.Text;
 using System.Text.Json;
+using NetTopologySuite.Geometries;
 using NUnit.Framework;
+using Packata.ExtendedTypes;
 using Packata.Core;
 using Packata.Core.Contracts;
 using Packata.Core.Reading;
@@ -68,6 +70,39 @@ public class ReaderBindingTests
         Assert.That(reader.Read(), Is.True);
         Assert.That(reader.GetValue(0), Is.EqualTo(2000L));
         Assert.That(converted, Is.EqualTo(2));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Spatial_fallback_enforces_subtype_and_axis_layout_and_leaves_null_unconverted(bool checkAxis)
+    {
+        var converted = 0;
+        var factory = ResourceReaderFactory.Create(options =>
+        {
+            options.AddProvider(new ValueReader(typeof(string), DBNull.Value, secondRow: "encoded"));
+            options.UseNetTopologySuite();
+            options.AddValueConverter<string, Geometry>(_ =>
+            {
+                converted++;
+                return new Point(1, 2);
+            }, "geometry", encoding: SpatialEncoding.Wkt);
+        });
+        var schema = new DataSchema([new DataField("value", "geometry", Nullable: true)
+        {
+            Spatial = new(SpatialModel.Geometry, Crs: "EPSG:28992", Encoding: SpatialEncoding.Wkt)
+            {
+                SubTypes = checkAxis ? [SpatialSubtype.Point, SpatialSubtype.MultiPoint] : [SpatialSubtype.Polygon, SpatialSubtype.MultiPolygon],
+                AxisLayout = checkAxis ? SpatialAxisLayout.XYM : SpatialAxisLayout.XY
+            }
+        }]);
+        using var reader = await factory.OpenAsync(Inline, schema);
+        Assert.That(reader.GetFieldType(0), Is.EqualTo(typeof(Geometry)));
+        Assert.That(reader.Read(), Is.True);
+        Assert.That(reader.GetValue(0), Is.SameAs(DBNull.Value));
+        Assert.That(converted, Is.Zero);
+        Assert.That(reader.Read(), Is.True);
+        Assert.That(() => reader.GetFieldValue<Geometry>(0), Throws.TypeOf<FormatException>().With.Message.Contains(checkAxis ? "XYM" : "Point"));
+        Assert.That(converted, Is.EqualTo(1));
     }
 
     [Test]
