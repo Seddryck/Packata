@@ -74,7 +74,9 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
 
         var format = _formats.Resolve(endpoint);
         var provider = _providers.FirstOrDefault(candidate => candidate.CanHandle(request, format));
-        ValidateReadMode(request, provider);
+        ValidateProjectionRead(request, provider);
+        if (request.TimestampWindow is not null)
+            ValidateTimestampWindow(request, provider);
 
         if (request.IndexedRead is { } indexed)
             return await OpenIndexedAsync(request, indexed, provider, format, cancellationToken).ConfigureAwait(false);
@@ -82,7 +84,7 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         return await OpenOrdinaryAsync(request, provider, format, cancellationToken).ConfigureAwait(false);
     }
 
-    private static void ValidateReadMode(DataEndpointReadRequest request, IDataEndpointReaderProvider? provider)
+    private static void ValidateProjectionRead(DataEndpointReadRequest request, IDataEndpointReaderProvider? provider)
     {
         if (request.DerivedCsv is { } projection
             && (provider is not DelimitedReaderProvider || request.IndexedRead is not null || request.TimestampWindow is not null))
@@ -91,14 +93,14 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
             throw new CsvProjectionException(projection.Asset.Id, string.Join(".", property?.TargetPath ?? []),
                 "Expressif projections require a delimited source and an ordinary row read.");
         }
+    }
 
-        if (request.TimestampWindow is not null)
-        {
-            if (request.IndexedRead is not null)
-                throw new NotSupportedException("An indexed lookup cannot be combined with a timestamp window read.");
-            if (provider?.SupportsTimestampWindow != true)
-                throw new NotSupportedException($"The reader for endpoint '{request.Endpoint.Id}' does not support timestamp window reads.");
-        }
+    private static void ValidateTimestampWindow(DataEndpointReadRequest request, IDataEndpointReaderProvider? provider)
+    {
+        if (request.IndexedRead is not null)
+            throw new NotSupportedException("An indexed lookup cannot be combined with a timestamp window read.");
+        if (provider?.SupportsTimestampWindow != true)
+            throw new NotSupportedException($"The reader for endpoint '{request.Endpoint.Id}' does not support timestamp window reads.");
     }
 
     private async ValueTask<IDataReader> OpenIndexedAsync(DataEndpointReadRequest request, IndexedRead read,
