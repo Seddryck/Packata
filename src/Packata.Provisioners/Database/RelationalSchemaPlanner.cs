@@ -244,7 +244,14 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
         var length = column is VarLengthColumn sized ? sized.Length : (int?)null;
         var precision = column is NumericColumn numeric ? numeric.Precision : 0;
         var scale = column is NumericColumn scaled ? scaled.Scale : 0;
-        PhysicalTypeDefinition.TryParse(RenderStorageType(column, length, precision, scale), out var storage);
+        var resolved = string.Empty;
+        var native = column.NativeType is not null
+            && NativeTypeRegistry.Default.TryResolve(Dialect, column.NativeType, out resolved);
+        var type = native
+            ? resolved
+            : Dialect.DbTypeMapper.ToDictionary()[column.Type.ToString()].ToString()!;
+        var sqlType = Dialect.SchemaSqlRenderer.RenderColumnType(Dialect, type, length, precision, scale, native);
+        PhysicalTypeDefinition.TryParse(sqlType, out var storage);
         return storage;
     }
 
@@ -379,26 +386,27 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
 
     private bool IsStorageLengthBound(ColumnBuilder builder, DataConstraint constraint)
     {
-        if (!TryMaximumLength(constraint, out var maximum)
-            || Dialect is DubUrl.Provider.Sqlite.Sql.SqliteDialect or DubUrl.Provider.DuckDb.Sql.DuckDbDialect)
-            return false;
+        if (!TryMaximumLength(constraint, out var maximum)) return false;
         var column = ((IColumnBuilder)builder).Build();
-        if (column is not VarLengthColumn { Length: > 0 } bounded || !IsString(column.Type)) return false;
-        return StorageEnforcesMaximum(column, bounded.Length, maximum);
-    }
+        if (!IsString(column.Type)) return false;
 
-    private bool StorageEnforcesMaximum(Column column, int length, long maximum)
-    {
-        string rendered;
-        try { rendered = RenderStorageType(column, length); }
+        StringLengthEnforcement storage;
+        try { storage = ScriptRenderer.GetStringLengthEnforcement(column); }
         catch (Exception error) when (error is NotSupportedException or ArgumentException)
         {
-            // Keep validation in the final renderer, which reports PROV009 without partial SQL.
+            // The final renderer reports PROV009 without partial SQL.
             return false;
         }
-        return PhysicalTypeDefinition.TryParse(rendered, out var storage)
-            && storage is { Length: > 0 } && storage.Length <= maximum
-            && IsBoundedCharacterType(storage.NativeType.Name);
+
+        return Dialect switch
+        {
+            // LEN cannot exceed the number of bytes in VARCHAR or code units in NVARCHAR.
+            DubUrl.Provider.SqlServer.Sql.TSqlDialect => storage.GuaranteesMaximum(maximum, StringLengthUnit.Bytes)
+                || storage.GuaranteesMaximum(maximum, StringLengthUnit.Utf16CodeUnits),
+            DubUrl.Provider.PostgreSql.Sql.PgsqlDialect => storage.GuaranteesMaximum(maximum, StringLengthUnit.Characters),
+            DubUrl.Provider.MySql.Sql.MySqlDialect => storage.GuaranteesMaximum(maximum, StringLengthUnit.Bytes),
+            _ => false
+        };
     }
 
     private static bool TryMaximumLength(DataConstraint constraint, out long maximum)
@@ -408,22 +416,6 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
             && long.TryParse(Convert.ToString(constraint.Value, System.Globalization.CultureInfo.InvariantCulture), out maximum)
             && maximum >= 0;
     }
-
-    private string RenderStorageType(Column column, int? length, int precision = 0, int scale = 0)
-    {
-        var resolved = string.Empty;
-        var native = column.NativeType is not null
-            && NativeTypeRegistry.Default.TryResolve(Dialect, column.NativeType, out resolved);
-        var type = native
-            ? resolved
-            : Dialect.DbTypeMapper.ToDictionary()[column.Type.ToString()].ToString()!;
-        // Ask the provider for the actual storage type: TEXT and MAX are not bounded,
-        // and some providers normalize bounded logical TEXT to VARCHAR.
-        return Dialect.SchemaSqlRenderer.RenderColumnType(Dialect, type, length, precision, scale, native);
-    }
-
-    private static bool IsBoundedCharacterType(string type) => type.ToLowerInvariant()
-        is "varchar" or "nvarchar" or "char" or "nchar" or "character varying" or "character" or "varchar2" or "nvarchar2";
 
     private static bool IsTablePrimaryKey(DataConstraint constraint, DataAsset asset, DataField field)
         => constraint.Kind.Equals("primaryKey", StringComparison.OrdinalIgnoreCase) && constraint.Value is true
