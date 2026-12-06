@@ -245,7 +245,7 @@ Unknown encodings, subtype mismatches, and TopoJSON-to-geometry conversion need 
 diagnostics/policy; installing an optional library alone cannot justify a conversion.
 
 For a non-throwing value check, call `GeoPointParser.TryParse` with the declared
-`GeoPointFormat`. The same decoder supplies the typed CSV binding.
+`GeoPointFormat`. The same decoder supplies the typed CSV and inline bindings. Inline arrays and objects can supply the native values directly.
 
 The legacy `Map` API and `LegacyCompatibility` resolution retain their existing opaque
 object representations for spatial fields. Strict resolution exposes the default CLR

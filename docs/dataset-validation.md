@@ -128,3 +128,12 @@ nullability check. Supported encodings include WKT/EWKT, WKB/EWKB, and GeoJSON
 geometry with XY or XYZ ordinates. WKB validation accepts binary values and uses
 the declared `hex` or `base64` transport for text. Raw validation defaults
 undeclared WKB text to hex.
+
+### Data Package geopoints
+
+Constraint validation checks present `geopoint` cells in the declared
+`default`, `array`, or `object` format. A malformed cell fails the logical
+type check and includes its source, record number, and raw value in the bounded
+evidence. The result identifies the field. Missing cells and configured missing
+markers are handled by the nullability check. Structure-only validation leaves
+geopoint values undecoded.

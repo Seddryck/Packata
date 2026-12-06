@@ -60,10 +60,6 @@ internal static class DelimitedSpatialFields
             builder => builder.WithDataSourceTypeName(field.LogicalType!)
                 .WithParser<byte[]>(text => decode(text.ToString()))));
 
-    internal static GeoPointFormat GetGeoPointFormat(DataField field) => field.Format?.Trim().ToLowerInvariant() switch
-    {
-        "array" => GeoPointFormat.Array,
-        "object" => GeoPointFormat.Object,
-        _ => GeoPointFormat.Default
-    };
+    internal static GeoPointFormat GetGeoPointFormat(DataField field)
+        => GeoPointParser.DeclaredFormat(field.Format) ?? GeoPointFormat.Default;
 }

@@ -12,5 +12,12 @@
     "profileName": "NetTopologySuite",
     "assemblyName": "Packata.ExtendedTypes",
     "providerType": "Packata.ExtendedTypes.NetTopologySuiteDelimitedBinding"
+  },
+  {
+    "id": "Packata.ExtendedTypes/NetTopologySuite/inline",
+    "readerKey": "packata.inline",
+    "profileName": "NetTopologySuite",
+    "assemblyName": "Packata.ExtendedTypes",
+    "providerType": "Packata.ExtendedTypes.NetTopologySuiteInlineBinding"
   }
 ]

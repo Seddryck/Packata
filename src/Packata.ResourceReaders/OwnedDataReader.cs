@@ -63,7 +63,8 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     public long GetInt64(int i) => Bound(i) is null ? _inner.GetInt64(i) : (long)GetValue(i);
     public string GetString(int i) => Bound(i) is null ? _inner.GetString(i) : (string)GetValue(i);
     public IDataReader GetData(int i) => Bound(i) is null ? _inner.GetData(i) : (IDataReader)GetValue(i);
-    public string GetDataTypeName(int i) => Bound(i)?.Converter is null ? _inner.GetDataTypeName(i) : GetFieldType(i).Name;
+    public string GetDataTypeName(int i) => Bound(i) is { } field && (field.Converter is not null || field.Binding.Configuration is InlineFieldBinding)
+        ? GetFieldType(i).Name : _inner.GetDataTypeName(i);
     public Type GetFieldType(int i) => Bound(i)?.Request.RuntimeType ?? _inner.GetFieldType(i);
     public string GetName(int i) => _inner.GetName(i);
     public int GetOrdinal(string name) => _inner.GetOrdinal(name);
@@ -121,6 +122,8 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     private object ReadSourceValue(int ordinal, ReaderBindingPlan.ResolvedField field)
     {
         var value = _inner.GetValue(ordinal);
+        if (value is not (null or DBNull) && field.Binding.Configuration is InlineFieldBinding inline)
+            return inline.Convert(value);
         return field.Request.IsWkb && value is ReadOnlyMemory<byte> bytes ? bytes.ToArray() : value;
     }
 
@@ -129,7 +132,7 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
         if (field.Request.MissingValues.Count > 0 && (_inner.IsDBNull(ordinal) || MatchesMissingMarker(ordinal, field)))
             return DBNull.Value;
 
-        var value = _inner.GetValue(ordinal);
+        var value = ReadSourceValue(ordinal, field);
         if (value is string { Length: 0 } && field.Request.ValidateValue is not null && GetRawValue(ordinal) is null)
             return DBNull.Value;
         return ValidateRepresentation(value, field.Request);

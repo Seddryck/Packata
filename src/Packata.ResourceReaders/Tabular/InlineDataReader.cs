@@ -8,7 +8,7 @@ namespace Packata.ResourceReaders.Tabular;
 
 internal static class InlineDataReader
 {
-    public static DataTable CreateTable(object? value, DataSchema? schema)
+    public static DataTable CreateTable(object? value, DataSchema? schema, IReadOnlyDictionary<int, ReaderFieldBinding>? bindings = null)
     {
         if (value is not IEnumerable sequence || value is string)
             throw new ArgumentException("The value must be an enumerable collection of rows.", nameof(value));
@@ -18,9 +18,9 @@ internal static class InlineDataReader
         var fields = schema?.Fields ?? [];
         if (fields.Count > 0)
         {
-            var mapper = new RuntimeTypeMapper();
-            foreach (var field in fields)
-                table.Columns.Add(field.Name, mapper.Resolve(field, TypeMappingOptions.LegacyCompatibility).RuntimeType!);
+            var types = StorageTypes(fields, bindings);
+            for (var ordinal = 0; ordinal < fields.Count; ordinal++)
+                table.Columns.Add(fields[ordinal].Name, types[ordinal]);
         }
         else if (rows.FirstOrDefault() is object first)
         {
@@ -31,6 +31,14 @@ internal static class InlineDataReader
         foreach (var row in rows)
             table.Rows.Add(ReadValues(row, table, fields.Count > 0));
         return table;
+    }
+
+    internal static Type[] StorageTypes(IReadOnlyList<DataField> fields, IReadOnlyDictionary<int, ReaderFieldBinding>? bindings)
+    {
+        var mapper = new RuntimeTypeMapper();
+        return fields.Select((field, ordinal) =>
+            bindings?.GetValueOrDefault(ordinal)?.Configuration is InlineFieldBinding ? typeof(object)
+                : mapper.Resolve(field, TypeMappingOptions.LegacyCompatibility).RuntimeType!).ToArray();
     }
 
     private static object[] ReadValues(object? row, DataTable table, bool hasSchema)

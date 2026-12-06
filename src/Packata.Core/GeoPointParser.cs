@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 
@@ -97,6 +99,43 @@ public static class GeoPointParser
 
         throw new FormatException("Expected a geopoint object with numeric lon and lat properties.");
     }
+
+    internal static GeoPointFormat? DeclaredFormat(string? format) => format?.Trim().ToLowerInvariant() switch
+    {
+        null or "" or "default" => GeoPointFormat.Default,
+        "array" => GeoPointFormat.Array,
+        "object" => GeoPointFormat.Object,
+        _ => null
+    };
+
+    internal static GeoPoint? Decode(object value, GeoPointFormat format)
+    {
+        if (value is string text) return TryParse(text.AsSpan(), format, out var parsed) ? parsed : null;
+        return (format, value) switch
+        {
+            (_, GeoPoint point) when double.IsFinite(point.Longitude) && double.IsFinite(point.Latitude) => point,
+            (GeoPointFormat.Array, IList { Count: 2 } array) => DecodeCoordinates(array[0], array[1]),
+            (GeoPointFormat.Object, IReadOnlyDictionary<string, object?> { Count: 2 } map)
+                when map.TryGetValue("lon", out var lon) && map.TryGetValue("lat", out var lat)
+                => DecodeCoordinates(lon, lat),
+            _ => null
+        };
+    }
+
+    private static GeoPoint? DecodeCoordinates(object? longitude, object? latitude)
+    {
+        var lon = Coordinate(longitude);
+        var lat = Coordinate(latitude);
+        return double.IsFinite(lon) && double.IsFinite(lat) ? new(lon, lat) : null;
+    }
+
+    private static double Coordinate(object? value) => value switch
+    {
+        byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal
+            => Convert.ToDouble(value, CultureInfo.InvariantCulture),
+        BigInteger number => (double)number,
+        _ => double.NaN
+    };
 
     private static bool TryReadCoordinate(JsonElement value, out double coordinate)
     {
