@@ -192,6 +192,7 @@ public static class DescriptorProfiles
 
     private static void AddSpatialProfile(JsonObject schema)
     {
+        AddSpatialExtentProfile(schema);
         var field = RequireNode(schema, "$defs", "SchemaBaseProperty");
         if (RequireNode(field, "properties", "logicalType", "enum") is not JsonArray types
             || RequireNode(field, "allOf") is not JsonArray rules)
@@ -220,6 +221,15 @@ public static class DescriptorProfiles
               }
             }
             """));
+    }
+
+    private static void AddSpatialExtentProfile(JsonObject schema)
+    {
+        if (RequireNode(schema, "$defs", "SchemaObject", "properties") is not JsonObject properties
+            || properties.ContainsKey("spatialExtent"))
+            throw new SchemaProfileConflictException("RFC-0048 conflicts with the schema-level spatialExtent assertion.");
+
+        properties.Add("spatialExtent", JsonNode.Parse(ReadResource("odcs-spatial-rfc0048-extent.json")));
     }
 
     private static JsonNode RequireNode(JsonNode node, params string[] path)

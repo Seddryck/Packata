@@ -25,6 +25,7 @@ public static class JsonSchemaExport
             ["type"] = "object"
         };
         if (asset.Description is not null) result["description"] = asset.Description;
+        if (asset.Schema.SpatialExtent is { } extent) result["x-packata-spatialExtent"] = ExtentAnnotation(extent);
         AddProperties(result, asset.Schema.Fields, asset.Name);
         result["additionalProperties"] = asset.Schema.AllowAdditionalProperties;
         if (NativeSchemaRequirements.RequiresOverlap(asset.Schema))
@@ -34,6 +35,13 @@ public static class JsonSchemaExport
         }
 
         return result;
+    }
+
+    private static Dictionary<string, object?> ExtentAnnotation(SpatialExtent extent)
+    {
+        var annotation = new Dictionary<string, object?> { ["bbox"] = extent.BoundingBox };
+        if (extent.DeclaredCrs is { } crs) annotation["crs"] = crs;
+        return annotation;
     }
 
     /// <summary>Converts a canonical field to the schema for one property value.</summary>

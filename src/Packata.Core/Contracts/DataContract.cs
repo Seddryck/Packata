@@ -70,6 +70,7 @@ public sealed record DataSchema(
     public IReadOnlyList<DataMeasure> Measures { get; init; } = [];
     public IReadOnlyList<IReadOnlyList<string>> UniqueKeys { get; init; } = [];
     public IReadOnlyList<DataIndex> Indexes { get; init; } = [];
+    public SpatialExtent? SpatialExtent { get; init; }
     public IReadOnlyList<string> PrimaryKey { get; init; } = PrimaryKey ?? [];
     /// <summary>Identifies the fields whose values are guaranteed within each partition.</summary>
     /// <value>Canonical field names in partition key order.</value>

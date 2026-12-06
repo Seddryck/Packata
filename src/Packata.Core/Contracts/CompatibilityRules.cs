@@ -91,6 +91,11 @@ internal static class CompatibilityRules
             DatasetMatching(dataset.Previous.Schema, dataset.Current.Schema);
             DatasetAccess(dataset.Previous, dataset.Current);
             DatasetSemantics(dataset.Previous, dataset.Current);
+            if (!Equal(dataset.Previous.Schema?.SpatialExtent, dataset.Current.Schema?.SpatialExtent))
+            {
+                Add("spatial-extent", CompatibilityClassification.Unknown,
+                    "The declared dataset coverage changed. Spatial containment is outside this compatibility policy.", "spatialExtent");
+            }
         }
 
         private void DatasetMatching(DataSchema? previous, DataSchema? current)

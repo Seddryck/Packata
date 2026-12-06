@@ -283,6 +283,7 @@ report category Constraint and backend packata.constraint.
 | Declaration | Value evaluation |
 | --- | --- |
 | Logical type | Scalar string, signed 64-bit integer, finite number/decimal, boolean, date, time, timestamp/datetime, and scalar any. |
+| Spatial subtype and layout | Experimental ODCS RFC-0048 checks each decoded geometry against the declared subtype alternatives and axes through the same bounded scan. Malformed payloads produce row violations. Unavailable decoding makes the check incomplete. |
 | Format | Exact invariant temporal patterns. Defaults are ISO calendar date, 24-hour time and ISO date-time. Date-times without an offset are interpreted as UTC. Declared .NET formats and DPv2 directives %Y, %m, %d, %H, %M, %S, %f and %z are supported. |
 | Required values | DPv2 uses its field constraint independently of fieldsMatch. ODCS requires a non-null value in each present, non-nullable property. A missing required column blocks evaluation. An absent optional column has no cell population. |
 | Bounds and length | Inclusive/exclusive numeric and temporal bounds. String length counts Unicode scalar values. |

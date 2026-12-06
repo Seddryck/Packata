@@ -142,7 +142,12 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
             schema.Description,
             MapAssetKind(schema.PhysicalType),
             new DataSchema(fields, primaryKey, relationships, AllowAdditionalProperties: allowAdditional, EnforcePropertyOrder: enforceOrder)
-            { Indexes = IndexDeclarationMapper.Map(schema, diagnostics), Measures = measures, PartitionKeys = partitionKeys },
+            {
+                Indexes = IndexDeclarationMapper.Map(schema, diagnostics),
+                Measures = measures,
+                PartitionKeys = partitionKeys,
+                SpatialExtent = SpatialExtentMapper.Map(schema, options.EnableSpatialRfc0048, diagnostics)
+            },
             endpoints.Select(x => new EndpointBinding(x.Id, schema.PhysicalName) { PartitionLayout = partitionLayout }).ToArray(),
             QualityRules: QualityMapper.Map(schema.Quality, new QualityTarget(schema.Name), $"schema/{schema.Name}/quality", diagnostics),
             Extensions: MapCustomProperties(schema.CustomProperties, schema.TagEntries));

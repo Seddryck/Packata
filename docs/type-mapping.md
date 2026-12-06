@@ -156,7 +156,6 @@ schema retrieval is involved. Validation reports identify the profile as experim
 and record its upstream commit. Pin the Packata version to reproduce older drafts.
 Encoding is a serialization hint for generic containers, and native spatial columns
 can omit it. A column's bbox describes expected contractual bounds in its own CRS.
-Dataset-level spatial extent is tracked in [#856](https://github.com/Seddryck/Packata/issues/856).
 
 Mapping diagnostics distinguish `SPATIAL_PROFILE` (missing opt-in), `SPATIAL_OPTIONS`
 (invalid RFC options), `SPATIAL_RFC0048_CONTENT` (a general GeoJSON declaration can
@@ -164,6 +163,33 @@ include features/collections), and `SPATIAL_RFC0048_ENCODING` (TopoJSON has no R
 encoding). The last two warn about conversion limits while retaining the DP declaration;
 they do not convert payloads or manufacture a geometry. Compatibility comparison
 reports changed spatial semantics as unknown until a containment policy is supplied.
+
+### Dataset spatial extent
+
+The same experimental profile accepts `spatialExtent` on a schema object.
+For example, the following declares the coverage of the entire dataset.
+
+```yaml
+schema:
+  - name: service_areas
+    spatialExtent:
+      bbox: [2.5, 49.5, 6.4, 51.6]
+      crs: OGC:CRS84
+```
+
+The four finite values give the lower coordinate pair followed by the upper
+pair in CRS axis order. With `OGC:CRS84`, this is
+`[west, south, east, north]`. The CRS defaults to `OGC:CRS84` only when
+the extent omits it, and canonical metadata records whether it was explicit.
+Wrapped antimeridian bounds and additional ordinates receive validation errors.
+Known geographic axis ranges are checked without resolving remote CRS definitions.
+
+The extent is declared dataset metadata. Individual spatial columns can still
+declare their own bbox in their own CRS. Dataset validation does not scan or
+reproject coordinates for this declaration, or generate observed statistics.
+JSON Schema retains the declaration as an `x-packata-spatialExtent` annotation.
+Arrow IPC and the structured schema exporters report `SPATIAL_EXTENT_EXPORT`
+when they omit it.
 
 ### Physical storage context
 
