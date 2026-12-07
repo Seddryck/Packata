@@ -49,9 +49,109 @@ public class ServeCommandTests
         var path = workspace.Write("contract.json", """
             {"name":"sample","resources":[{"name":"customers","path":"customers.csv","format":"csv","schema":{"fields":[{"name":"id","type":"integer"},{"name":"name","type":"string"}]}}]}
             """);
+        await WithServedAsset(path, "customers", async (http, asset) =>
+        {
+            foreach (var media in new[] { "application/x-ndjson", "application/avro", "application/vnd.apache.arrow.stream" })
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, asset.GetProperty("dataUrl").GetString());
+                request.Headers.Accept.ParseAdd(media);
+                using var response = await http.SendAsync(request);
+                Assert.That((int)response.StatusCode, Is.EqualTo(200), await response.Content.ReadAsStringAsync());
+                Assert.That(response.Content.Headers.ContentType!.MediaType, Is.EqualTo(media));
+                Assert.That((await http.GetFromJsonAsync<TransferStatus>(response.Headers.GetValues("Packata-Completion").Single()))!.State,
+                    Is.EqualTo("complete"));
+            }
+        });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ServesDerivedCsvWithTheSourceDialectAndProjection(bool useGlob)
+    {
+        using var workspace = new CliWorkspace();
+        const string january = "readings/2025-01.csv";
+        const string header = "site_id;temperature_c;sample_time;sample_date;operating_mode;sensor_id\n";
+        workspace.Write(january, header + "SITE01;13.23;14:30:45;2025-01-01;normal;S1\n");
+        if (useGlob) workspace.Write("readings/2025-02.csv", header + "SITE02;14.75;01:02:03;2025-02-01;idle;S2\n");
+        var path = workspace.Write("temperature-points.odcs.yaml", $$"""
+            apiVersion: v3.2.0
+            kind: DataContract
+            id: sensor-timeseries
+            version: '1.0.0'
+            status: draft
+            servers:
+              - server: local_csv
+                type: local
+                path: '{{(useGlob ? "readings/*.csv" : "./")}}'
+                format: csv
+                customProperties:
+                  - {vendor: packata, property: delimiter, value: ';'}
+                  - {vendor: packata, property: header, value: true}
+                  - {vendor: packata, property: lineTerminator, value: "\n"}
+            schema:
+              - name: sensor_readings
+                {{(useGlob ? "" : $"physicalName: {january}")}}
+                properties:
+                  - {name: sample_date, logicalType: date}
+                  - {name: sample_time, logicalType: time}
+                  - {name: temperature_c, logicalType: number}
+                  - {name: sensor_id, logicalType: string}
+                  - {name: site_id, logicalType: string}
+                  - {name: operating_mode, logicalType: string}
+              - name: temperature_points
+                properties:
+                  - {name: sensor_id, logicalType: string}
+                  - {name: site_id, logicalType: string}
+                  - {name: operating_mode, logicalType: string}
+                  - name: Timestamp
+                    logicalType: timestamp
+                    logicalTypeOptions: {timezone: false}
+                    transformSourceObjects: [sensor_readings]
+                    transformLogic: >-
+                      expressif:: .sample_date | text-to-datetime("yyyy-MM-dd") | set-time(.sample_time)
+                  - name: Value
+                    logicalType: number
+                    logicalTypeOptions: {precision: 6, scale: 2}
+                    transformSourceObjects: [sensor_readings]
+                    transformLogic: 'expressif:: .temperature_c'
+            """);
+
+        await WithServedAsset(path, "temperature_points", async (http, asset) =>
+        {
+            var columns = new[] { "sensor_id", "site_id", "operating_mode", "Timestamp", "Value" };
+            using var schema = await http.GetFromJsonAsync<JsonDocument>(asset.GetProperty("schemaUrl").GetString());
+            Assert.That(schema!.RootElement.GetProperty("columns").EnumerateArray().Select(column => column.GetProperty("name").GetString()),
+                Is.EqualTo(columns));
+
+            var dataUrl = asset.GetProperty("dataUrl").GetString();
+            var januaryRow = """{"sensor_id":"S1","site_id":"SITE01","operating_mode":"normal","Timestamp":"2025-01-01T14:30:45.0000000","Value":"13.23"}""";
+            var februaryRow = """{"sensor_id":"S2","site_id":"SITE02","operating_mode":"idle","Timestamp":"2025-02-01T01:02:03.0000000","Value":"14.75"}""";
+            Assert.That(await ReadNdjson(http, dataUrl), Is.EqualTo(useGlob ? new[] { januaryRow, februaryRow } : [januaryRow]));
+
+            workspace.Write(january, header + "SITE01;16.50;16:00:00;2025-01-01;normal;S1\n");
+            januaryRow = """{"sensor_id":"S1","site_id":"SITE01","operating_mode":"normal","Timestamp":"2025-01-01T16:00:00.0000000","Value":"16.50"}""";
+            Assert.That(await ReadNdjson(http, dataUrl), Is.EqualTo(useGlob ? new[] { januaryRow, februaryRow } : [januaryRow]));
+        }, "--formats", "ndjson");
+    }
+
+    private static async Task<string[]> ReadNdjson(HttpClient http, string? url)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Accept.ParseAdd("application/x-ndjson");
+        using var response = await http.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.That((int)response.StatusCode, Is.EqualTo(200), body);
+        Assert.That(response.Content.Headers.ContentType!.MediaType, Is.EqualTo("application/x-ndjson"));
+        Assert.That((await http.GetFromJsonAsync<TransferStatus>(response.Headers.GetValues("Packata-Completion").Single()))!.State,
+            Is.EqualTo("complete"));
+        return body.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    private static async Task WithServedAsset(string path, string assetId, Func<HttpClient, JsonElement, Task> verify, params string[] options)
+    {
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(typeof(Program).Assembly.Location);
-        foreach (var argument in new[] { "data", "serve", path, "--asset", "customers", "--binding", "0", "--port", "0", "--batch-size", "1" })
+        foreach (var argument in new[] { "data", "serve", path, "--asset", assetId, "--binding", "0", "--port", "0", "--batch-size", "1" }.Concat(options))
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start)!;
         var errors = process.StandardError.ReadToEndAsync();
@@ -64,18 +164,9 @@ public class ServeCommandTests
             Assert.That(readiness.RootElement.GetProperty("event").GetString(), Is.EqualTo("ready"));
             var baseUrl = readiness.RootElement.GetProperty("baseUrl").GetString();
             var asset = readiness.RootElement.GetProperty("assets")[0];
-            Assert.That(asset.GetProperty("assetId").GetString(), Is.EqualTo("customers"));
+            Assert.That(asset.GetProperty("assetId").GetString(), Is.EqualTo(assetId));
             using var http = new HttpClient { BaseAddress = new(baseUrl!), Timeout = TimeSpan.FromSeconds(10) };
-            foreach (var media in new[] { "application/x-ndjson", "application/avro", "application/vnd.apache.arrow.stream" })
-            {
-                using var request = new HttpRequestMessage(HttpMethod.Get, asset.GetProperty("dataUrl").GetString());
-                request.Headers.Accept.ParseAdd(media);
-                using var response = await http.SendAsync(request);
-                Assert.That((int)response.StatusCode, Is.EqualTo(200), await response.Content.ReadAsStringAsync());
-                Assert.That(response.Content.Headers.ContentType!.MediaType, Is.EqualTo(media));
-                Assert.That((await http.GetFromJsonAsync<TransferStatus>(response.Headers.GetValues("Packata-Completion").Single()))!.State,
-                    Is.EqualTo("complete"));
-            }
+            await verify(http, asset);
         }
         finally
         {

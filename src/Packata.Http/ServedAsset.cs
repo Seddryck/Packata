@@ -17,22 +17,34 @@ public sealed class ServedAsset
     public string Id { get; }
 
     public ServedAsset(DataContract contract, string assetId, int bindingIndex)
+        : this(contract, assetId, bindingIndex, SelectPhysicalRequest) { }
+
+    /// <summary>Selects an asset to expose and lets the host resolve its read request.</summary>
+    public ServedAsset(DataContract contract, string assetId, int bindingIndex,
+        Func<DataContract, DataAsset, int, DataEndpointReadRequest> selectRequest)
     {
         ArgumentNullException.ThrowIfNull(contract);
+        ArgumentNullException.ThrowIfNull(selectRequest);
         var assets = contract.Assets.Where(asset => asset.Id == assetId).ToArray();
         if (assets.Length != 1) throw new ArgumentException("Asset ID must resolve uniquely.", nameof(assetId));
         Asset = assets[0];
         if (Asset.Schema is null) throw new ArgumentException("A served asset must declare a schema.", nameof(assetId));
-        if (bindingIndex < 0 || bindingIndex >= Asset.EndpointBindings.Count)
-            throw new ArgumentOutOfRangeException(nameof(bindingIndex));
-        var binding = Asset.EndpointBindings[bindingIndex];
-        var endpoints = contract.Endpoints.Where(endpoint => endpoint.Id == binding.EndpointId).ToArray();
-        if (endpoints.Length != 1) throw new ArgumentException("Endpoint ID must resolve uniquely.", nameof(bindingIndex));
         Contract = contract;
         BindingIndex = bindingIndex;
-        Request = new(endpoints[0], Asset.Schema, binding.AssetPath ?? Asset.PhysicalName ?? Asset.Name, contract);
+        Request = selectRequest(contract, Asset, bindingIndex);
+        var bindingPath = Request.DerivedCsv is null ? Asset.EndpointBindings[bindingIndex].AssetPath : Request.AssetPath;
         Id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]
-            { contract.Identity.Id, contract.Identity.Version, assetId, binding.EndpointId, binding.AssetPath })))).ToLowerInvariant();
+            { contract.Identity.Id, contract.Identity.Version, assetId, Request.Endpoint.Id, bindingPath })))).ToLowerInvariant();
+    }
+
+    private static DataEndpointReadRequest SelectPhysicalRequest(DataContract contract, DataAsset asset, int bindingIndex)
+    {
+        if (bindingIndex < 0 || bindingIndex >= asset.EndpointBindings.Count)
+            throw new ArgumentOutOfRangeException(nameof(bindingIndex));
+        var binding = asset.EndpointBindings[bindingIndex];
+        var endpoints = contract.Endpoints.Where(endpoint => endpoint.Id == binding.EndpointId).ToArray();
+        if (endpoints.Length != 1) throw new ArgumentException("Endpoint ID must resolve uniquely.", nameof(bindingIndex));
+        return new(endpoints[0], asset.Schema, binding.AssetPath ?? asset.PhysicalName ?? asset.Name, contract);
     }
 }
 
