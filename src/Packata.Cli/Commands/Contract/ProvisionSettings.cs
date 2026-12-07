@@ -37,18 +37,22 @@ internal sealed class ProvisionSettings : DatabaseCommandSettings
     [Description("Explicitly approve replacement without an interactive prompt.")]
     public bool Yes { get; init; }
 
-    internal string? OptionError()
+    internal string? OptionError() => TargetError() ?? ModeError();
+
+    private string? TargetError()
     {
-        if ((Target is null) == (TargetEnvironment is null) ||
-            (Target is not null && string.IsNullOrWhiteSpace(Target)) ||
-            (TargetEnvironment is not null && string.IsNullOrWhiteSpace(TargetEnvironment)))
+        var target = Target ?? TargetEnvironment;
+        if (string.IsNullOrWhiteSpace(target) || (Target is not null && TargetEnvironment is not null))
             return "Specify exactly one database target using --target or --target-env.";
-        if (SchemaOnly && DataOnly)
-            return "--schema-only and --data-only are mutually exclusive.";
-        if (Replace && DataOnly)
-            return "--replace requires schema deployment.";
         if (!DataOnly && TargetEnvironment is not null && string.IsNullOrWhiteSpace(Dialect))
             return "--target-env requires --dialect when planning schema operations.";
         return null;
     }
+
+    private string? ModeError() => (SchemaOnly, DataOnly, Replace) switch
+    {
+        (true, true, _) => "--schema-only and --data-only are mutually exclusive.",
+        (_, true, true) => "--replace requires schema deployment.",
+        _ => null
+    };
 }

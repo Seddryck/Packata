@@ -529,6 +529,7 @@ apply when reading data.
 
 | Option | Meaning |
 | --- | --- |
+| `--input-format <FORMAT>` | Descriptor format. Use `auto` (default), `odcs`, or `datapackage`. |
 | `--target <URL>` | Target database URL. Relative database file paths are resolved from the working directory. |
 | `--target-env <VARIABLE>` | Name of the environment variable holding the target URL. Choose either this or `--target`. |
 | `--dialect <ID>` | SQL dialect used for offline schema planning. Required with `--target-env` when deploying schema and when a direct URL scheme does not identify a bundled dialect. Execution checks that the target connector matches the planned dialect. |

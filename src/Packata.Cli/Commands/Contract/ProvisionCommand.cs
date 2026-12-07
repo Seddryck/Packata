@@ -31,143 +31,186 @@ internal sealed class ProvisionCommand : AsyncCommand<ProvisionSettings>
 
     internal async Task<int> RunAsync(ProvisionSettings settings, CancellationToken cancellationToken)
     {
-        var stage = "options";
-        string? assetId = null;
+        var progress = new Progress();
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (settings.OptionError() is { } optionError)
-                return Error(stage, optionError, ExitCodes.Invocation);
+                return progress.Error(optionError, ExitCodes.Invocation);
             var dialect = PlanDialect(settings);
-            stage = "contract source";
+            progress.Stage = "contract source";
             using var source = await ContractSource.LoadAsync(settings.Source, settings.InputFormat, cancellationToken,
                 retainArchive: !settings.SchemaOnly && !settings.DryRun).ConfigureAwait(false);
             var mapped = source.Map(cancellationToken);
             foreach (var diagnostic in mapped.Diagnostics) CommandOutput.Diagnostic(diagnostic);
             if (!mapped.IsSuccessful) return ExitCodes.InvalidDocument;
+
             var contract = mapped.RequireValue();
+            progress.Stage = "schema planning";
+            var plan = PlanSchema(contract, dialect, settings.Replace, progress, cancellationToken);
+            if (plan is not null && !ReportPlan(plan)) return ExitCodes.InvalidDocument;
+            var reviewResult = await ReviewAsync(settings, contract, plan, progress, cancellationToken).ConfigureAwait(false);
+            if (reviewResult is { } exitCode) return exitCode;
 
-            stage = "schema planning";
-            SchemaProvisioningPlan? plan = null;
-            if (dialect is not null)
+            return await ExecutePlanAsync(settings, source, contract, dialect, plan, progress, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            return ReportFailure(error, progress, cancellationToken);
+        }
+    }
+
+    private static SchemaProvisioningPlan? PlanSchema(DataContract contract, IDialect? dialect, bool replace,
+        Progress progress, CancellationToken cancellationToken)
+    {
+        if (dialect is null) return null;
+        if (contract.Assets.FirstOrDefault(asset => asset.Schema is null) is { } missingSchema)
+        {
+            progress.AssetId = missingSchema.Id;
+            throw new InvalidSchemaException("A declared schema is required for schema deployment.");
+        }
+
+        var creation = replace ? SchemaCreationOptions.DropIfExists : SchemaCreationOptions.None;
+        var planner = new RelationalSchemaPlanner(dialect, new SchemaScriptRenderer(dialect, creation));
+        return planner.PlanSchema(contract, TargetOptions, cancellationToken: cancellationToken);
+    }
+
+    private static async Task<int?> ReviewAsync(ProvisionSettings settings, DataContract contract,
+        SchemaProvisioningPlan? plan, Progress progress, CancellationToken cancellationToken)
+    {
+        if (settings.DryRun || settings.Replace)
+        {
+            var sql = plan is null ? null : CommandOutput.Redact(plan.Script);
+            if (!settings.DryRun && sql != plan?.Script)
             {
-                if (contract.Assets.FirstOrDefault(asset => asset.Schema is null) is { } missingSchema)
-                    return Error(stage, "A declared schema is required for schema deployment.", ExitCodes.InvalidDocument, missingSchema.Id);
-                var renderer = new SchemaScriptRenderer(dialect,
-                    settings.Replace ? SchemaCreationOptions.DropIfExists : SchemaCreationOptions.None);
-                plan = new RelationalSchemaPlanner(dialect, renderer).PlanSchema(contract, TargetOptions, cancellationToken: cancellationToken);
-                if (!ReportPlan(plan)) return ExitCodes.InvalidDocument;
+                return progress.Error("Replacement SQL contains credential-like text. Remove it from the contract before deployment.",
+                    ExitCodes.InvalidDocument);
             }
 
-            if (settings.DryRun || settings.Replace)
-            {
-                var reviewSql = plan is null ? null : CommandOutput.Redact(plan.Script);
-                if (!settings.DryRun && reviewSql != plan?.Script)
-                {
-                    return Error(stage, "Replacement SQL contains credential-like text. Remove it from the contract before deployment.",
-                        ExitCodes.InvalidDocument);
-                }
-                WriteReview(settings.DryRun ? Console.Out : Console.Error, reviewSql, contract, !settings.SchemaOnly);
-            }
+            WriteReview(settings.DryRun ? Console.Out : Console.Error, sql, contract, !settings.SchemaOnly);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (settings.DryRun) return ExitCodes.Success;
+        if (!settings.Replace || settings.Yes) return null;
+
+        progress.Stage = "confirmation";
+        return await ConfirmReplacementAsync(progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<int> ExecutePlanAsync(ProvisionSettings settings, ContractSource source, DataContract contract,
+        IDialect? dialect, SchemaProvisioningPlan? plan, Progress progress, CancellationToken cancellationToken)
+    {
+        progress.Stage = "target configuration";
+        cancellationToken.ThrowIfCancellationRequested();
+        using var targetDatabase = new CliDatabase(_configuration, Directory.GetCurrentDirectory(), [],
+            settings.Connectors, [], allowDownloads: false);
+        var connection = await ResolveTargetAsync(settings, targetDatabase, cancellationToken).ConfigureAwait(false);
+        if (dialect is not null && dialect.GetType().FullName != connection.Dialect.GetType().FullName)
+            return progress.Error("The target connector does not match the reviewed SQL dialect.", ExitCodes.Invocation);
+
+        progress.Stage = "source configuration";
+        using var sourceDatabase = CreateSourceDatabase(settings, source, contract);
+        var provisioner = _createProvisioner(connection, CreateReaders(source, sourceDatabase));
+
+        progress.Stage = "target capabilities";
+        if (UnsupportedOperation(provisioner.GetOperationSupport(), plan, settings.SchemaOnly) is { } unsupported)
+            return progress.Error(unsupported, ExitCodes.Io);
+
+        if (sourceDatabase is not null)
+            await PreflightSourcesAsync(sourceDatabase, contract, progress, cancellationToken).ConfigureAwait(false);
+        await ApplyPlanAsync(provisioner, plan, contract, settings.SchemaOnly, progress, cancellationToken).ConfigureAwait(false);
+        return ExitCodes.Success;
+    }
+
+    private static ValueTask<ConnectionUrl> ResolveTargetAsync(ProvisionSettings settings, CliDatabase targetDatabase,
+        CancellationToken cancellationToken)
+    {
+        var url = settings.Target ?? CliDatabase.ReadConnectionEnvironment(settings.TargetEnvironment!, "--target-env");
+        var target = new DataEndpoint("provision-target", null, EndpointKind.Database, null,
+            new ConnectionLocation("runtime", ConnectionUrl: url));
+        return targetDatabase.ResolveAsync(target, cancellationToken);
+    }
+
+    private CliDatabase? CreateSourceDatabase(ProvisionSettings settings, ContractSource source, DataContract contract)
+        => settings.SchemaOnly ? null : new CliDatabase(_configuration,
+            source.BaseUri.IsFile ? source.BaseUri.LocalPath : string.Empty, contract.Endpoints,
+            settings.Connectors, settings.ConnectionEnvironment,
+            tokenOverrides: CliDatabase.ResolveTokenOverrides(contract.Endpoints, settings.AccessTokenFileEnvironment),
+            allowDownloads: false);
+
+    private static IDataEndpointReaderFactory? CreateReaders(ContractSource source, CliDatabase? database)
+    {
+        if (database is null) return null;
+        var streams = source.Archive is { } archive
+            ? new PreviewService.ArchiveStreamResolver(archive, source.ArchiveDescriptor!) : null;
+        return PreviewService.CreateFactory(source.BaseUri, database.RuntimeConnectionsService, streams);
+    }
+
+    private static string? UnsupportedOperation(DatabaseOperationSupport support, SchemaProvisioningPlan? plan, bool schemaOnly)
+    {
+        if (plan is not null && !support.SchemaDeployment)
+            return "The target connector does not support schema deployment.";
+        if (!schemaOnly && !support.BulkLoading)
+            return "The target connector does not support bulk loading.";
+        return null;
+    }
+
+    private static async Task PreflightSourcesAsync(CliDatabase database, DataContract contract,
+        Progress progress, CancellationToken cancellationToken)
+    {
+        progress.Stage = "source preflight";
+        var checkedEndpoints = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var asset in contract.Assets)
+        {
             cancellationToken.ThrowIfCancellationRequested();
-            if (settings.DryRun) return ExitCodes.Success;
-            if (settings.Replace && !settings.Yes)
-            {
-                stage = "confirmation";
-                if (Console.IsInputRedirected || Console.IsErrorRedirected)
-                    return Error(stage, "--replace requires --yes when confirmation is unavailable.", ExitCodes.Invocation);
-                if (!await ConfirmReplacementAsync(cancellationToken).ConfigureAwait(false))
-                    return Error(stage, "Replacement declined.", ExitCodes.Cancelled);
-            }
+            var endpoint = SourceEndpoint(contract, asset);
+            if (endpoint?.Location is not ConnectionLocation || !checkedEndpoints.Add(endpoint.Id)) continue;
+            progress.AssetId = asset.Id;
+            await database.ResolveAsync(endpoint, cancellationToken).ConfigureAwait(false);
+        }
+        progress.AssetId = null;
+    }
 
-            stage = "target configuration";
+    private static async Task ApplyPlanAsync(DubUrlProvisioner provisioner, SchemaProvisioningPlan? plan,
+        DataContract contract, bool schemaOnly, Progress progress, CancellationToken cancellationToken)
+    {
+        if (plan is not null)
+        {
+            progress.Stage = "schema deployment";
             cancellationToken.ThrowIfCancellationRequested();
-            var targetUrl = settings.Target ?? CliDatabase.ReadConnectionEnvironment(settings.TargetEnvironment!, "--target-env");
-            var target = new DataEndpoint("provision-target", null, EndpointKind.Database, null,
-                new ConnectionLocation("runtime", ConnectionUrl: targetUrl));
-            using var targetDatabase = new CliDatabase(_configuration, Directory.GetCurrentDirectory(), [],
-                settings.Connectors, [], allowDownloads: false);
-            var connection = await targetDatabase.ResolveAsync(target, cancellationToken).ConfigureAwait(false);
-            if (dialect is not null && dialect.GetType().FullName != connection.Dialect.GetType().FullName)
-                return Error(stage, "The target connector does not match the reviewed SQL dialect.", ExitCodes.Invocation);
-
-            stage = "source configuration";
-            using var sourceDatabase = settings.SchemaOnly ? null : new CliDatabase(_configuration,
-                source.BaseUri.IsFile ? source.BaseUri.LocalPath : string.Empty, contract.Endpoints,
-                settings.Connectors, settings.ConnectionEnvironment,
-                tokenOverrides: CliDatabase.ResolveTokenOverrides(contract.Endpoints, settings.AccessTokenFileEnvironment),
-                allowDownloads: false);
-            var streams = source.Archive is { } archive
-                ? new PreviewService.ArchiveStreamResolver(archive, source.ArchiveDescriptor!) : null;
-            var readers = sourceDatabase is null ? null
-                : PreviewService.CreateFactory(source.BaseUri, sourceDatabase.RuntimeConnectionsService, streams);
-            var provisioner = _createProvisioner(connection, readers);
-
-            stage = "target capabilities";
-            var support = provisioner.GetOperationSupport();
-            if (plan is not null && !support.SchemaDeployment)
-                return Error(stage, "The target connector does not support schema deployment.", ExitCodes.Io);
-            if (!settings.SchemaOnly && !support.BulkLoading)
-                return Error(stage, "The target connector does not support bulk loading.", ExitCodes.Io);
-
-            if (sourceDatabase is not null)
-            {
-                stage = "source preflight";
-                var checkedEndpoints = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var asset in contract.Assets)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var endpoint = SourceEndpoint(contract, asset);
-                    if (endpoint?.Location is not ConnectionLocation || !checkedEndpoints.Add(endpoint.Id)) continue;
-                    assetId = asset.Id;
-                    await sourceDatabase.ResolveAsync(endpoint, cancellationToken).ConfigureAwait(false);
-                }
-                assetId = null;
-            }
-
-            if (plan is not null)
-            {
-                stage = "schema deployment";
-                cancellationToken.ThrowIfCancellationRequested();
-                provisioner.DeploySchema(plan);
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-            if (!settings.SchemaOnly)
-            {
-                stage = "data loading";
-                var diagnostics = await provisioner.LoadDataAsync(contract, TargetOptions, asset => assetId = asset.Id,
-                    cancellationToken).ConfigureAwait(false);
-                foreach (var diagnostic in diagnostics) Report(diagnostic, MappingSeverity.Warning);
-            }
+            provisioner.DeploySchema(plan);
             cancellationToken.ThrowIfCancellationRequested();
-            return ExitCodes.Success;
         }
-        catch (OperationCanceledException)
+
+        if (!schemaOnly)
         {
-            return Error(stage, "Provisioning cancelled.", ExitCodes.Cancelled, assetId);
+            progress.Stage = "data loading";
+            var diagnostics = await provisioner.LoadDataAsync(contract, TargetOptions, asset => progress.AssetId = asset.Id,
+                cancellationToken).ConfigureAwait(false);
+            foreach (var diagnostic in diagnostics) Report(diagnostic, MappingSeverity.Warning);
         }
-        catch (CliException error)
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private static int ReportFailure(Exception error, Progress progress, CancellationToken cancellationToken)
+        => error switch
         {
-            return Error(stage, error.Message, ExitCodes.Invocation, assetId);
-        }
-        catch (DatabaseConnectionException error) when (error.Code.StartsWith("connector-", StringComparison.Ordinal))
-        {
-            return Error(stage, "A compatible installed connector is required. Check connector configuration and run packata connector list.", ExitCodes.Io, assetId);
-        }
-        catch (Exception error) when (stage == "contract source")
-        {
-            CommandOutput.Diagnostic(CommandOutput.Failure(error));
-            return CommandOutput.FailureExitCode(error);
-        }
-        catch (Exception) when (cancellationToken.IsCancellationRequested)
-        {
-            return Error(stage, "Provisioning cancelled.", ExitCodes.Cancelled, assetId);
-        }
-        catch (Exception)
-        {
-            return Error(stage, "Provisioning failed. Check the contract, connection settings, and permissions.",
-                stage == "schema planning" ? ExitCodes.InvalidDocument : ExitCodes.Io, assetId);
-        }
+            OperationCanceledException => progress.Error("Provisioning cancelled.", ExitCodes.Cancelled),
+            CliException invalid => progress.Error(invalid.Message, ExitCodes.Invocation),
+            DatabaseConnectionException connector when connector.Code.StartsWith("connector-", StringComparison.Ordinal)
+                => progress.Error("A compatible installed connector is required. Check connector configuration and run packata connector list.", ExitCodes.Io),
+            InvalidSchemaException invalid => progress.Error(invalid.Message, ExitCodes.InvalidDocument),
+            _ when progress.Stage == "contract source" => ReportSourceFailure(error),
+            _ when cancellationToken.IsCancellationRequested => progress.Error("Provisioning cancelled.", ExitCodes.Cancelled),
+            _ => progress.Error("Provisioning failed. Check the contract, connection settings, and permissions.",
+                progress.Stage == "schema planning" ? ExitCodes.InvalidDocument : ExitCodes.Io)
+        };
+
+    private static int ReportSourceFailure(Exception error)
+    {
+        CommandOutput.Diagnostic(CommandOutput.Failure(error));
+        return CommandOutput.FailureExitCode(error);
     }
 
     private static IDialect? PlanDialect(ProvisionSettings settings)
@@ -226,24 +269,35 @@ internal sealed class ProvisionCommand : AsyncCommand<ProvisionSettings>
         }
     }
 
-    private static async Task<bool> ConfirmReplacementAsync(CancellationToken cancellationToken)
+    private static async Task<int?> ConfirmReplacementAsync(Progress progress, CancellationToken cancellationToken)
     {
+        if (Console.IsInputRedirected || Console.IsErrorRedirected)
+            return progress.Error("--replace requires --yes when confirmation is unavailable.", ExitCodes.Invocation);
+
         Console.Error.Write("Replacement drops existing target tables and their data. Confirm [y/N] ");
         while (!Console.KeyAvailable)
             await Task.Delay(50, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var accepted = Console.ReadKey(intercept: true).Key == ConsoleKey.Y;
         Console.Error.WriteLine(accepted ? "yes" : "no");
-        return accepted;
+        return accepted ? null : progress.Error("Replacement declined.", ExitCodes.Cancelled);
     }
 
     private static void Report(ProvisioningDiagnostic diagnostic, MappingSeverity severity)
         => CommandOutput.Diagnostic(new(diagnostic.Code, severity, diagnostic.AssetId, diagnostic.Message));
 
-    private static int Error(string stage, string message, int exitCode, string? assetId = null)
+    private sealed class InvalidSchemaException(string message) : Exception(message);
+
+    private sealed class Progress
     {
-        var location = assetId is null ? stage : $"{stage}, asset '{assetId}'";
-        CommandOutput.Diagnostic(new("CLI160", MappingSeverity.Error, location, message));
-        return exitCode;
+        public string Stage { get; set; } = "options";
+        public string? AssetId { get; set; }
+
+        public int Error(string message, int exitCode)
+        {
+            var location = AssetId is null ? Stage : $"{Stage}, asset '{AssetId}'";
+            CommandOutput.Diagnostic(new("CLI160", MappingSeverity.Error, location, message));
+            return exitCode;
+        }
     }
 }
