@@ -350,10 +350,19 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         // Expose declared type parameters canonically; do not copy native-model defaults.
         if (property.DeclaredLogicalTypeOptions is { } options)
         {
+            var timezone = property.LogicalType switch
+            {
+                TimestampLogicalType timestamp => timestamp.Timezone,
+                TimeLogicalType time => time.Timezone,
+                _ => null
+            };
             foreach (var key in new[] { "timezone", "defaultTimezone", "integerWidth", "signed", "precision" })
             {
                 if (options.TryGetValue(key, out var value) && !constraints.Any(c => c.Kind == key))
-                    constraints.Add(new(key, MetadataSnapshot.CopyValue(value)));
+                {
+                    constraints.Add(new(key, key == "timezone" && timezone is bool declaredTimezone
+                        ? declaredTimezone : MetadataSnapshot.CopyValue(value)));
+                }
             }
         }
 

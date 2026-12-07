@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Packata.Application;
 using Packata.Core.Contracts;
 using Packata.Http;
 using Packata.Http.Arrow;
@@ -21,7 +22,8 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
             if (!mapped.IsSuccessful) return ExitCodes.InvalidDocument;
             var contract = mapped.RequireValue();
             var binding = settings.Binding ?? throw new ArgumentException("An explicit source binding is required.");
-            var selections = settings.Assets.Select(id => new ServedAsset(contract, id, binding)).ToArray();
+            var selections = settings.Assets.Select(id => new ServedAsset(contract, id, binding,
+                static (sourceContract, asset, index) => DataPreviewService.SelectRequest(sourceContract, asset, index))).ToArray();
             CliDatabase.ResolveOverrides(contract.Endpoints, settings.ConnectionEnvironment);
             var tokenOverrides = CliDatabase.ResolveTokenOverrides(contract.Endpoints, settings.AccessTokenFileEnvironment);
             CliDatabase.ParsePairs(settings.Connectors, "--connector");
