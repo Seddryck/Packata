@@ -22,6 +22,7 @@ The existing `packata infer` command remains available.
 | `contract schema-revisions` | [Show ODCS schema provenance](#show-odcs-schema-provenance) |
 | `contract resolve` | [Resolve property definitions](#resolve-odcs-property-definitions) |
 | `contract inspect` | [Inspect](#inspect-the-canonical-contract) |
+| `contract provision` | [Provision a relational target](#provision-a-relational-target) |
 | `contract diff` | [Factual differences](#compare-two-contract-versions) |
 | `contract compare` | [Consumer compatibility](#assess-consumer-compatibility) |
 | `contract satisfies` | [Producer/consumer satisfaction](#evaluate-producer-and-consumer-contracts) |
@@ -55,6 +56,7 @@ Use `--help`, `-h` or `-?` for help. Root version switches are `--version` and `
 | quality run | 0 pass or warning; 1 quality failure without errors; 2 command/contract/execution/report error, cancellation, no matches, or all skipped |
 | quality plan | 0 plan produced; 2 invocation, contract, selection, or plan output error |
 | contract compare | Same base codes, plus 4 for a completed report failing the selected gate and 5 for incomplete analysis; see [details](#assess-consumer-compatibility) |
+| contract provision | 0 success or dry-run, 1 invalid contract or schema plan, 2 invocation error or missing confirmation, 3 source I/O or database operation failed, 130 cancellation or declined replacement |
 | schema infer/infer | 0 success; 1 operation failure; 2 caught cancellation or invocation error; framework cancellation can return 130 |
 | dialect infer | 0 report or save succeeded; 1 operation or I/O failure; 2 invocation error or caught cancellation; framework cancellation can return 130 |
 | config and connector discovery | 0 success; 1 operation/file failure; 2 invocation error |
@@ -515,6 +517,45 @@ extensions. Each asset contains its schema fields, constraints and endpoint bind
 Property names use camelCase, and enum values are strings. Diagnostics use the same four
 fields as validation. Credentials and connection URLs are redacted throughout the result,
 including nested extension metadata.
+
+<!-- cli:contract provision -->
+## Provision a relational target
+
+`packata contract provision <SOURCE>` creates the contract tables and loads assets with source
+bindings. It accepts ODCS and Data Package descriptors. Use `--schema-only` to deploy the
+schema independently or `--data-only` to append rows to existing tables. The command uses
+the target connection's default database and namespace. Source endpoint qualifiers still
+apply when reading data.
+
+| Option | Meaning |
+| --- | --- |
+| `--target <URL>` | Target database URL. Relative database file paths are resolved from the working directory. |
+| `--target-env <VARIABLE>` | Name of the environment variable holding the target URL. Choose either this or `--target`. |
+| `--dialect <ID>` | SQL dialect used for offline schema planning. Required with `--target-env` when deploying schema and when a direct URL scheme does not identify a bundled dialect. Execution checks that the target connector matches the planned dialect. |
+| `--schema-only`, `--data-only` | Run just one phase. |
+| `--dry-run` | Print planned SQL and the assets selected for loading to stdout. Planning reads the descriptor and uses bundled SQL metadata. The target and data sources are accessed only during execution. |
+| `--replace` | Review a plan that drops and recreates the target tables. Confirm interactively or supply `--yes` for unattended execution. |
+| `--yes` | Explicitly approve replacement without prompting. |
+| `--connection-env <ENDPOINT=VARIABLE>` | Repeatable source database URL overrides. Source files and relative source database paths resolve from the descriptor. |
+| `--access-token-file-env <ENDPOINT=VARIABLE>` | Repeatable SQL Server access-token file selector for source endpoints. |
+| `--connector <SCHEME=ID>` | Repeatable connector preference for this invocation. |
+
+Use an environment variable for target URLs with credentials. The command uses installed,
+compatible connectors. Install required connectors explicitly before execution. Full mode
+requires schema deployment and bulk-loading capabilities. Each asset uses its first source
+binding. Assets without a resolvable binding are skipped with a diagnostic.
+
+Review the replacement plan before approving it in CI. Schema deployment and data loading
+run in order. If a later operation fails, earlier changes may already be committed.
+Cancellation is observed between provider operations. A synchronous database call may
+finish before the command can return the cancellation exit code.
+
+```console
+packata contract provision contract.yaml --target-env WAREHOUSE_URL --dialect postgresql --dry-run
+packata contract provision contract.yaml --target-env WAREHOUSE_URL --dialect postgresql --schema-only
+packata contract provision contract.yaml --target-env WAREHOUSE_URL --data-only --connection-env source=SOURCE_URL
+packata contract provision contract.yaml --target-env WAREHOUSE_URL --dialect postgresql --replace --yes
+```
 
 <!-- cli:contract diff -->
 ## Compare two contract versions

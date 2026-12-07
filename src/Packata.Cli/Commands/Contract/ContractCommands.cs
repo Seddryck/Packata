@@ -10,7 +10,10 @@ internal static class ContractCommands
     {
         configuration.AddBranch(BranchName, contract =>
         {
-            contract.SetDescription("Validate, inspect, and compare contract documents.");
+            contract.SetDescription("Validate, inspect, compare, and provision contracts.");
+            contract.AddCommand<ProvisionCommand>("provision")
+                .WithDescription("Deploy a contract schema or load bound assets into a relational database.")
+                .WithExample(BranchName, "provision", "contract.yaml", "--target-env", "WAREHOUSE_URL", "--dialect", "postgresql", "--dry-run");
             contract.AddCommand<SatisfiesCommand>("satisfies")
                 .WithDescription("Evaluate producer guarantees against a complete consumer contract.")
                 .WithExample(BranchName, "satisfies", "producer.odcs.yaml", "--consumer", "consumer.odcs.yaml", "--format", "json");

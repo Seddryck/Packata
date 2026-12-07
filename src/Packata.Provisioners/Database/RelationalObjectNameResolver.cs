@@ -5,12 +5,12 @@ using Packata.Core.Provisioning;
 
 namespace Packata.Provisioners.Database;
 
-internal sealed class RelationalObjectNameResolver(IDialect dialect, DataContract contract)
+internal sealed class RelationalObjectNameResolver(IDialect dialect, DataContract contract, bool useSourceQualifiers = true)
 {
     public DatabaseObjectName Resolve(DataAsset asset, ICollection<ProvisioningDiagnostic> diagnostics)
     {
         var table = asset.PhysicalName ?? asset.Name;
-        if (asset.EndpointBindings.Count == 0) return new(table);
+        if (!useSourceQualifiers || asset.EndpointBindings.Count == 0) return new(table);
         if (asset.EndpointBindings.Count > 1)
         {
             diagnostics.Add(new("PROV007", asset.Id,

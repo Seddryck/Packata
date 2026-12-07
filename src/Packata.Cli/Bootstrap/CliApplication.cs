@@ -7,6 +7,12 @@ internal static class CliApplication
 {
     private static int HandleInvocation(string[] args, Exception exception)
     {
+        if (args.Take(2).SequenceEqual(new[] { "contract", "provision" }))
+        {
+            if (exception is OperationCanceledException) return ExitCodes.Cancelled;
+            Console.Error.WriteLine("CLI002 Error: Invalid provisioning invocation. Run packata contract provision --help for usage.");
+            return ExitCodes.Invocation;
+        }
         if (args.FirstOrDefault() == "schema" && args.ElementAtOrDefault(1) is "export" or "generate")
         {
             CliErrorHandler.Invocation(exception);
@@ -37,7 +43,8 @@ internal static class CliApplication
         var app = new CommandApp<RootCommand>();
         app.Configure(configuration =>
         {
-            if (args.FirstOrDefault() is "schema" or "sla" or "custom") configuration.UseStrictParsing();
+            if (args.FirstOrDefault() is "schema" or "sla" or "custom"
+                || args.Take(2).SequenceEqual(new[] { "contract", "provision" })) configuration.UseStrictParsing();
             configuration.SetApplicationName("packata");
             configuration.SetApplicationVersion(ApplicationVersion.Value);
             configuration.ConfigureConsole(AnsiConsole.Create(new AnsiConsoleSettings
