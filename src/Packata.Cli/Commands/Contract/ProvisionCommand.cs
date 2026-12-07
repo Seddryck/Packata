@@ -34,30 +34,40 @@ internal sealed class ProvisionCommand : AsyncCommand<ProvisionSettings>
         var progress = new Progress();
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (settings.OptionError() is { } optionError)
-                return progress.Error(optionError, ExitCodes.Invocation);
-            var dialect = PlanDialect(settings);
-            progress.Stage = "contract source";
-            using var source = await ContractSource.LoadAsync(settings.Source, settings.InputFormat, cancellationToken,
-                retainArchive: !settings.SchemaOnly && !settings.DryRun).ConfigureAwait(false);
-            var mapped = source.Map(cancellationToken);
-            foreach (var diagnostic in mapped.Diagnostics) CommandOutput.Diagnostic(diagnostic);
-            if (!mapped.IsSuccessful) return ExitCodes.InvalidDocument;
-
-            var contract = mapped.RequireValue();
-            progress.Stage = "schema planning";
-            var plan = PlanSchema(contract, dialect, settings.Replace, progress, cancellationToken);
-            if (plan is not null && !ReportPlan(plan)) return ExitCodes.InvalidDocument;
-            var reviewResult = await ReviewAsync(settings, contract, plan, progress, cancellationToken).ConfigureAwait(false);
-            if (reviewResult is { } exitCode) return exitCode;
-
-            return await ExecutePlanAsync(settings, source, contract, dialect, plan, progress, cancellationToken).ConfigureAwait(false);
+            return await PlanAndExecuteAsync(settings, progress, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
             return ReportFailure(error, progress, cancellationToken);
         }
+    }
+
+    private async Task<int> PlanAndExecuteAsync(ProvisionSettings settings, Progress progress, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (settings.OptionError() is { } optionError)
+            return progress.Error(optionError, ExitCodes.Invocation);
+        var dialect = PlanDialect(settings);
+        progress.Stage = "contract source";
+        using var source = await ContractSource.LoadAsync(settings.Source, settings.InputFormat, cancellationToken,
+            retainArchive: !settings.SchemaOnly && !settings.DryRun).ConfigureAwait(false);
+        var contract = MapSource(source, cancellationToken);
+        if (contract is null) return ExitCodes.InvalidDocument;
+
+        progress.Stage = "schema planning";
+        var plan = PlanSchema(contract, dialect, settings.Replace, progress, cancellationToken);
+        if (plan is not null && !ReportPlan(plan)) return ExitCodes.InvalidDocument;
+        var reviewResult = await ReviewAsync(settings, contract, plan, progress, cancellationToken).ConfigureAwait(false);
+        if (reviewResult is { } exitCode) return exitCode;
+
+        return await ExecutePlanAsync(settings, source, contract, dialect, plan, progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static DataContract? MapSource(ContractSource source, CancellationToken cancellationToken)
+    {
+        var mapped = source.Map(cancellationToken);
+        foreach (var diagnostic in mapped.Diagnostics) CommandOutput.Diagnostic(diagnostic);
+        return mapped.IsSuccessful ? mapped.RequireValue() : null;
     }
 
     private static SchemaProvisioningPlan? PlanSchema(DataContract contract, IDialect? dialect, bool replace,
