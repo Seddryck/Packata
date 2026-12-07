@@ -15,11 +15,13 @@ internal sealed class InferCommand : AsyncCommand<InferSettings>
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (settings.IsDirect)
+                return await DirectInferenceCommand.RunAsync(settings, context.Arguments, cancellationToken).ConfigureAwait(false);
             if (settings.InputFormat == "json-schema")
                 return await JsonSchemaInferenceCommand.RunAsync(settings, context.Arguments, cancellationToken).ConfigureAwait(false);
 
             ValidateWriteSource(settings);
-            using var document = await ContractDocument.LoadAsync(settings.Source, settings.InputFormat, cancellationToken).ConfigureAwait(false);
+            using var document = await ContractDocument.LoadAsync(settings.Source!, settings.InputFormat, cancellationToken).ConfigureAwait(false);
             var outputDocument = settings.Output is null ? document : StandaloneInferenceOutput.Prepare(document);
             CliDatabase.ResolveOverrides(document.Contract.Endpoints, settings.ConnectionEnvironment);
             var tokenOverrides = CliDatabase.ResolveTokenOverrides(document.Contract.Endpoints, settings.AccessTokenFileEnvironment);
@@ -62,7 +64,7 @@ internal sealed class InferCommand : AsyncCommand<InferSettings>
     {
         if (!settings.Write) return;
         var remote = Uri.TryCreate(settings.Source, UriKind.Absolute, out var uri) && !uri.IsFile;
-        if (ContractSource.IsArchive(settings.Source) || remote)
+        if (ContractSource.IsArchive(settings.Source!) || remote)
             throw new NotSupportedException("--write requires an ordinary local descriptor; remote descriptors and archives cannot be replaced.");
     }
 

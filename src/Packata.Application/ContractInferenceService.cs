@@ -115,17 +115,25 @@ public static class ContractInferenceService
         return new(result, result.Contract.Assets.Single(), result.Contract.Endpoints.Single());
     }
 
+    public static Task<InferenceSelection> InferDatabaseAsync(
+        DataContract original, DataAsset asset, DataEndpoint endpoint, DubUrl.ConnectionUrl connection,
+        bool omitConnectionLocation = false, CancellationToken cancellationToken = default) =>
+        InferDatabaseAsync(original, asset, endpoint, connection, omitConnectionLocation, false, cancellationToken);
+
     public static async Task<InferenceSelection> InferDatabaseAsync(
         DataContract original, DataAsset asset, DataEndpoint endpoint, DubUrl.ConnectionUrl connection,
-        bool omitConnectionLocation = false, CancellationToken cancellationToken = default)
+        bool omitConnectionLocation, bool matchObjectQualifiers, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (endpoint.Location is not ConnectionLocation location)
             throw new NotSupportedException($"Asset '{asset.Id}' must bind a database connection for database inference.");
         var physicalName = PhysicalName(asset, endpoint, location);
+        var discoveryOptions = new DiscoveryOptions { AllowPartial = true, IncludeReferencedTables = true };
+        if (matchObjectQualifiers && !discoveryOptions.Features.Contains(SchemaFeature.Views))
+            discoveryOptions = discoveryOptions with { Features = [.. discoveryOptions.Features, SchemaFeature.Views] };
         var options = new DatabaseDataContractInferenceOptions
         {
-            DiscoveryOptions = new DiscoveryOptions { AllowPartial = true, IncludeReferencedTables = true },
+            DiscoveryOptions = discoveryOptions,
             ContractIdentity = original.Identity, ContractMetadata = original.Metadata,
             Assets = new Dictionary<string, DatabaseAssetInferenceOptions>(StringComparer.Ordinal)
             { [physicalName] = new(asset.Id, asset.Name, asset.Description) },
@@ -133,12 +141,36 @@ public static class ContractInferenceService
         };
         var result = await new DatabaseDataContractInference(options).InferAsync(connection, cancellationToken).ConfigureAwait(false);
         var contract = result.RequireContract();
-        var inferredAsset = SelectInferredDatabaseAsset(contract, asset, physicalName);
+        var inferredAsset = matchObjectQualifiers
+            ? SelectDatabaseObject(contract, asset, location)
+            : SelectInferredDatabaseAsset(contract, asset, physicalName);
         var inferredEndpoint = contract.Endpoints.Single(item => item.Id == inferredAsset.EndpointBindings.Single().EndpointId);
         if (omitConnectionLocation)
             inferredEndpoint = inferredEndpoint with { Location = new ConnectionLocation(location.Scheme, Namespace: location.Namespace) };
         return new(result, inferredAsset, inferredEndpoint);
     }
+
+    private static DataAsset SelectDatabaseObject(DataContract contract, DataAsset requested, ConnectionLocation location)
+    {
+        var name = requested.PhysicalName!;
+        var matches = contract.Assets.Where(candidate =>
+        {
+            var physical = candidate.PhysicalName;
+            var endpoint = SelectEndpoint(contract, candidate);
+            var discovered = (ConnectionLocation)endpoint.Location;
+            // SQLite metadata can omit the name of the default database.
+            var sqliteMain = discovered.Namespace is null && discovered.Scheme is ("sqlite" or "sq");
+            var schema = sqliteMain ? "main" : discovered.Namespace;
+            return (MatchesObjectName(physical, name) || (sqliteMain && MatchesObjectName($"main.{physical}", name)))
+                && (location.Namespace is null || string.Equals(schema, location.Namespace, StringComparison.OrdinalIgnoreCase))
+                && (location.Catalog is null || string.Equals(OptionString(endpoint.Format, "catalog"), location.Catalog, StringComparison.OrdinalIgnoreCase));
+        }).ToArray();
+        return matches.Length == 1 ? matches[0] : throw new ContractAssetSelectionException(name, matches.Length > 1);
+    }
+
+    private static bool MatchesObjectName(string? physical, string name) =>
+        physical is not null && (physical.Equals(name, StringComparison.OrdinalIgnoreCase)
+            || physical.EndsWith("." + name, StringComparison.OrdinalIgnoreCase));
     private static string PhysicalName(DataAsset asset, DataEndpoint endpoint, ConnectionLocation location)
     {
         var binding = asset.EndpointBindings.Single();

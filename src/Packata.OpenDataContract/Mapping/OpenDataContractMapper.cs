@@ -495,10 +495,15 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
     };
 
     private static bool HasConnectionMetadata(CustomServer server) => server.Host is not null
-        || server.Database is not null || server.Schema is not null || server.Catalog is not null;
+        || server.Database is not null || server.Schema is not null || server.Catalog is not null
+        || HasDatabaseUrl(server);
+
+    private static bool HasDatabaseUrl(CustomServer server) => Uri.TryCreate(server.EndpointUrl, UriKind.Absolute, out var url)
+        && url.Scheme is not ("http" or "https" or "file") && server.EndpointUrl!.Contains("://", StringComparison.Ordinal);
 
     private static ConnectionLocation MapCustomLocation(CustomServer server) => new(
-        server.Type, server.Host, ConvertPort(server.Port), server.Database, server.Schema,
+        HasDatabaseUrl(server) ? new Uri(server.EndpointUrl!).Scheme : server.Type,
+        server.Host, ConvertPort(server.Port), server.Database, server.Schema,
         server.EndpointUrl, server.Catalog);
 
     private static ConnectionLocation MapHostedLocation(BaseServer server, IHostAware hosted) => new(
@@ -609,6 +614,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
             "s3" or "azure" => EndpointKind.ObjectStorage,
             "kafka" => EndpointKind.Stream,
             "api" => EndpointKind.Api,
+            "custom" when server is CustomServer custom && HasDatabaseUrl(custom) => EndpointKind.Database,
             _ when server is IDatabaseAware || server is IHostAware => EndpointKind.Database,
             _ => EndpointKind.Unknown
         };

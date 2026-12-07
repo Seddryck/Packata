@@ -6,12 +6,38 @@ namespace Packata.Cli;
 
 internal sealed class InferSettings : StagingCommandSettings
 {
+    [CommandArgument(0, "[SOURCE]")]
+    [Description("Existing descriptor or JSON Schema document.")]
+    public string? Source { get; init; }
+
+    [CommandOption("--file <PATH_OR_URL>")]
+    [Description("Infer directly from a local file or HTTP(S) URL.")]
+    public string? File { get; init; }
+
+    [CommandOption("--file-format <FORMAT>")]
+    [Description("Override the direct file format: csv, tsv, psv, xls, xlsx, parquet, or pqt.")]
+    public string? FileFormat { get; init; }
+
+    [CommandOption("--table <NAME>")]
+    [Description("Infer directly from a database table or view using --connection-env VARIABLE.")]
+    public string? Table { get; init; }
+
+    [CommandOption("--catalog <NAME>")]
+    [Description("Catalog qualifier for a direct database object.")]
+    public string? Catalog { get; init; }
+
+    [CommandOption("--schema <NAME>")]
+    [Description("Schema qualifier for a direct database object.")]
+    public string? Schema { get; init; }
+
+    internal bool IsDirect => File is not null || Table is not null;
+
     [CommandOption("--asset <ID>")]
-    [Description("Descriptor asset name, or an ID for JSON Schema inference (default: dataset).")]
+    [Description("Descriptor asset ID, or an ID for a newly inferred asset (default: dataset).")]
     public string? Asset { get; init; }
 
     [CommandOption("--output-format <FORMAT>")]
-    [Description("Descriptor format for JSON Schema inference: odcs (YAML) or datapackage (JSON).")]
+    [Description("New descriptor format for direct or JSON Schema inference: odcs (YAML) or datapackage (JSON).")]
     public string? OutputFormat { get; init; }
 
     protected override bool SupportsJsonSchema => true;
@@ -59,6 +85,8 @@ internal sealed class InferSettings : StagingCommandSettings
     {
         var source = base.Validate();
         if (!source.Successful) return source;
+        var mode = ValidateMode();
+        if (!mode.Successful) return mode;
         if (Write && Output is not null)
             return ValidationResult.Error("--output and --write cannot be combined.");
         if (SheetName is not null && SheetNumber is not null)
@@ -80,20 +108,47 @@ internal sealed class InferSettings : StagingCommandSettings
         {
             return ValidationResult.Error($"Unknown culture '{Culture}'.");
         }
-        if (InputFormat == "json-schema")
+        if (IsDirect || InputFormat == "json-schema")
         {
-            if (Write) return ValidationResult.Error("--write requires an existing descriptor and cannot be used with JSON Schema.");
+            if (Write) return ValidationResult.Error("--write requires an existing descriptor.");
             if (Asset is not null && string.IsNullOrWhiteSpace(Asset)) return ValidationResult.Error("--asset must be nonempty.");
             if (Output is not null && OutputFormat is not ("odcs" or "datapackage"))
-                return ValidationResult.Error("JSON Schema output requires --output-format odcs or datapackage.");
+                return ValidationResult.Error("New descriptor output requires --output-format odcs or datapackage.");
             if (Output is null && OutputFormat is not null)
                 return ValidationResult.Error("--output-format requires --output.");
         }
         else
         {
             if (string.IsNullOrWhiteSpace(Asset)) return ValidationResult.Error("--asset is required.");
-            if (OutputFormat is not null) return ValidationResult.Error("--output-format requires --input-format json-schema.");
+            if (OutputFormat is not null) return ValidationResult.Error("--output-format requires direct input or --input-format json-schema.");
         }
         return OptionValidation.Output(Output);
+    }
+
+    private ValidationResult ValidateMode()
+    {
+        var count = (Source is null ? 0 : 1) + (File is null ? 0 : 1) + (Table is null ? 0 : 1);
+        if (count != 1)
+            return ValidationResult.Error("Choose exactly one input: SOURCE, --file, or --table with --connection-env VARIABLE.");
+        if (IsDirect && InputFormat != "auto")
+            return ValidationResult.Error("--input-format applies only to descriptor or JSON Schema input.");
+        if (FileFormat is not null && (File is null || FileFormat is not ("csv" or "tsv" or "psv" or "xls" or "xlsx" or "parquet" or "pqt")))
+            return ValidationResult.Error("--file-format requires --file and a supported file format.");
+        if (File is not null && (string.IsNullOrWhiteSpace(File) || ConnectionEnvironment.Length > 0
+            || AccessTokenFileEnvironment.Length > 0 || Connectors.Length > 0))
+            return ValidationResult.Error("--file requires a nonempty path or URL and cannot be combined with database options.");
+        if (Table is null && (Catalog is not null || Schema is not null))
+            return ValidationResult.Error("--catalog and --schema require --table.");
+        if (Table is not null)
+        {
+            if (ConnectionEnvironment.Length != 1 || !System.Text.RegularExpressions.Regex.IsMatch(ConnectionEnvironment[0], @"\A[A-Za-z_][A-Za-z0-9_]*\z"))
+                return ValidationResult.Error("--table requires one --connection-env VARIABLE containing the name of an environment variable.");
+            if (string.IsNullOrWhiteSpace(Table) || (Catalog is not null && string.IsNullOrWhiteSpace(Catalog))
+                || (Schema is not null && string.IsNullOrWhiteSpace(Schema)))
+                return ValidationResult.Error("Supply a nonempty database object and nonempty qualifiers.");
+            if (Table.Contains('.') && (Catalog is not null || Schema is not null))
+                return ValidationResult.Error("Use an unqualified --table with --catalog or --schema.");
+        }
+        return ValidationResult.Success();
     }
 }
