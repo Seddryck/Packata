@@ -19,6 +19,9 @@ public sealed record ContractProvisioningOptions(
     bool Descriptions = true)
 {
     public RelationalPartitionPolicy? PartitionPolicy { get; init; }
+    /// <summary>Use connection endpoint qualifiers when naming target database objects.</summary>
+    /// <value>True by default. A separate target can use its own default namespace.</value>
+    public bool UseSourceQualifiers { get; init; } = true;
 }
 
 public sealed record ProvisioningDiagnostic(

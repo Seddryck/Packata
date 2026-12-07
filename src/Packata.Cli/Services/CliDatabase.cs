@@ -19,13 +19,13 @@ internal sealed class CliDatabase : IDisposable
 
     public CliDatabase(CliConfiguration configuration, string rootPath, IReadOnlyList<DataEndpoint> endpoints,
         string[] preferences, string[] connectionEnvironment, HttpClient? http = null,
-        IReadOnlyDictionary<string, DatabaseRuntimeOptions>? tokenOverrides = null)
+        IReadOnlyDictionary<string, DatabaseRuntimeOptions>? tokenOverrides = null, bool allowDownloads = true)
     {
         _overrides = ResolveOverrides(endpoints, connectionEnvironment);
         var options = new DatabaseConnectionServiceOptions
         {
             RootPath = rootPath, ProviderStore = configuration.Store, Catalog = configuration.Catalog(),
-            DownloadsEnabled = !configuration.Offline,
+            DownloadsEnabled = allowDownloads && !configuration.Offline,
             RuntimeConfiguration = endpoint => tokenOverrides?.GetValueOrDefault(endpoint.Id)
         };
         var selected = configuration.Preferences();
@@ -63,14 +63,17 @@ internal sealed class CliDatabase : IDisposable
         {
             var matches = endpoints.Where(endpoint => endpoint.Id == pair.Key && endpoint.Location is ConnectionLocation).ToArray();
             if (matches.Length != 1) throw new CliException("--connection-env must name a unique database endpoint in the contract.");
-            var url = environment(pair.Value);
-            if (string.IsNullOrWhiteSpace(url)) throw new CliException("A --connection-env variable is missing or empty.");
-            // Validate without ever echoing the supplied URL or variable contents.
-            try { DatabaseEndpointResolver.BuildConnectionUrl(new("runtime", ConnectionUrl: url)); }
-            catch { throw new CliException("A --connection-env variable does not contain a valid database connection URL."); }
-            result.Add(pair.Key, url);
+            result.Add(pair.Key, ReadConnectionEnvironment(pair.Value, "--connection-env", environment));
         }
         return result;
+    }
+
+    internal static string ReadConnectionEnvironment(string variable, string option, Func<string, string?>? environment = null)
+    {
+        var url = (environment ?? Environment.GetEnvironmentVariable)(variable);
+        if (string.IsNullOrWhiteSpace(url)) throw new CliException($"A {option} variable is missing or empty.");
+        try { return DatabaseEndpointResolver.BuildConnectionUrl(new("runtime", ConnectionUrl: url)); }
+        catch (ArgumentException) { throw new CliException($"A {option} variable does not contain a valid database connection URL."); }
     }
 
     public bool HasOverride(string endpointId) => _overrides.ContainsKey(endpointId);

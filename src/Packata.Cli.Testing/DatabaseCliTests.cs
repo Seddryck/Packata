@@ -1,17 +1,22 @@
+using System.Data;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using DubUrl;
+using DubUrl.BulkCopy;
 using DubUrl.Core.ProviderPacks;
 using DubUrl.Mapping;
 using DubUrl.Provider.SqlServer.Sql;
 using DubUrl.Provider.Sqlite.Mapping;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
+using Moq;
 using NUnit.Framework;
 using Packata.Core.Contracts;
 using Packata.Core.Reading;
+using Packata.Provisioners.Database;
 
 namespace Packata.Cli.Testing;
 
@@ -31,6 +36,154 @@ public sealed class DatabaseCliTests
 
     [TearDown]
     public void TearDown() => Directory.Delete(_root, true);
+
+    [Test]
+    public async Task Provision_schema_only_keeps_existing_data_until_replacement_is_confirmed()
+    {
+        await InstallProvisioningConnector(standalone: true);
+        var source = Path.Combine(_root, "datapackage.json");
+        File.WriteAllText(source, ProvisionCommandTests.Contract);
+        var target = TargetUrl();
+        var created = Run("contract", "provision", source, "--target", target, "--schema-only",
+            "--connection-env", "unused=UNSET_PROVISION_SOURCE");
+        Assert.That(created.ExitCode, Is.Zero, created.Error);
+        Assert.That(ExecuteTargetSql("INSERT INTO customers VALUES (42); SELECT COUNT(*) FROM customers"), Is.EqualTo(1L));
+
+        var dryRun = Run("contract", "provision", source, "--target", target, "--schema-only", "--replace", "--dry-run");
+        var declined = Run("contract", "provision", source, "--target", target, "--schema-only", "--replace");
+        Assert.That(dryRun.ExitCode, Is.Zero, dryRun.Error);
+        Assert.That(declined.ExitCode, Is.EqualTo(2), declined.Error);
+        Assert.That(ExecuteTargetSql("SELECT COUNT(*) FROM customers"), Is.EqualTo(1L));
+
+        var replaced = Run("contract", "provision", source, "--target", target, "--schema-only", "--replace", "--yes");
+        Assert.Multiple(() =>
+        {
+            Assert.That(replaced.ExitCode, Is.Zero, replaced.Error);
+            Assert.That(replaced.Error, Is.EqualTo(dryRun.Output));
+            Assert.That(ExecuteTargetSql("SELECT COUNT(*) FROM customers"), Is.EqualTo(0L));
+        });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Provision_loads_bound_assets_from_independent_source_overrides(bool dataOnly)
+    {
+        await InstallProvisioningConnector();
+        var source = Path.Combine(_root, "datapackage.json");
+        File.WriteAllText(source, """
+            {"name":"sample","resources":[
+              {"name":"customers","connection":"sqlite://./unused-one.db",
+               "dialect":{"table":"customers","namespace":"main"},"schema":{"fields":[{"name":"id","type":"integer"}]}},
+              {"name":"orders","connection":"sqlite://./unused-two.db",
+               "dialect":{"table":"orders","namespace":"main"},"schema":{"fields":[{"name":"id","type":"integer"}]}}
+            ]}
+            """);
+        var endpoints = ContractDocument.Load(source).Contract.Endpoints;
+        var environment = new[] { "PROVISION_A_" + Guid.NewGuid().ToString("N"), "PROVISION_B_" + Guid.NewGuid().ToString("N") };
+        Environment.SetEnvironmentVariable(environment[0], "sqlite://./first.db?Pooling=false");
+        Environment.SetEnvironmentVariable(environment[1], "sqlite://./second.db?Pooling=false");
+        try
+        {
+            ExecuteSql("first.db", "CREATE TABLE customers (id INTEGER); INSERT INTO customers VALUES (17)");
+            ExecuteSql("second.db", "CREATE TABLE orders (id INTEGER); INSERT INTO orders VALUES (29)");
+            if (dataOnly)
+                ExecuteTargetSql("CREATE TABLE customers (id INTEGER); CREATE TABLE orders (id INTEGER); INSERT INTO customers VALUES (11)");
+
+            var command = ProvisionWithBulkCopy((table, reader) =>
+            {
+                var name = table.Trim('"', '[', ']');
+                Assert.That(name, Is.AnyOf("customers", "orders"));
+                Assert.That(reader.Read(), Is.True);
+                ExecuteTargetSql($"INSERT INTO {name} VALUES ({reader.GetInt64(0)})");
+                Assert.That(reader.Read(), Is.False);
+            }, out var bulk);
+            var exitCode = await command.RunAsync(new ProvisionSettings
+            {
+                Source = source, Target = TargetUrl(), DataOnly = dataOnly,
+                ConnectionEnvironment = endpoints.Select((endpoint, index) => $"{endpoint.Id}={environment[index]}").ToArray()
+            }, CancellationToken.None);
+
+            Assert.That(exitCode, Is.Zero);
+            Assert.That(ExecuteTargetSql("SELECT SUM(id) FROM customers"), Is.EqualTo(dataOnly ? 28L : 17L));
+            Assert.That(ExecuteTargetSql("SELECT SUM(id) FROM orders"), Is.EqualTo(29L));
+            bulk.Verify(engine => engine.Write(It.IsAny<string>(), It.IsAny<IDataReader>()), Times.Exactly(2));
+        }
+        finally
+        {
+            foreach (var variable in environment) Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    [NonParallelizable]
+    public async Task Provision_reports_an_asset_without_driver_details_on_failure_or_cancellation(bool cancel)
+    {
+        await InstallProvisioningConnector();
+        File.WriteAllText(Path.Combine(_root, "missing.csv"), "id\n1\n");
+        var source = Path.Combine(_root, "datapackage.json");
+        File.WriteAllText(source, ProvisionCommandTests.Contract);
+        using var cancellation = new CancellationTokenSource();
+        var command = ProvisionWithBulkCopy((_, _) =>
+        {
+            if (cancel) cancellation.Cancel();
+            else throw new InvalidOperationException("driver reported synthetic-credential");
+        }, out _);
+        using var error = new StringWriter();
+        var original = Console.Error;
+        Console.SetError(error);
+        try
+        {
+            var exit = await command.RunAsync(new ProvisionSettings { Source = source, Target = TargetUrl(), DataOnly = true },
+                cancellation.Token);
+            Assert.Multiple(() =>
+            {
+                Assert.That(exit, Is.EqualTo(cancel ? 130 : 3));
+                Assert.That(error.ToString(), Does.Contain("data loading, asset 'customers'").And.Not.Contain("synthetic-credential"));
+            });
+        }
+        finally { Console.SetError(original); }
+    }
+
+    private async Task InstallProvisioningConnector(bool standalone = false)
+    {
+        var pack = ConfigurePack(standalone: standalone);
+        using var connectors = new CliConnectors(Configuration, new HttpClient(new Downloads(pack.Bytes)));
+        await connectors.InstallAsync(pack.Entry.Provider, CancellationToken.None);
+    }
+
+    private string TargetUrl()
+        => "sqlite://./" + Path.GetRelativePath(Directory.GetCurrentDirectory(), Path.Combine(_root, "target.db")).Replace('\\', '/')
+            + "?Pooling=false";
+
+    private object? ExecuteTargetSql(string sql) => ExecuteSql("target.db", sql);
+
+    private object? ExecuteSql(string file, string sql)
+    {
+        using var connection = new SqliteConnection("Data Source=" + Path.Combine(_root, file) + ";Pooling=false");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
+    }
+
+    private ProvisionCommand ProvisionWithBulkCopy(Action<string, IDataReader> write, out Mock<IBulkCopyEngine> bulk)
+    {
+        bulk = new();
+        bulk.Setup(engine => engine.Write(It.IsAny<string>(), It.IsAny<IDataReader>())).Callback(write);
+        var factory = new Mock<BulkCopyEngineFactory>();
+        factory.Setup(engine => engine.Create(It.IsAny<ConnectionUrl>())).Returns(bulk.Object);
+        return new(Configuration, (connection, readers) => new ProvisionerWithBulkCopy(connection, readers!, factory.Object));
+    }
+
+    private sealed class ProvisionerWithBulkCopy(ConnectionUrl connection, IDataEndpointReaderFactory readers,
+        BulkCopyEngineFactory bulk) : DubUrlProvisioner(connection, bulkCopyEngineFactory: bulk,
+        readerFactory: readers, capabilities: new ProvisioningCapabilities());
+
+    private sealed class ProvisioningCapabilities : IDatabaseOperationCapabilities
+    {
+        public DatabaseOperationSupport GetSupport(ConnectionUrl connection) => new(true, true, true);
+    }
 
     [Test]
     public void Configuration_defaults_persistence_origins_environment_and_unset()

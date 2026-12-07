@@ -86,7 +86,7 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
         ContractProvisioningOptions options, List<ProvisioningDiagnostic> diagnostics, CancellationToken cancellationToken)
     {
         var metadata = contract with { Assets = [.. assets, .. referencedAssets] };
-        var identities = ResolveIdentities(metadata, metadata.Assets, diagnostics, cancellationToken);
+        var identities = ResolveIdentities(metadata, metadata.Assets, diagnostics, options, cancellationToken);
         var partition = ResolvePartition(options.PartitionPolicy, assets, identities);
         Func<ProvisioningDiagnostic, bool> blocksPlan = partition is null ? IsDdlFailure : IsPartitionDdlFailure;
         var tables = assets.Where(identities.ContainsKey).Select(asset =>
@@ -185,9 +185,10 @@ public sealed class RelationalSchemaPlanner(IDialect dialect, SchemaScriptRender
     }
 
     private Dictionary<DataAsset, DatabaseObjectName> ResolveIdentities(DataContract contract,
-        IReadOnlyList<DataAsset> assets, ICollection<ProvisioningDiagnostic> diagnostics, CancellationToken cancellationToken)
+        IReadOnlyList<DataAsset> assets, ICollection<ProvisioningDiagnostic> diagnostics,
+        ContractProvisioningOptions options, CancellationToken cancellationToken)
     {
-        var resolver = new RelationalObjectNameResolver(Dialect, contract);
+        var resolver = new RelationalObjectNameResolver(Dialect, contract, options.UseSourceQualifiers);
         var identities = new Dictionary<DataAsset, DatabaseObjectName>();
         foreach (var asset in assets)
         {
