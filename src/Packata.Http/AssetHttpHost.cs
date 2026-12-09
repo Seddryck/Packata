@@ -15,6 +15,9 @@ public sealed record AssetHttpOptions
 {
     public IPAddress Address { get; init; } = IPAddress.Loopback;
     public int Port { get; init; }
+    /// <summary>Optional literal data route for a single asset, expressed as an escaped URI path.</summary>
+    /// <value>The escaped URI path, or null to use generated data routes.</value>
+    public string? DataPath { get; init; }
     public AssetStreamOptions Streaming { get; init; } = new();
     public int MaxConcurrentRequests { get; init; } = 8;
     public int MaxRetainedTransfers { get; init; } = 4096;
@@ -64,11 +67,12 @@ public sealed class AssetHttpHost : IAsyncDisposable
         options ??= new();
         ValidateOptions(options);
         var selections = SelectAssets(assets);
+        var dataPath = options.DataPath is { } path ? ValidateDataPath(path, selections.Length) : null;
         var encoders = SelectEncoders(representations);
         var descriptions = selections.ToDictionary(asset => asset.Id, asset => Describe(asset, encoders, options));
         var application = CreateApplication(options);
         var host = new AssetHttpHost(application, options);
-        host.MapRoutes(selections, descriptions, encoders, readers);
+        host.MapRoutes(selections, descriptions, encoders, readers, dataPath);
         try
         {
             await application.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -90,6 +94,20 @@ public sealed class AssetHttpHost : IAsyncDisposable
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxRetainedTransfers);
         if (options.TransferRetention <= TimeSpan.Zero || options.ShutdownTimeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(options));
+    }
+
+    private static string ValidateDataPath(string path, int assetCount)
+    {
+        if (!path.StartsWith('/'))
+            throw new ArgumentException("The publication path must start with '/'.", nameof(AssetHttpOptions.DataPath));
+        var literal = PathString.FromUriComponent(path).Value!;
+        var firstSegment = literal.Split('/')[1];
+        if (assetCount != 1 || literal.Length <= 1 || literal.Contains("//", StringComparison.Ordinal)
+            || literal.IndexOfAny(['{', '}', '?', '#', '\\', '%']) >= 0 || literal.Any(char.IsControl)
+            || string.Equals(firstSegment, "assets", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(firstSegment, "transfers", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("The publication path must be a literal route outside the service's discovery and transfer routes.", nameof(AssetHttpOptions.DataPath));
+        return literal;
     }
 
     private static ServedAsset[] SelectAssets(IEnumerable<ServedAsset> assets)
@@ -122,7 +140,7 @@ public sealed class AssetHttpHost : IAsyncDisposable
     }
 
     private void MapRoutes(ServedAsset[] selections, Dictionary<string, ServedAssetMetadata> descriptions,
-        IAssetRepresentation[] encoders, IDataEndpointReaderFactory readers)
+        IAssetRepresentation[] encoders, IDataEndpointReaderFactory readers, string? dataPath)
     {
         var transfers = new TransferRegistry(options.MaxRetainedTransfers, options.TransferRetention);
         application.MapGet("/", () => new { protocol = "packata-http-v1", assets = "/assets", completion = "/transfers/{id}" });
@@ -136,8 +154,16 @@ public sealed class AssetHttpHost : IAsyncDisposable
             context.Response.Headers.CacheControl = "no-store";
             return transfers.Find(id) is { } status ? Results.Json(status) : Results.NotFound();
         });
-        application.MapGet("/assets/{id}/data", (string id, HttpContext context) =>
-            WriteDataAsync(id, context, selections, descriptions, encoders, readers, transfers));
+        if (dataPath is null)
+        {
+            application.MapGet("/assets/{id}/data", (string id, HttpContext context) =>
+                WriteDataAsync(id, context, selections, descriptions, encoders, readers, transfers));
+        }
+        else
+        {
+            application.MapGet(dataPath, (HttpContext context) =>
+                WriteDataAsync(selections[0].Id, context, selections, descriptions, encoders, readers, transfers));
+        }
     }
 
     private async Task WriteDataAsync(string id, HttpContext context, ServedAsset[] selections,
@@ -235,7 +261,7 @@ public sealed class AssetHttpHost : IAsyncDisposable
             field.PhysicalType, field.Nullable, field.Constraints.Where(constraint => constraint.Kind is
                 "precision" or "scale" or "integerWidth" or "signed" or "timezone" or "defaultTimezone").ToArray())).ToArray();
         return new(asset.Id, asset.Contract.Identity.Id, asset.Contract.Identity.Version, asset.Asset.Id, asset.BindingIndex,
-            columns, formats, $"/assets/{asset.Id}/schema", $"/assets/{asset.Id}/data");
+            columns, formats, $"/assets/{asset.Id}/schema", options.DataPath ?? $"/assets/{asset.Id}/data");
     }
 
     private static ServedFormat DescribeFormat(IAssetRepresentation encoder, ServedAsset asset, string? sourceLimitation)

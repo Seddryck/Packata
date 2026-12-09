@@ -13,12 +13,15 @@ internal sealed class ServeSettings : StagingCommandSettings
     [CommandOption("--binding <INDEX>")]
     [Description("Explicit zero-based source binding index (applies to each selected asset).")]
     public int? Binding { get; init; }
+    [CommandOption("--publish-server <NAME>")]
+    [Description("Publish one asset at the location and format of the named ODCS API server.")]
+    public string? PublishServer { get; init; }
     [CommandOption("--address <IP>")]
     [Description("Listen IP address; default 127.0.0.1 (loopback).")]
-    public string Address { get; init; } = "127.0.0.1";
+    public string? Address { get; init; }
     [CommandOption("--port <PORT>")]
     [Description("Listen port; 0 asks the OS to assign an available port (default).")]
-    public int Port { get; init; }
+    public int? Port { get; init; }
     [CommandOption("--formats <LIST>")]
     [Description("Comma-separated enabled formats: ndjson,avro,arrow; default all three.")]
     public string Formats { get; init; } = "ndjson,avro,arrow";
@@ -43,13 +46,13 @@ internal sealed class ServeSettings : StagingCommandSettings
     {
         if (Assets.Length == 0 || Assets.Any(string.IsNullOrWhiteSpace) || Assets.Distinct().Count() != Assets.Length)
             return ValidationResult.Error("--asset must select at least one unique asset ID.");
-        if (Binding is null or < 0) return ValidationResult.Error("--binding must explicitly select a zero-based binding index.");
+        if (Binding < 0 || (Binding is null && PublishServer is null)) return ValidationResult.Error("--binding must explicitly select a zero-based binding index.");
         return ValidationResult.Success();
     }
 
     private ValidationResult ValidateListener()
     {
-        if (!IPAddress.TryParse(Address, out _)) return ValidationResult.Error("--address must be an IP address.");
+        if (Address is not null && !IPAddress.TryParse(Address, out _)) return ValidationResult.Error("--address must be an IP address.");
         if (Port is < 0 or > 65535) return ValidationResult.Error("--port must be between 0 and 65535.");
         if (BatchSize <= 0 || MaximumBufferBytes <= 0) return ValidationResult.Error("Buffer limits must be positive.");
         return ValidationResult.Success();

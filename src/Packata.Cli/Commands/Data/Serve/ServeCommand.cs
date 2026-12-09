@@ -17,13 +17,14 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
         {
             using var source = await ContractSource.LoadAsync(settings.Source, settings.InputFormat, cancellationToken,
                 retainArchive: true).ConfigureAwait(false);
-            var mapped = ContractSelection.Map(source, cancellationToken);
+            var publication = settings.PublishServer is { } serverName
+                ? ServePublication.Select(source, serverName, settings.Assets.Length) : null;
+            var mapped = publication?.MapSources(source, cancellationToken) ?? ContractSelection.Map(source, cancellationToken);
             foreach (var diagnostic in mapped.Diagnostics) CommandOutput.Diagnostic(diagnostic);
             if (!mapped.IsSuccessful) return ExitCodes.InvalidDocument;
             var contract = mapped.RequireValue();
-            var binding = settings.Binding ?? throw new ArgumentException("An explicit source binding is required.");
-            var selections = settings.Assets.Select(id => new ServedAsset(contract, id, binding,
-                static (sourceContract, asset, index) => DataPreviewService.SelectRequest(sourceContract, asset, index))).ToArray();
+            var selections = settings.Assets.Select(id => new ServedAsset(contract, id, settings.Binding ?? 0,
+                (sourceContract, asset, _) => DataPreviewService.SelectRequest(sourceContract, asset, settings.Binding))).ToArray();
             CliDatabase.ResolveOverrides(contract.Endpoints, settings.ConnectionEnvironment);
             var tokenOverrides = CliDatabase.ResolveTokenOverrides(contract.Endpoints, settings.AccessTokenFileEnvironment);
             CliDatabase.ParsePairs(settings.Connectors, "--connector");
@@ -36,7 +37,7 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
                     ?? throw new InvalidOperationException("Missing archive descriptor."));
             var readers = database?.CreateReaders(source.BaseUri)
                 ?? PreviewService.CreateFactory(source.BaseUri, streams: streams, stagingMaximumBytes: settings.StagingMaximumBytes);
-            var representations = settings.Formats.Split(',', StringSplitOptions.TrimEntries).Select(format => format switch
+            var representations = (publication?.Format ?? settings.Formats).Split(',', StringSplitOptions.TrimEntries).Select(format => format switch
             {
                 "ndjson" => (IAssetRepresentation)new NdjsonRepresentation(),
                 "avro" => new AvroRepresentation(),
@@ -45,7 +46,9 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
             }).ToArray();
             await using var host = await AssetHttpHost.StartAsync(selections, readers, representations, new()
             {
-                Address = IPAddress.Parse(settings.Address), Port = settings.Port,
+                Address = settings.Address is { } address ? IPAddress.Parse(address) : publication?.Address ?? IPAddress.Loopback,
+                Port = settings.Port ?? (publication?.Url is { IsLoopback: true } url ? url.Port : 0),
+                DataPath = publication?.Url.AbsolutePath,
                 Streaming = new() { BatchSize = settings.BatchSize, MaxBufferedBytes = settings.MaximumBufferBytes },
                 SourceLimitation = request => SourceLimitation(request.Endpoint),
                 Log = Console.Error.WriteLine
@@ -57,6 +60,21 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
             return ExitCodes.Success;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return ExitCodes.Success; }
+        catch (ContractOperationException exception) when (exception.Diagnostic.Code == "CLI140")
+        {
+            CommandOutput.Diagnostic(exception.Diagnostic);
+            return ExitCodes.Invocation;
+        }
+        catch (DataPreviewSelectionException exception) when (settings.PublishServer is not null)
+        {
+            CommandOutput.Diagnostic(ServePublication.Invalid(exception.Message).Diagnostic);
+            return ExitCodes.Invocation;
+        }
+        catch (ArgumentException exception) when (exception.ParamName == nameof(AssetHttpOptions.DataPath))
+        {
+            CommandOutput.Diagnostic(ServePublication.Invalid(exception.Message).Diagnostic);
+            return ExitCodes.Invocation;
+        }
         catch (Exception exception)
         {
             // Connection strings and provider exception messages can contain secrets.

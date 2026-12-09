@@ -33,6 +33,38 @@ registers CSV/TSV/PSV, Excel, Parquet, inline and database readers; embedded hos
 can supply other readers. Source capability limitations are advertised without
 reading data where they can be determined from registered capabilities.
 
+### Publish at an ODCS API server URL
+
+Use `--publish-server` to serve one selected asset at the HTTP path and format
+declared by a named ODCS API server.
+
+```console
+packata data serve temperature-points.odcs.yaml --asset temperature_points --publish-server temperature_api
+```
+
+```yaml
+servers:
+  - server: temperature_api
+    type: api
+    location: http://127.0.0.1:58012/temperature-points
+    customProperties:
+      - vendor: packata
+        property: format
+        value: ndjson
+```
+
+Keep the asset's source binding in its contract or reference an upstream CSV
+asset with `transformSourceObjects`. The API server supplies the publication
+route. Omit `--binding` when the source has exactly one binding.
+
+For loopback URLs, the declared address and port are the listener defaults.
+For other hosts, the default listener is `127.0.0.1` on an available port. Use
+`--address` and `--port` to override those defaults. The location must be an
+absolute HTTP URL with a literal path outside the discovery and transfer routes.
+Use a single Packata `format` property with value `ndjson`, `avro`, or `arrow`.
+This format controls content negotiation in publication mode. Discovery reports
+the declared data path, and the same transfer completion protocol applies.
+
 <!-- end-cli -->
 
 ## Metadata and asset identity
@@ -43,7 +75,7 @@ reading data where they can be determined from registered capabilities.
 | `/assets` | All explicitly served selections and their capabilities |
 | `/assets/{id}` | One selection's metadata |
 | `/assets/{id}/schema` | Declared column names, logical/physical types, nullability, mapping parameters and per-format schemas/limitations |
-| `/assets/{id}/data` | The selected representation of the same asset |
+| `/assets/{id}/data` or the declared publication path | The selected representation of the same asset |
 | `/transfers/{id}` | Terminal completion state, byte count and SHA-256 (or pending/failed state) |
 
 The opaque asset ID hashes the contract ID/version, asset ID and selected
