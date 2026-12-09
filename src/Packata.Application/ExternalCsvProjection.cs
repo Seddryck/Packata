@@ -1,0 +1,128 @@
+using Packata.Application.Resolution;
+using Packata.Core.Contracts;
+using Packata.Core.Reading;
+using OdcsContract = Packata.OpenDataContract.DataContract;
+
+namespace Packata.Application;
+
+internal static class ExternalCsvProjection
+{
+    internal static async Task<(DataEndpointReadRequest Request, Uri BaseUri)?> SelectAsync(
+        ContractDocument document, DataAsset output, int? bindingIndex, CancellationToken cancellationToken)
+    {
+        var transforms = output.Lineage.Where(lineage => FieldLineage.GetExpressifExpression(lineage.Logic) is not null).ToArray();
+        if (!transforms.SelectMany(transform => transform.Sources).Any(source => source.AssetId is null && source.Reference.Contains('#')))
+            return null;
+
+        var references = transforms.Select(transform => ResolveReference(document.BaseUri, output, transform)).ToArray();
+        var target = references[0];
+        RequireSharedSource(output, references, target);
+
+        var baseUri = new Uri(new Uri(target.Path), ".");
+        var source = await LoadSourceAsync(document, output, target.Transform, target.Path, baseUri, cancellationToken).ConfigureAwait(false);
+        var descriptor = (OdcsContract)source.NativeDocument;
+        CheckVersions(output, references, descriptor.Version);
+
+        return (BindSource(source, descriptor, output, target, bindingIndex), baseUri);
+    }
+
+    private static void RequireSharedSource(DataAsset output, SourceReference[] references, SourceReference first)
+    {
+        foreach (var reference in references.Skip(1))
+        {
+            if (!LocalDefinitionSources.PathComparer.Equals(reference.Path, first.Path) || reference.Id != first.Id)
+                throw Failure(output, reference.Transform, "All Expressif properties must reference the same physical source asset.");
+        }
+    }
+
+    private static void CheckVersions(DataAsset output, SourceReference[] references, string? actual)
+    {
+        foreach (var reference in references)
+        {
+            if (reference.Version is { } version and not "latest"
+                && (actual is null || DefinitionLocator.WithoutPrefix(actual) != DefinitionLocator.WithoutPrefix(version)))
+                throw Failure(output, reference.Transform, "The referenced contract does not match the asserted version.");
+        }
+    }
+
+    private static DataEndpointReadRequest BindSource(ContractDocument source, OdcsContract descriptor,
+        DataAsset output, SourceReference reference, int? bindingIndex)
+    {
+        var transform = reference.Transform;
+        if (descriptor.Schema.Where(schema => schema.Id == reference.Id).Take(2).ToArray() is not [var schema])
+            throw Failure(output, transform, "The stable schema ID must identify exactly one object in the referenced contract.");
+
+        var mapping = source.Map();
+        if (!mapping.IsSuccessful)
+            throw Failure(output, transform, "The referenced ODCS contract could not be mapped.");
+        var contract = mapping.RequireValue();
+        if (contract.Assets.Where(asset => asset.Id == schema.Name).Take(2).ToArray() is not [{ Schema: { } sourceSchema } input]
+            || input.Lineage.Any(lineage => FieldLineage.GetExpressifExpression(lineage.Logic) is not null))
+            throw Failure(output, transform, "The stable schema ID must identify a physical source asset with a schema.");
+
+        try
+        {
+            return DataPreviewService.SelectBinding(contract, input, bindingIndex) with
+            {
+                Schema = output.Schema,
+                DerivedCsv = new(output, sourceSchema) { ExternalReference = transform.Sources[0].Reference }
+            };
+        }
+        catch (DataPreviewSelectionException exception)
+        {
+            throw Failure(output, transform, exception.Message);
+        }
+    }
+
+    private static SourceReference ResolveReference(Uri? baseUri, DataAsset output, FieldLineage transform)
+    {
+        if (baseUri is not { IsFile: true, IsUnc: false } || transform.Sources is not [{ AssetId: null } source])
+            throw Failure(output, transform, "Supply one relative local ODCS contract reference per Expressif property.");
+
+        DefinitionLocator locator;
+        string path;
+        try
+        {
+            locator = DefinitionLocator.Parse(source.Reference);
+            path = Path.GetFullPath(locator.File, baseUri.LocalPath);
+        }
+        catch (DefinitionResolutionException exception)
+        {
+            throw Failure(output, transform, exception.Message);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException)
+        {
+            throw Failure(output, transform, "The relative contract path is invalid.");
+        }
+
+        if (locator.Segments is not ["schema", var id])
+            throw Failure(output, transform, "Use a contract file followed by '#/schema/<stable-id>'.");
+        return new(transform, path, id, locator.Version);
+    }
+
+    private static async Task<ContractDocument> LoadSourceAsync(ContractDocument document, DataAsset output,
+        FieldLineage transform, string path, Uri baseUri, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+            var source = ContractDocument.Parse(text, baseUri: baseUri) with { MappingOptions = document.MappingOptions };
+            if (source.NativeDocument is OdcsContract { Kind: "DataContract" }) return source;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FormatException or YamlDotNet.Core.YamlException
+            or System.Text.Json.JsonException or Newtonsoft.Json.JsonException or NotSupportedException)
+        {
+            throw Failure(output, transform, "Could not read the referenced ODCS contract.");
+        }
+        throw Failure(output, transform, "The referenced file must be an ODCS contract.");
+    }
+
+    private sealed record SourceReference(FieldLineage Transform, string Path, string Id, string? Version);
+
+    private static DataPreviewSelectionException Failure(DataAsset output, FieldLineage transform, string message)
+    {
+        var references = string.Join(", ", transform.Sources.Select(source => $"'{source.Reference}'"));
+        return new(DataPreviewSelectionFailure.Binding,
+            ContractJson.Redact($"Asset '{output.Id}', property '{string.Join(".", transform.TargetPath)}', source {references}: {message}"));
+    }
+}

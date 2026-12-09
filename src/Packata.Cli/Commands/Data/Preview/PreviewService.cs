@@ -35,7 +35,7 @@ internal static class PreviewService
         catch (DataPreviewSelectionException error) { throw SelectionFailure(error); }
     }
 
-    private static ContractOperationException SelectionFailure(DataPreviewSelectionException error) => error.Failure switch
+    internal static ContractOperationException SelectionFailure(DataPreviewSelectionException error) => error.Failure switch
     {
         DataPreviewSelectionFailure.Binding => new("CLI020", "$.assets.endpointBindings", error.Message),
         DataPreviewSelectionFailure.Endpoint => new("CLI021", "$.endpoints", error.Message),

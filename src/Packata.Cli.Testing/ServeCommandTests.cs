@@ -93,6 +93,51 @@ public class ServeCommandTests
         }, "--publish-server", "temperature_api");
     }
 
+    [Test]
+    public async Task PublishesProjectionFromAnExternalOdcsContract()
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("source/readings.csv", "id\r\n1\r\n");
+        workspace.Write("source/contract.yaml", """
+            apiVersion: v3.2.0
+            kind: DataContract
+            id: sensor-timeseries
+            version: '1.0.0'
+            status: draft
+            servers:
+              - {server: readings_csv, type: local, path: readings.csv, format: csv}
+            schema:
+              - id: sensor_readings
+                name: readings
+                properties: [{name: id, logicalType: integer}]
+            """);
+        var path = workspace.Write("publication.odcs.yaml", """
+            apiVersion: v3.2.0
+            kind: DataContract
+            id: temperature-points
+            version: '1.0.0'
+            status: draft
+            servers:
+              - server: temperature_api
+                type: api
+                location: http://localhost:58012/points
+                customProperties:
+                  - {vendor: packata, property: format, value: ndjson}
+            schema:
+              - name: temperature_points
+                properties:
+                  - name: reading_id
+                    logicalType: integer
+                    transformSourceObjects: ['./source/contract.yaml#/schema/sensor_readings']
+                    transformLogic: 'expressif:: .id'
+            """);
+
+        await WithServedAsset(path, "temperature_points", async (http, asset) =>
+        {
+            Assert.That(await ReadNdjson(http, asset.GetProperty("dataUrl").GetString()), Is.EqualTo(new[] { """{"reading_id":"1"}""" }));
+        }, "--publish-server", "temperature_api", "--port", "0");
+    }
+
     [TestCase("missing", "http://localhost:58012/points", "ndjson", "unique ODCS server")]
     [TestCase("local_csv", "http://localhost:58012/points", "ndjson", "unique ODCS server")]
     [TestCase("temperature_api", "ftp://localhost:58012/points", "ndjson", "absolute HTTP URL")]

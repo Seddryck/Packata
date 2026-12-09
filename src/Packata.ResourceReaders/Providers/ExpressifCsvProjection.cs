@@ -12,6 +12,7 @@ namespace Packata.ResourceReaders.Providers;
 internal sealed class ExpressifCsvProjection
 {
     private readonly DataAsset _asset;
+    private readonly string? _externalReference;
     private readonly bool _named;
     private readonly SourceField[] _source;
     private readonly NamedSchemaDataReader.Column[] _columns;
@@ -19,7 +20,9 @@ internal sealed class ExpressifCsvProjection
 
     internal ExpressifCsvProjection(ReaderOpenContext context, bool named, bool decodeCategories)
     {
-        _asset = context.Request.DerivedCsv!.Asset;
+        var projection = context.Request.DerivedCsv!;
+        _asset = projection.Asset;
+        _externalReference = projection.ExternalReference;
         _named = named;
         _source = BindSourceFields(context, decodeCategories);
         SourceOrdinals = _source.GroupBy(field => field.Name, StringComparer.Ordinal)
@@ -221,7 +224,17 @@ internal sealed class ExpressifCsvProjection
     }
 
     private CsvProjectionException Error(string property, string message, Exception? inner = null)
-        => new(_asset.Id, property, message, inner);
+    {
+        if (_externalReference is not null)
+        {
+            var field = _asset.Schema?.Fields.FirstOrDefault(field => field.Name == property);
+            var target = field?.PhysicalName ?? property;
+            var reference = _asset.Lineage.FirstOrDefault(lineage => string.Join(".", lineage.TargetPath) == target
+                && FieldLineage.GetExpressifExpression(lineage.Logic) is not null)?.Sources[0].Reference ?? _externalReference;
+            message = $"Source '{reference}': {message}";
+        }
+        return new(_asset.Id, property, message, inner);
+    }
 
     private static Type ResolveType(RuntimeTypeMapper mapper, DataField field)
         => mapper.Resolve(field, TypeMappingOptions.LegacyCompatibility).RuntimeType ?? typeof(object);

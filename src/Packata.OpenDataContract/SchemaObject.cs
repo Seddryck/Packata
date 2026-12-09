@@ -9,6 +9,11 @@ using YamlDotNet.Serialization;
 namespace Packata.OpenDataContract;
 public class SchemaObject : SchemaElement
 {
+    /// <summary>Stable identifier used by ODCS references.</summary>
+    /// <value>The schema object's ID when declared.</value>
+    [Label("ID")]
+    public string? Id { get; set; }
+
     /// <summary>
     /// The logical element data type.
     /// </summary>

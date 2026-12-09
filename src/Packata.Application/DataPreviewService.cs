@@ -61,7 +61,12 @@ public sealed class DataPreviewService(IDataEndpointReaderFactory readers)
         new(DataPreviewSelectionFailure.Binding,
             $"Asset '{asset.Id}', property '{string.Join(".", transform.TargetPath)}': Expressif transformations must reference the same single physical source asset with a schema.");
 
-    private static DataEndpointReadRequest SelectBinding(DataContract contract, DataAsset asset, int? bindingIndex)
+    /// <summary>Resolves an explicitly referenced local CSV source and its descriptor base URI.</summary>
+    public static Task<(DataEndpointReadRequest Request, Uri BaseUri)?> SelectExternalRequestAsync(
+        ContractDocument document, DataAsset asset, int? bindingIndex = null, CancellationToken cancellationToken = default)
+        => ExternalCsvProjection.SelectAsync(document, asset, bindingIndex, cancellationToken);
+
+    internal static DataEndpointReadRequest SelectBinding(DataContract contract, DataAsset asset, int? bindingIndex)
     {
         if (bindingIndex is null && asset.EndpointBindings.Count != 1)
         {
