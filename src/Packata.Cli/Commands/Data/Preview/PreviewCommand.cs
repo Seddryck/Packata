@@ -1,3 +1,4 @@
+using Packata.Application;
 using Packata.Core.Contracts;
 using Packata.ResourceReaders;
 using Packata.ResourceReaders.Parquet;
@@ -21,16 +22,20 @@ internal sealed class PreviewCommand : AsyncCommand<PreviewSettings>
             var tokenOverrides = CliDatabase.ResolveTokenOverrides(mapped.Value.Endpoints, settings.AccessTokenFileEnvironment);
             CliDatabase.ParsePairs(settings.Connectors, "--connector");
             var asset = ContractSelection.Asset(mapped.Value!, settings.Asset);
-            var request = PreviewService.Request(mapped.Value!, asset);
+            var document = source.Archive is null ? source.ParsedDocument : source.ParsedDocument with { BaseUri = null };
+            var external = await DataPreviewService.SelectExternalRequestAsync(document, asset, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            var request = external?.Request ?? PreviewService.Request(mapped.Value!, asset);
+            var baseUri = external?.BaseUri ?? source.BaseUri;
             endpoint = request.Endpoint;
             using var database = endpoint.Kind == EndpointKind.Database
-                ? new CliDatabase(new CliConfiguration(), source.BaseUri.IsFile ? source.BaseUri.LocalPath : string.Empty,
+                ? new CliDatabase(new CliConfiguration(), baseUri.IsFile ? baseUri.LocalPath : string.Empty,
                     mapped.Value!.Endpoints, settings.Connectors, settings.ConnectionEnvironment, tokenOverrides: tokenOverrides) : null;
             var streams = source.Archive is null ? null
                 : new PreviewService.ArchiveStreamResolver(source.Archive, source.ArchiveDescriptor!);
-            var factory = database?.CreateReaders(source.BaseUri, settings.DecodeCategories,
+            var factory = database?.CreateReaders(baseUri, settings.DecodeCategories,
                 settings.DecodeCategoriesLanguage, settings.DecodeCategoriesLabel)
-                ?? PreviewService.CreateFactory(source.BaseUri, streams: streams, decodeCategories: settings.DecodeCategories,
+                ?? PreviewService.CreateFactory(baseUri, streams: streams, decodeCategories: settings.DecodeCategories,
                     stagingMaximumBytes: settings.StagingMaximumBytes,
                     decodeCategoriesLanguage: settings.DecodeCategoriesLanguage, decodeCategoriesLabel: settings.DecodeCategoriesLabel);
             var sample = await PreviewService.ReadAsync(factory, request,
@@ -39,6 +44,12 @@ internal sealed class PreviewCommand : AsyncCommand<PreviewSettings>
             PreviewPresenter.Write(sample, settings.OutputFormat, output.Console, output.Writer);
             output.Commit();
             return ExitCodes.Success;
+        }
+        catch (DataPreviewSelectionException exception)
+        {
+            var failure = PreviewService.SelectionFailure(exception);
+            CommandOutput.Diagnostic(failure.Diagnostic);
+            return CommandOutput.FailureExitCode(failure);
         }
         catch (Exception exception)
         {

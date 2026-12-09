@@ -39,7 +39,10 @@ public sealed record DataEndpointReadRequest(
 }
 
 /// <summary>Identifies the output asset and the schema of its physical CSV source.</summary>
-public sealed record DerivedCsvRead(DataAsset Asset, DataSchema SourceSchema);
+public sealed record DerivedCsvRead(DataAsset Asset, DataSchema SourceSchema)
+{
+    public string? ExternalReference { get; init; }
+}
 
 /// <summary>Reads the requested physical columns within a start-inclusive, end-exclusive timestamp range.</summary>
 public sealed record TimestampWindowRead(string TimestampField, DateTimeOffset Start, DateTimeOffset End,

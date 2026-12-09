@@ -47,8 +47,7 @@ internal static partial class LineageMapper
             schemas.Where(schema => schema.Name == reference || schema.PhysicalName == reference).ToArray()).ToArray();
         var fields = references.Select(_ => new List<string>()).ToArray();
         var resolved = TryResolve(property.TransformLogic, matches, fields, out var identity);
-        if (!resolved && (FieldLineage.GetExpressifExpression(property.TransformLogic) is null
-            || matches.Length != 1 || matches[0].Length != 1))
+        if (!resolved && !CanResolveAtReadTime(property.TransformLogic, references, matches))
         {
             diagnostics.Add(new("ODCS009", MappingSeverity.Warning, diagnosticPath,
                 "Transformation columns could not be resolved unambiguously. The declared sources and transformation metadata were retained."));
@@ -59,6 +58,13 @@ internal static partial class LineageMapper
             matches[index].Length == 1 ? matches[index][0].Name : null,
             resolved ? fields[index].Distinct(StringComparer.Ordinal).ToArray() : [])).ToArray();
         return new(path, sources, property.TransformLogic, property.TransformDescription, resolved && identity);
+    }
+
+    private static bool CanResolveAtReadTime(string? logic, string[] references, SchemaObject[][] matches)
+    {
+        if (FieldLineage.GetExpressifExpression(logic) is null) return false;
+        if (matches is [{ Length: 1 }]) return true;
+        return references is [var reference] && reference.IndexOf("#/schema/", StringComparison.Ordinal) > 0;
     }
 
     private static bool TryResolve(string? logic, SchemaObject[][] matches, List<string>[] fields, out bool identity)

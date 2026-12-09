@@ -52,6 +52,82 @@ public sealed class PreviewCommandTests
         Assert.That(sample.Columns, Is.EqualTo(expected.Columns.Select(column => column.Name)));
         Assert.That(JToken.DeepEquals(JToken.FromObject(sample.Rows), JToken.FromObject(expected.Rows)), Is.True);
     }
+    [Test]
+    public async Task Preview_ProjectsCsvFromAnExternalOdcsAssetByStableId()
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("source/data/readings.csv", "reading_date,reading_time,degrees\r\n2025-01-01,14:30:45,13.23\r\n2025-02-01,01:02:03,14.75\r\n");
+        WriteExternalCsvSource(workspace);
+        var path = WriteExternalCsvProjection(workspace, "../source/contract.yaml#/schema/sensor_readings", "temperature_c");
+
+        var result = await CliWorkspace.Run("data", "preview", path, "--asset", "temperature_points", "--limit", "1", "--output-format", "json");
+        Assert.That(result.ExitCode, Is.Zero, result.Error);
+        var json = JObject.Parse(result.Output);
+        Assert.That(json["columns"]!.Values<string>(), Is.EqualTo(new[] { "Timestamp", "Value" }));
+        Assert.That(json["rows"]!.Count(), Is.EqualTo(1));
+        Assert.That(json["rows"]![0]![0]!.Value<DateTime>(), Is.EqualTo(new DateTime(2025, 1, 1, 14, 30, 45)));
+        Assert.That(json["rows"]![0]![1]!.Value<decimal>(), Is.EqualTo(13.23m));
+    }
+
+    [TestCase("../source/missing.yaml#/schema/sensor_readings", "temperature_c", false, "Could not read", "Timestamp")]
+    [TestCase("../source/contract.yaml#/schema/input_name", "temperature_c", false, "stable schema ID", "Timestamp")]
+    [TestCase("../source/contract.yaml#/schema/sensor_readings", "unknown", false, "Source field 'unknown'", "Value")]
+    [TestCase("../source/contract.yaml#/schema/sensor_readings", "temperature_c", true, "exactly one endpoint binding", "Timestamp")]
+    public async Task Preview_ReportsExternalProjectionFailures(string reference, string inputField, bool ambiguous,
+        string diagnostic, string outputField)
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("source/data/readings.csv", "reading_date,reading_time,degrees\r\n2025-01-01,14:30:45,13.23\r\n");
+        WriteExternalCsvSource(workspace, ambiguous);
+        var path = WriteExternalCsvProjection(workspace, reference, inputField);
+
+        var result = await CliWorkspace.Run("data", "preview", path, "--asset", "temperature_points", "--output-format", "json");
+        Assert.That(result.ExitCode, Is.EqualTo(1));
+        Assert.That(result.Output, Is.Empty);
+        Assert.That(result.Error, Does.Contain(reference).And.Contain($"property '{outputField}'").And.Contain(diagnostic));
+    }
+
+    private static void WriteExternalCsvSource(CliWorkspace workspace, bool ambiguous = false)
+        => workspace.Write("source/contract.yaml", $$"""
+            apiVersion: v3.2.0
+            kind: DataContract
+            id: sensor-timeseries
+            version: '1.0.0'
+            status: draft
+            servers:
+              - {server: readings_csv, type: local, path: data/readings.csv, format: csv}
+              {{(ambiguous ? "- {server: other_csv, type: local, path: data/other.csv, format: csv}" : "")}}
+            schema:
+              - id: sensor_readings
+                name: input_name
+                properties:
+                  - {name: sample_date, physicalName: reading_date, logicalType: date}
+                  - {name: sample_time, physicalName: reading_time, logicalType: time}
+                  - {name: temperature_c, physicalName: degrees, logicalType: number}
+            """);
+
+    private static string WriteExternalCsvProjection(CliWorkspace workspace, string reference, string inputField)
+        => workspace.Write("output/temperature-points.odcs.yaml", $$"""
+            apiVersion: v3.2.0
+            kind: DataContract
+            id: temperature-points
+            version: '1.0.0'
+            status: draft
+            schema:
+              - name: temperature_points
+                properties:
+                  - name: Timestamp
+                    logicalType: timestamp
+                    logicalTypeOptions: {timezone: false}
+                    transformSourceObjects: ['{{reference}}']
+                    transformLogic: 'expressif:: .sample_date | set-time(.sample_time)'
+                  - name: Value
+                    logicalType: number
+                    logicalTypeOptions: {precision: 6, scale: 2}
+                    transformSourceObjects: ['{{reference}}']
+                    transformLogic: 'expressif:: .{{inputField}}'
+            """);
+
     [TestCase("contract.yaml", CliWorkspace.Odcs)]
     [TestCase("datapackage.json", CliWorkspace.PackageJson)]
     [TestCase("datapackage.yaml", CliWorkspace.PackageYaml)]
