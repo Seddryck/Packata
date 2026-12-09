@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
 using NUnit.Framework;
 using Packata.Http;
@@ -63,6 +65,71 @@ public class ServeCommandTests
             }
         });
     }
+
+    [Test]
+    public async Task PublishesSelectedAssetAtDeclaredUrlAndFormat()
+    {
+        using var workspace = new CliWorkspace();
+        workspace.Write("readings.csv", "id\r\n1\r\n");
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        var url = $"http://127.0.0.1:{port}/temperature-points";
+        var path = WritePublication(workspace, url, "ndjson");
+
+        await WithServedAsset(path, "readings", async (http, asset) =>
+        {
+            Assert.That(http.BaseAddress!.Port, Is.EqualTo(port));
+            Assert.That(asset.GetProperty("dataUrl").GetString(), Is.EqualTo("/temperature-points"));
+            Assert.That(await ReadNdjson(http, url), Is.EqualTo(new[] { """{"id":"1"}""" }));
+            using var discovery = await http.GetFromJsonAsync<JsonDocument>("/assets");
+            Assert.That(discovery!.RootElement.EnumerateArray().Select(entry => entry.GetProperty("assetId").GetString()),
+                Is.EqualTo(new[] { "readings" }));
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Accept.ParseAdd("application/avro");
+            using var response = await http.SendAsync(request);
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotAcceptable));
+        }, "--publish-server", "temperature_api");
+    }
+
+    [TestCase("missing", "http://localhost:58012/points", "ndjson", "unique ODCS server")]
+    [TestCase("local_csv", "http://localhost:58012/points", "ndjson", "unique ODCS server")]
+    [TestCase("temperature_api", "ftp://localhost:58012/points", "ndjson", "absolute HTTP URL")]
+    [TestCase("temperature_api", "http://localhost:58012/assets", "ndjson", "literal route")]
+    [TestCase("temperature_api", "http://localhost:58012/points", "unknown", "Packata format property")]
+    public async Task InvalidPublicationFailsBeforeReadiness(string server, string url, string format, string diagnostic)
+    {
+        using var workspace = new CliWorkspace();
+        var path = WritePublication(workspace, url, format);
+        var result = await CliWorkspace.Run("data", "serve", path, "--asset", "readings", "--publish-server", server);
+        Assert.That(result.ExitCode, Is.EqualTo(2));
+        Assert.That(result.Output, Is.Empty);
+        Assert.That(result.Error, Does.Contain("CLI140").And.Contain(diagnostic));
+    }
+
+    private static string WritePublication(CliWorkspace workspace, string url, string format)
+        => workspace.Write("publication.odcs.yaml", $$"""
+            apiVersion: v3.2.0
+            kind: DataContract
+            id: sensor-timeseries
+            version: '1.0.0'
+            status: draft
+            servers:
+              - {server: local_csv, type: local, path: './', format: csv}
+              - server: temperature_api
+                type: api
+                location: '{{url}}'
+                customProperties:
+                  - {vendor: packata, property: format, value: '{{format}}'}
+            schema:
+              - name: readings
+                physicalName: readings.csv
+                properties: [{name: id, logicalType: integer}]
+              - name: another
+                physicalName: another.csv
+                properties: [{name: id, logicalType: integer}]
+            """);
 
     [TestCase(false)]
     [TestCase(true)]
@@ -151,7 +218,8 @@ public class ServeCommandTests
     {
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(typeof(Program).Assembly.Location);
-        foreach (var argument in new[] { "data", "serve", path, "--asset", assetId, "--binding", "0", "--port", "0", "--batch-size", "1" }.Concat(options))
+        string[] defaults = options.Contains("--publish-server") ? [] : ["--binding", "0", "--port", "0"];
+        foreach (var argument in new[] { "data", "serve", path, "--asset", assetId, "--batch-size", "1" }.Concat(defaults).Concat(options))
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start)!;
         var errors = process.StandardError.ReadToEndAsync();
