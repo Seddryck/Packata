@@ -122,6 +122,7 @@ packata sla check orders.odcs.yaml --endpoint production --as-of 2026-11-28T10:0
 | `--scheduled-at <TIMESTAMP>` | Set the reference time for experimental freshness commitments that declare a schedule. |
 | `--input-format auto\|odcs\|datapackage` | Select the contract parser. The default is auto. |
 | `--output-format text\|json` | Write a readable report or JSON to stdout. The default is text. |
+| `--decision-policy <NAME>` | Apply `strict`, `severity-based`, `advisory`, or `observational` to the completed checks. |
 
 With the experimental RFC-0071 profile enabled, Packata can derive the check
 from the declared freshness field or paired latency fields. See the [SLA

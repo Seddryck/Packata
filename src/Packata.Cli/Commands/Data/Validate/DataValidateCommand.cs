@@ -25,6 +25,7 @@ internal sealed class DataValidateCommand : AsyncCommand<DataValidateSettings>
                 ? LocalValidationContract(contract) : contract;
             var report = await service.ValidateAsync(validationContract, settings.Checks, settings.Asset, cancellationToken: cancellationToken).ConfigureAwait(false);
             report = report with { CompilationFindings = report.CompilationFindings.Concat(deferred).ToArray() };
+            if (DecisionPolicies.Find(settings.DecisionPolicy) is { } policy) report = report.WithDecisionPolicy(policy);
             await DataValidationPresenter.WriteAsync(report, settings.OutputFormat, Console.Out, cancellationToken).ConfigureAwait(false);
             return DataValidationPresenter.ExitCode(report);
         }

@@ -112,6 +112,7 @@ public sealed record DataQualityRule(string Kind, string? Description = null, st
     public IReadOnlyList<QualityExpectation> Expectations { get; init; } = [];
     public IReadOnlyDictionary<string, Execution.RuleScope> Scopes { get; init; }
         = new ReadOnlyDictionary<string, Execution.RuleScope>(new Dictionary<string, Execution.RuleScope>(StringComparer.Ordinal));
+    public string? DecisionPolicy { get; init; }
     public QualityMetadata Metadata { get; init; } = new();
     public ExtensionMetadata Extensions { get; init; } = ExtensionMetadata.Empty;
     public IReadOnlyList<MappingDiagnostic> Diagnostics { get; init; } = [];

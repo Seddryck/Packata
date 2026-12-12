@@ -68,11 +68,14 @@ internal sealed class SlaCheckCommand : AsyncCommand<SlaCheckSettings>
         var report = await RuleRunner.ExecuteAsync([compilation with { Diagnostics = findings }],
             new(observationTime, Limits: limits)
             {
+                DecisionPolicy = DecisionPolicies.Find(settings.DecisionPolicy),
                 SlaObservations = new(Guid.NewGuid().ToString("N"), observations),
                 ScheduledObservationTime = scheduledTime
             }, token)
             .ConfigureAwait(false);
         SlaCheckReport.Write(report, compiler.DeclaredThresholds(declaration), endpoint, observationTime, settings.OutputFormat, Console.Out);
+        if (report.Decision is { } decision && report.Results.All(result => result.Outcome != RuleOutcome.Error))
+            return decision.Outcome == DecisionOutcome.Reject ? ExitCodes.InvalidDocument : ExitCodes.Success;
         return report switch
         {
             { Passed: true } => ExitCodes.Success,

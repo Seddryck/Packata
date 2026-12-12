@@ -130,7 +130,7 @@ public sealed record ContractDocument(object NativeDocument, YamlMappingNode Roo
         if (odcs.ApiVersion != "v3.2.0")
             diagnostics.Add(new("ODCSV003", MappingSeverity.Error, "$.apiVersion", "Supported ODCS apiVersion is v3.2.0."));
         diagnostics.AddRange(mapping.Diagnostics
-            .Where(diagnostic => diagnostic.Code is "ODCS006" or "ODCS007" or "ODCS008" or "ODCS_SLA_SEMANTICS" or "ODCS_QUALITY_SCOPE" || IsColumnDefaultDiagnostic(diagnostic)
+            .Where(diagnostic => diagnostic.Code is "ODCS006" or "ODCS007" or "ODCS008" or "ODCS_SLA_SEMANTICS" or "ODCS_QUALITY_SCOPE" or "ODCS_QUALITY_POLICY" || IsColumnDefaultDiagnostic(diagnostic)
                 || diagnostic.Code.StartsWith("SPATIAL_", StringComparison.Ordinal)));
         return diagnostics;
     }

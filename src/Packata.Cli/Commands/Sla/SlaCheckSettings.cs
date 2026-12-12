@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Packata.Core.Execution;
 using Spectre.Console;
 using Spectre.Console.Cli;
 
@@ -23,20 +24,24 @@ internal sealed class SlaCheckSettings : ContractSourceSettings
     [DefaultValue("text")]
     public string OutputFormat { get; init; } = "text";
 
+    [CommandOption("--decision-policy <NAME>")]
+    [Description("Apply an execution decision policy to the completed checks.")]
+    public string? DecisionPolicy { get; init; }
+
     public override ValidationResult Validate()
     {
         var result = base.Validate();
         if (!result.Successful) return result;
         if (Endpoint is not null && string.IsNullOrWhiteSpace(Endpoint))
             return ValidationResult.Error("--endpoint must be non-empty when supplied.");
-        result = ValidateReferenceTimes();
-        if (!result.Successful) return result;
-        return OutputFormat is "text" or "json" ? ValidationResult.Success()
-            : ValidationResult.Error("--output-format must be text or json.");
+        if (OutputFormat is not ("text" or "json")) return ValidationResult.Error("--output-format must be text or json.");
+        return ValidateExecutionOptions();
     }
 
-    private ValidationResult ValidateReferenceTimes()
+    private ValidationResult ValidateExecutionOptions()
     {
+        if (DecisionPolicy is not null && DecisionPolicies.Find(DecisionPolicy) is null)
+            return ValidationResult.Error(QualitySettings.DecisionPolicyError);
         var asOf = ValidateReferenceTime(AsOf, "--as-of");
         return asOf.Successful ? ValidateReferenceTime(ScheduledAt, "--scheduled-at") : asOf;
     }

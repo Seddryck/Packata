@@ -41,6 +41,7 @@ public sealed record QualityPlanResult(DataQualityRule Rule, QualityPlanStatus S
 public sealed record QualityRunResult(DataQualityRule Rule, RuleOutcome Outcome, RuleResult? Execution, string? Message, string? EngineId)
 {
     public BoundRuleScope? Scope { get; init; }
+    public ExecutionDecision? Decision { get; init; }
 }
 public sealed record QualityRunReport(string Id, DateTimeOffset StartedAt, DateTimeOffset FinishedAt, TimeSpan Duration,
     IReadOnlyList<QualityRunResult> Results, IReadOnlyList<QualityEngineInfo> Engines)
@@ -49,7 +50,53 @@ public sealed record QualityRunReport(string Id, DateTimeOffset StartedAt, DateT
         : Results.Any(r => r.Outcome == RuleOutcome.Failed) ? RuleOutcome.Failed
         : Results.Any(r => r.Outcome == RuleOutcome.Warn) ? RuleOutcome.Warn
         : Results.Any(r => r.Outcome == RuleOutcome.Passed) ? RuleOutcome.Passed : RuleOutcome.Skipped;
-    public int ExitCode => Outcome switch { RuleOutcome.Passed or RuleOutcome.Warn => 0, RuleOutcome.Failed => 1, _ => 2 };
+    public ExecutionDecision? Decision { get; init; }
+    public string? WorkId { get; init; }
+
+    public int ExitCode => Decision is null ? LegacyExitCode
+        : Results.Any(IsExecutionError) ? 2 : Decision.Outcome == DecisionOutcome.Reject ? 1 : 0;
+
+    private int LegacyExitCode => Outcome switch { RuleOutcome.Passed or RuleOutcome.Warn => 0, RuleOutcome.Failed => 1, _ => 2 };
+
+    private static bool IsExecutionError(QualityRunResult result) => result.Execution?.Outcome == RuleOutcome.Error
+        || (result.Outcome == RuleOutcome.Error && (result.Execution is null || result.Decision is null));
+
+    public QualityRunReport WithDecisionPolicy(IDecisionPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        var evidence = Array.AsReadOnly(Results.Select(DecisionPolicies.Evidence).ToArray());
+        var decision = DecisionPolicies.Decide(policy, new(evidence), WorkId);
+        return this with { Decision = decision, Results = Array.AsReadOnly(Results.Select(result => result with { Decision = decision }).ToArray()) };
+    }
+
+    internal QualityRunReport ApplyDefaultPolicies()
+    {
+        if (Results.All(result => result.Rule.DecisionPolicy is null)) return this;
+        var results = Results.Select((result, index) =>
+        {
+            var policy = DecisionPolicies.Find(result.Rule.DecisionPolicy);
+            return policy is null ? result : result with
+            {
+                Decision = DecisionPolicies.Decide(policy, new([DecisionPolicies.Evidence(result, index)]), WorkId)
+            };
+        }).ToArray();
+        var decisions = results.Select((result, index) => result.Decision ?? LegacyDecision(result, index)).ToArray();
+        var identifiers = decisions.Select(decision => decision.Policy).Distinct(StringComparer.Ordinal).ToArray();
+        return this with
+        {
+            Results = Array.AsReadOnly(results),
+            Decision = new(identifiers.Length == 1 ? identifiers[0] : null, decisions.Max(decision => decision.Outcome),
+                Array.AsReadOnly(decisions.SelectMany(decision => decision.Reasons).ToArray())) { WorkId = WorkId }
+        };
+    }
+
+    private static ExecutionDecision LegacyDecision(QualityRunResult result, int index) => result.Outcome switch
+    {
+        RuleOutcome.Failed => new(null, DecisionOutcome.Reject, [new("rule-violation", index)]),
+        RuleOutcome.Error or RuleOutcome.Inconclusive => new(null, DecisionOutcome.Reject, [new("required-evaluation-failed", index)]),
+        RuleOutcome.Warn => new(null, DecisionOutcome.Warn, [new("rule-warning", index)]),
+        _ => new(null, DecisionOutcome.Accept, [])
+    };
 }
 
 public sealed class QualityRun
@@ -94,12 +141,14 @@ public sealed class QualityRun
 
     public async Task<QualityRunReport> ExecuteAsync(DataContract contract, QualityFilters filters,
         Func<DataQualityRule, RuleExecutionContext> contextFactory, CancellationToken cancellationToken = default,
-        TimeProvider? clock = null, DateTimeOffset? startedAt = null, long? startTimestamp = null, ScopeSelection? scope = null)
+        TimeProvider? clock = null, DateTimeOffset? startedAt = null, long? startTimestamp = null, ScopeSelection? scope = null, IDecisionPolicy? decisionPolicy = null, string? workId = null)
     {
         clock ??= TimeProvider.System;
         var start = startedAt ?? clock.GetUtcNow();
         var timestamp = startTimestamp ?? clock.GetTimestamp();
         var selected = Select(contract, filters);
+        if (selected.Any(rule => rule.DecisionPolicy is { } name && DecisionPolicies.Find(name) is null))
+            throw new ArgumentException("A selected rule declares an unknown decision policy.");
         // Bind all requested parameters before compiling or evaluating the first rule.
         var bound = scope is null ? [] : selected.Select(rule => scope.Bind(contract, rule)).ToArray();
         var results = new List<QualityRunResult>();
@@ -112,8 +161,9 @@ public sealed class QualityRun
                 .ConfigureAwait(false);
             results.Add(result with { Scope = ruleScope });
         }
-        return new(Guid.NewGuid().ToString(), start, clock.GetUtcNow(), clock.GetElapsedTime(timestamp), results.AsReadOnly(),
-            ParticipatingEngines(participating, results));
+        var report = new QualityRunReport(Guid.NewGuid().ToString(), start, clock.GetUtcNow(), clock.GetElapsedTime(timestamp),
+            results.AsReadOnly(), ParticipatingEngines(participating, results)) { WorkId = workId };
+        return decisionPolicy is null ? report.ApplyDefaultPolicies() : report.WithDecisionPolicy(decisionPolicy);
     }
 
     private static IEnumerable<DataQualityRule> Fields(IEnumerable<DataField> fields)
