@@ -58,7 +58,8 @@ public sealed class QualityExecutionService(IEnumerable<QualityEngine> engines, 
     }
 
     public async Task<QualityRunReport> RunAsync(DataContract contract, QualityFilters filters, string snapshot,
-        CancellationToken cancellationToken = default, DateTimeOffset? startedAt = null, long? startedTimestamp = null, ScopeSelection? scope = null)
+        CancellationToken cancellationToken = default, DateTimeOffset? startedAt = null, long? startedTimestamp = null, ScopeSelection? scope = null,
+        IDecisionPolicy? decisionPolicy = null, string? workId = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var timer = clock ?? TimeProvider.System;
@@ -67,7 +68,7 @@ public sealed class QualityExecutionService(IEnumerable<QualityEngine> engines, 
         SelectRules(contract, filters);
         var runner = new QualityRun(engines);
         RuleExecutionContext Context(DataQualityRule rule) => new(start, Data: new ContractDataSource(contract, readers, snapshot));
-        return await runner.ExecuteAsync(contract, filters, Context, cancellationToken, timer, start, timestamp, scope).ConfigureAwait(false);
+        return await runner.ExecuteAsync(contract, filters, Context, cancellationToken, timer, start, timestamp, scope, decisionPolicy, workId).ConfigureAwait(false);
     }
     public static QualityEngine[] CreateEngines(ISqlRuleConnectionSource? connections) =>
     [

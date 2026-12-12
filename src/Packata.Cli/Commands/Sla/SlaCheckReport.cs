@@ -1,4 +1,5 @@
 using System.Globalization;
+using Newtonsoft.Json.Linq;
 using Packata.Application;
 using Packata.Core.Contracts;
 using Packata.Core.Execution;
@@ -48,11 +49,12 @@ internal static class SlaCheckReport
 
         if (format == "json")
         {
-            output.WriteLine(ContractJson.RedactedJson(new { endpoint, observationTime, outcome, results, findings }));
+            WriteJson(output, new { endpoint, observationTime, outcome, results, findings }, report.Decision);
             return;
         }
 
         output.WriteLine(CommandOutput.Redact($"SLA check for {endpoint} at {observationTime:O}: {outcome}"));
+        WriteDecision(output, report.Decision);
         foreach (var result in results)
         {
             output.WriteLine(CommandOutput.Redact($"{result.outcome}: {result.commitmentId} ({result.policy})"));
@@ -70,6 +72,18 @@ internal static class SlaCheckReport
             if (finding.threshold is { } threshold)
                 output.WriteLine($"  Threshold: {threshold.Operator} {Display(threshold.Value)}");
         }
+    }
+
+    private static void WriteJson(TextWriter output, object report, ExecutionDecision? decision)
+    {
+        var document = (JObject)ContractJson.RedactedJson(report);
+        if (decision is not null) document["decision"] = ContractJson.RedactedJson(decision);
+        output.WriteLine(document);
+    }
+
+    private static void WriteDecision(TextWriter output, ExecutionDecision? decision)
+    {
+        if (decision is not null) output.WriteLine($"Decision: {decision.Outcome} ({decision.Policy}).");
     }
 
     private static string OutcomeName(RuleOutcome outcome) => outcome switch

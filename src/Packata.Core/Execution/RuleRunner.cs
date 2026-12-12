@@ -99,8 +99,10 @@ public static class RuleRunner
             results.Add(result with { Scope = scoped.BoundScope });
             dataConsumed |= consumesData;
         }
-        return new(Array.AsReadOnly(results.ToArray()), Array.AsReadOnly(findings
-            .OrderBy(f => f.ExecutionId, StringComparer.Ordinal).ThenBy(f => f.Code, StringComparer.Ordinal).ToArray()));
+        var report = new RuleEvaluationReport(Array.AsReadOnly(results.ToArray()), Array.AsReadOnly(findings
+            .OrderBy(f => f.ExecutionId, StringComparer.Ordinal).ThenBy(f => f.Code, StringComparer.Ordinal).ToArray()))
+            { WorkId = context.WorkId };
+        return context.DecisionPolicy is { } policy ? report.WithDecisionPolicy(policy) : report;
     }
 }
 

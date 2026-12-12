@@ -81,6 +81,12 @@ public sealed record RuleExecutionContext(DateTimeOffset ObservationTime, IRuleD
 {
     public IReadOnlyDictionary<string, BoundRuleScope> RuleScopes { get; init; }
         = System.Collections.ObjectModel.ReadOnlyDictionary<string, BoundRuleScope>.Empty;
+    public IDecisionPolicy? DecisionPolicy { get; init; }
+    public string? WorkId { get; init; }
+
+    public RuleExecutionContext WithDecisionPolicy(IDecisionPolicy policy)
+        => this with { DecisionPolicy = policy ?? throw new ArgumentNullException(nameof(policy)) };
+
     public BoundRuleScope? BoundScope { get; internal init; }
     public ConstraintEvaluationInput? ConstraintInput { get; init; }
     public RuleLimits Limits { get; init; } = Limits ?? new();
@@ -109,6 +115,16 @@ public sealed record RuleResult(RuleDescriptor Descriptor, RuleOutcome Outcome, 
 
 public sealed record RuleEvaluationReport(IReadOnlyList<RuleResult> Results, IReadOnlyList<CompilationFinding> CompilationFindings)
 {
+    public ExecutionDecision? Decision { get; init; }
+    public string? WorkId { get; init; }
+
+    public RuleEvaluationReport WithDecisionPolicy(IDecisionPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        var evidence = Array.AsReadOnly(Results.Select(DecisionPolicies.Evidence).ToArray());
+        return this with { Decision = DecisionPolicies.Decide(policy, new(evidence, CompilationFindings), WorkId) };
+    }
+
     public bool IsComplete => CompilationFindings.Count == 0 && Results.All(r => r.Measurement.Complete && r.Outcome is RuleOutcome.Passed or RuleOutcome.Failed);
     public bool HasViolations => Results.Any(r => r.Outcome == RuleOutcome.Failed);
     public bool Passed => IsComplete && Results.Count > 0 && Results.All(r => r.Outcome == RuleOutcome.Passed);

@@ -1,4 +1,5 @@
 using Packata.Application;
+using Packata.Core.Execution;
 using System.ComponentModel;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -31,10 +32,16 @@ internal sealed class DataValidateSettings : ContractSourceSettings
     [DefaultValue("text")]
     public string OutputFormat { get; init; } = "text";
 
+    [CommandOption("--decision-policy <NAME>")]
+    [Description("Apply an execution decision policy to the completed checks.")]
+    public string? DecisionPolicy { get; init; }
+
     public override ValidationResult Validate()
     {
         var result = base.Validate();
         if (!result.Successful) return result;
+        if (DecisionPolicy is not null && DecisionPolicies.Find(DecisionPolicy) is null)
+            return ValidationResult.Error(QualitySettings.DecisionPolicyError);
         if (Asset is not null && string.IsNullOrWhiteSpace(Asset)) return ValidationResult.Error("--asset must be non-empty.");
         return OutputFormat is "text" or "json" ? ValidationResult.Success()
             : ValidationResult.Error("--output-format must be text or json.");

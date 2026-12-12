@@ -49,7 +49,7 @@ internal sealed class QualityCommand : AsyncCommand<QualitySettings>
             var readers = CreateReaders(source, database);
             var engines = QualityExecutionService.CreateEngines(database is null ? null : new SqlConnections(database, settings.SqlReadOnlyCredentials));
             var service = new QualityExecutionService(engines, readers, clock);
-            var report = await service.RunAsync(contract, settings.Filters, source.Source, cancellationToken, start, timestamp, settings.ScopeSelection()).ConfigureAwait(false);
+            var report = await service.RunAsync(contract, settings.Filters, source.Source, cancellationToken, start, timestamp, settings.ScopeSelection(), DecisionPolicies.Find(settings.DecisionPolicy)).ConfigureAwait(false);
             WriteReport(report, contract, source, settings, clock, timestamp, cancellationToken);
             return report.ExitCode;
         }

@@ -149,6 +149,30 @@ for its filtered input, for example `SELECT count(*) FROM {object} AS selected`.
 Scoped checks establish coverage only for their selected population. A complete
 count of zero matching rows is distinct from an incomplete read or rule error.
 
+## Decision policies
+
+Choose a built-in policy for a table-level quality rule by adding a custom property
+with `vendor: packata`, `property: decisionPolicy`, and the policy name as its value.
+The `--decision-policy <NAME>` option overrides rule defaults for the invocation.
+
+| Policy | Decision |
+| --- | --- |
+| `strict` | Rejects violations and insufficient evidence |
+| `severity-based` | Rejects critical, error and unclassified violations. Warns for warning violations and returns Info for info violations. Rejects insufficient evidence. |
+| `advisory` | Warns for violations or insufficient evidence |
+| `observational` | Returns Info for violations or insufficient evidence |
+
+The strongest decision across rules wins, in order Reject, Warn, Info, Accept.
+A rule with no selected policy contributes its existing gate outcome.
+With a policy, `quality run` returns `0` for Accept, Info, and Warn, `1` for Reject,
+and `2` for execution or report errors. The report still includes the rule evaluations
+when the policy rejects. Without a selected policy the usual exit codes apply.
+
+The override is also available on `data validate` and `sla check`. In .NET, implement
+`IDecisionPolicy` and pass it to the quality runner or use
+`RuleExecutionContext.WithDecisionPolicy`. Existing evaluation reports can be
+evaluated again with a different policy through `WithDecisionPolicy`.
+
 ## OORS export
 
 OORS is the only export format. `--output-format json` (default) and `yaml` choose

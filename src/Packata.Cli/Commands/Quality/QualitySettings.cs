@@ -62,6 +62,12 @@ internal sealed class QualitySettings : QualityFilterSettings
     [Description("Bind a scope parameter; repeatable.")]
     public string[] ScopeParameters { get; init; } = [];
 
+    internal const string DecisionPolicyError = "--decision-policy must be strict, severity-based, advisory, or observational.";
+
+    [CommandOption("--decision-policy <NAME>")]
+    [Description("Override the selected rules' decision policies for this run.")]
+    public string? DecisionPolicy { get; init; }
+
     internal ScopeSelection? ScopeSelection()
     {
         if (Scope is null && ScopeParameters.Length == 0) return null;
@@ -82,6 +88,8 @@ internal sealed class QualitySettings : QualityFilterSettings
         var result = base.Validate();
         if (!result.Successful) return result;
         if (OutputFormat is not ("json" or "yaml")) return ValidationResult.Error("--output-format must be json or yaml (OORS).");
+        if (DecisionPolicy is not null && DecisionPolicies.Find(DecisionPolicy) is null)
+            return ValidationResult.Error(DecisionPolicyError);
         try { ScopeSelection(); }
         catch (ScopeSelectionException error) { return ValidationResult.Error(error.Message); }
         return OptionValidation.Output(Output);

@@ -8,7 +8,7 @@ permalink: /dataset-validation/
 
 Validate the structure and values of data bound to an ODCS or DPv2 contract.
 
-`packata data validate <SOURCE> [--input-format auto|odcs|datapackage] [--asset <ID>] [--structure] [--constraint] [--output-format text|json]`
+`packata data validate <SOURCE> [--input-format auto|odcs|datapackage] [--asset <ID>] [--structure] [--constraint] [--output-format text|json] [--decision-policy <NAME>]`
 
 ```shell
 packata data validate contract.yaml
@@ -81,6 +81,10 @@ original metadata.
 | 3 | Input acquisition/execution error |
 | 4 | Unsupported or unavailable evidence, or exhausted scan limits |
 | 130 | Cancellation |
+
+Use `--decision-policy strict|severity-based|advisory|observational` to apply
+a decision to the completed checks. Accept, Info, and Warn return 0. Reject
+returns 1. Input acquisition and execution errors retain exit code 3.
 
 JSON preserves the shared `RuleEvaluationReport`, including outcomes, compilation
 findings, completeness, bounded evidence, and source input identity. Result

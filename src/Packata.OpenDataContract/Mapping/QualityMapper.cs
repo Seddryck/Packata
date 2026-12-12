@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Packata.Core.Contracts;
+using Packata.Core.Execution;
 using CanonicalRule = Packata.Core.Contracts.DataQualityRule;
 
 namespace Packata.OpenDataContract.Mapping;
@@ -31,6 +32,7 @@ internal static class QualityMapper
         var expectations = MapExpectations(declared, Warn);
         var scopes = QualityScopeMapper.Map(native, schema,
             message => findings.Add(new("ODCS_QUALITY_SCOPE", MappingSeverity.Error, path, message)));
+        var policy = ReadDecisionPolicy(native, schema, path, findings);
         AppendDiagnostics(findings, diagnostics);
         var extensions = new Dictionary<string, object?> { ["declaration"] = native, ["expectations"] = declared };
         if (native.TagEntries is { HasKeyValueTags: true } tags)
@@ -38,10 +40,22 @@ internal static class QualityMapper
         return new CanonicalRule(type, native.Description, native.Query)
         {
             SourceId = native.Id, SourcePath = path, Target = target, Definition = definition,
-            Expectations = expectations, Metadata = MapMetadata(native), Scopes = scopes,
+            Expectations = expectations, Metadata = MapMetadata(native), Scopes = scopes, DecisionPolicy = policy,
             Extensions = ExtensionMetadata.For("odcs", MetadataSnapshot.CopyDictionary(extensions)),
             Diagnostics = Array.AsReadOnly(findings.ToArray())
         };
+    }
+
+    private static string? ReadDecisionPolicy(DataQualityRule rule, DataSchema? schema, string path,
+        ICollection<MappingDiagnostic> diagnostics)
+    {
+        var entries = rule.CustomProperties.Where(entry => entry is { Vendor: "packata", Property: "decisionPolicy" }).ToArray();
+        if (entries.Length == 0) return null;
+        if (entries.Length == 1 && schema is not null && entries[0].ReadMappingValue() is string name
+            && DecisionPolicies.Find(name) is not null) return name;
+        diagnostics.Add(new("ODCS_QUALITY_POLICY", MappingSeverity.Error, path,
+            "Declare at most one Packata decisionPolicy on a table-level quality rule. Use strict, severity-based, advisory, or observational."));
+        return null;
     }
 
     private static void AppendDiagnostics(IEnumerable<MappingDiagnostic> findings, ICollection<MappingDiagnostic> diagnostics)
