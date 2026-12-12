@@ -3,6 +3,7 @@ using System.Data;
 using System.Data.Common;
 using Packata.Core.Contracts;
 using Packata.Core.Execution;
+using Packata.Database;
 
 namespace Packata.Rules.Sql;
 
@@ -51,7 +52,14 @@ public sealed class SqlQualityCompiler(ISqlRuleConnectionSource connections, Sql
         // Validate lexical structure and required placeholders before acquiring a connection.
         _ = SqlPlaceholderBinder.Bind(sql.Query, binding.Dialect, objectPath, propertyPath, identifier => identifier);
         var descriptor = QualityCompilation.Descriptor(rule, "sql", $"packata-sql/1;{binding.Dialect}", binding.Endpoint.Id);
-        return new([new MeasuredExecutableRule(descriptor, new(QualityInputScope.Observation, RequiresCompleteInput: false),
+        var placeholders = 0;
+        _ = SqlPlaceholderBinder.BindObject(sql.Query, binding.Dialect, objectPath, propertyPath,
+            identifier => identifier, () => { placeholders++; return ""; });
+        var requirements = new InputRequirements(QualityInputScope.Observation, RequiresCompleteInput: false)
+        {
+            AcceptsBoundScope = placeholders == 1 && _options.Parameters!.Count == 0
+        };
+        return new([new MeasuredExecutableRule(descriptor, requirements,
             new SqlMeasurement(connections, binding.Endpoint, sql, binding.Dialect, objectPath, propertyPath, _options),
             new ExpectationAssertionPlan(rule.Expectations, implicitBoolean: true))], []);
     }
@@ -67,7 +75,7 @@ public sealed class SqlQualityCompiler(ISqlRuleConnectionSource connections, Sql
             if (options.RequireReadOnly && session.ReadOnlyCapability == SqlReadOnlyCapability.Unknown)
                 throw new IncompleteRuleInputException("SQL_READ_ONLY_REQUIRED");
             using var command = session.Connection.CreateCommand();
-            Configure(command, session.Transaction, context.Limits, session.QuoteIdentifier);
+            Configure(command, session, context);
             using var cancellation = cancellationToken.Register(() => TryCancel(command));
             using var reader = command is DbCommand asynchronous
                 ? await asynchronous.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false) : command.ExecuteReader();
@@ -75,11 +83,15 @@ public sealed class SqlQualityCompiler(ISqlRuleConnectionSource connections, Sql
             return await ReadScalar(reader, cancellationToken).ConfigureAwait(false);
         }
 
-        private void Configure(IDbCommand command, IDbTransaction? transaction, RuleLimits limits, Func<string, string> quoteIdentifier)
+        private void Configure(IDbCommand command, SqlRuleSession session, RuleExecutionContext context)
         {
-            command.Transaction = transaction;
-            command.CommandTimeout = Math.Min(options.CommandTimeoutSeconds, (int)Math.Min(int.MaxValue, Math.Ceiling(limits.EffectiveTimeout.TotalSeconds)));
-            command.CommandText = SqlPlaceholderBinder.Bind(sql.Query, dialect, objects, properties, quoteIdentifier);
+            command.Transaction = session.Transaction;
+            command.CommandTimeout = Math.Min(options.CommandTimeoutSeconds, (int)Math.Min(int.MaxValue,
+                Math.Ceiling(context.Limits.EffectiveTimeout.TotalSeconds)));
+            command.CommandText = context.BoundScope is { } scope
+                ? SqlPlaceholderBinder.BindObject(sql.Query, dialect, objects, properties, session.QuoteIdentifier,
+                    () => ScopedObject(command, session, scope))
+                : SqlPlaceholderBinder.Bind(sql.Query, dialect, objects, properties, session.QuoteIdentifier);
             foreach (var parameter in options.Parameters!)
             {
                 var bound = command.CreateParameter();
@@ -88,6 +100,19 @@ public sealed class SqlQualityCompiler(ISqlRuleConnectionSource connections, Sql
                 if (parameter.Type is { } type) bound.DbType = type;
                 command.Parameters.Add(bound);
             }
+        }
+
+        private string ScopedObject(IDbCommand command, SqlRuleSession session, BoundRuleScope scope)
+        {
+            var name = string.Join('.', objects.Select(session.QuoteIdentifier));
+            var predicate = DatabaseScopePredicate.Bind(scope, command, new(session.Connection, session.QuoteIdentifier)
+            {
+                CreateParametrizer = session.CreateParametrizer,
+                UsesSqlite = dialect == SqlDialect.Sqlite
+            });
+#pragma warning disable S2077 // The table and columns are quoted and the scope values are parameters.
+            return $"(SELECT * FROM {name} WHERE {predicate})";
+#pragma warning restore S2077
         }
 
         private static void TryCancel(IDbCommand command)

@@ -13,8 +13,12 @@ public static class SqlPlaceholderBinder
         return new Scanner(query, dialect, objectPath, propertyPath, quoteIdentifier).Render();
     }
 
+    internal static string BindObject(string query, SqlDialect dialect, IReadOnlyList<string> objectPath,
+        IReadOnlyList<string>? propertyPath, Func<string, string> quoteIdentifier, Func<string> renderObject)
+        => new Scanner(query, dialect, objectPath, propertyPath, quoteIdentifier, renderObject).Render();
+
     private sealed class Scanner(string query, SqlDialect dialect, IReadOnlyList<string> objects,
-        IReadOnlyList<string>? properties, Func<string, string> quote)
+        IReadOnlyList<string>? properties, Func<string, string> quote, Func<string>? renderObject = null)
     {
         private readonly StringBuilder _result = new(query.Length);
         private int _index;
@@ -27,7 +31,15 @@ public static class SqlPlaceholderBinder
                 if (end is { } boundary) { Copy(boundary); continue; }
                 if (At(query, _index, "{object}"))
                 {
-                    Substitute(objects, "{object}".Length);
+                    if (renderObject is null)
+                    {
+                        Substitute(objects, "{object}".Length);
+                    }
+                    else
+                    {
+                        _result.Append(renderObject());
+                        _index += "{object}".Length;
+                    }
                 }
                 else if (At(query, _index, "{property}"))
                 {

@@ -12,6 +12,9 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     private readonly IReadOnlyDictionary<string, int>? _sourceOrdinals;
     private Dictionary<int, object>? _converted;
     private bool _disposed;
+    private int? _scopeOrdinal;
+    internal Packata.Core.Execution.BoundRuleScope? Scope { get; init; }
+    internal CancellationToken ScopeCancellation { get; init; }
 
     internal OwnedDataReader(IDataReader inner, params IDisposable[] owned)
         : this(inner, owned, null)
@@ -183,13 +186,31 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     public bool NextResult()
     {
         _converted?.Clear();
+        _scopeOrdinal = null;
         return _inner.NextResult();
     }
 
     public bool Read()
     {
         _converted?.Clear();
-        return _inner.Read();
+        if (Scope is not { } scope) return _inner.Read();
+        while (true)
+        {
+            ScopeCancellation.ThrowIfCancellationRequested();
+            var hasRow = _inner.Read();
+            _scopeOrdinal ??= ScopeOrdinal(scope);
+            if (!hasRow) return false;
+            if (scope.Includes(GetRawValue(_scopeOrdinal.Value))) return true;
+        }
+    }
+
+    private int ScopeOrdinal(Packata.Core.Execution.BoundRuleScope scope)
+    {
+        var names = Enumerable.Range(0, FieldCount).ToLookup(GetName, StringComparer.Ordinal);
+        var matches = names[scope.Property].ToArray();
+        if (matches.Length == 0) matches = names[scope.PhysicalColumn].ToArray();
+        return matches.Length == 1 ? matches[0]
+            : throw new Packata.Core.Execution.IncompleteRuleInputException("SCOPE_COLUMN_UNAVAILABLE");
     }
 
     private ReaderBindingPlan.ResolvedField? Bound(int ordinal)

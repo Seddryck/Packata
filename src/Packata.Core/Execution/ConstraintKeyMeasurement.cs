@@ -74,7 +74,9 @@ internal static class ConstraintKeyMeasurement
         long population = 0;
         foreach (var input in inputs)
         {
-            var scan = await ConstraintCompiler.ScanAsync(input, fields, context, token).ConfigureAwait(false);
+            if (context.BoundScope?.AssetId == input.Asset.Id && input.Data?.IsReplayable == false)
+                throw new IncompleteRuleInputException("SCOPE_REFERENCE_REQUIRES_REPLAYABLE_INPUT");
+            var scan = await ConstraintCompiler.ScanAsync(input, fields, context, token, reference: true).ConfigureAwait(false);
             if (scan.DiagnosticCode is not null || scan.Rows.Count > context.Limits.MaxRows - population)
                 throw new IncompleteRuleInputException(scan.DiagnosticCode ?? "LOOKUP_ROW_BUDGET");
             var ordinals = fields.Select(scan.Ordinal).ToArray();

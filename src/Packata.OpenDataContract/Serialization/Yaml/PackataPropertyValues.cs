@@ -18,6 +18,7 @@ internal static class PackataPropertyValues
                 if (Get(node, "spatialExtent") is { } extent) dataset.SpatialExtent = Read(extent);
                 Properties(dataset.CustomProperties, node, normalizeNative: true);
                 Fields(dataset.Properties, node, normalizeNative: true);
+                Quality(dataset.Quality, node);
             }
         }
     }
@@ -33,6 +34,7 @@ internal static class PackataPropertyValues
     {
         PreserveSpatialOptions(field, node);
         Properties(field.CustomProperties, node, normalizeNative);
+        Quality(field.Quality, node);
         Fields(field.Properties, node, normalizeNative);
         if (field.Items is not null && Get(node, "items") is YamlMappingNode items) Field(field.Items, items, normalizeNative);
         if (field.Map is { } map && Get(node, "map") is YamlMappingNode mapNode) MapFields(map, mapNode);
@@ -53,6 +55,16 @@ internal static class PackataPropertyValues
     {
         if (Get(node, "key") is YamlMappingNode key) Field(map.Key, key, normalizeNative: false);
         if (Get(node, "value") is YamlMappingNode value) Field(map.Value, value, normalizeNative: false);
+    }
+
+    private static void Quality(IReadOnlyList<DataQualityRule> rules, YamlMappingNode owner)
+    {
+        if (Get(owner, "quality") is not YamlSequenceNode sequence) return;
+        for (var index = 0; index < rules.Count; index++)
+        {
+            if (sequence.Children[index] is YamlMappingNode node)
+                Properties(rules[index].CustomProperties, node, normalizeNative: false);
+        }
     }
 
     private static void Properties(CustomProperties properties, YamlMappingNode owner, bool normalizeNative)

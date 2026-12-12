@@ -17,6 +17,8 @@ public interface IDataEndpointReaderFactory
             throw new NotSupportedException("This reader factory does not support indexed lookups.");
         if (request.TimestampWindow is not null)
             throw new NotSupportedException("This reader factory does not support timestamp window reads.");
+        if (request.Scope is not null)
+            throw new NotSupportedException("This reader factory does not support execution scopes.");
         if (request.DerivedCsv is not null)
             throw new NotSupportedException("This reader factory does not support derived CSV assets.");
         return OpenAsync(request.Endpoint, request.Schema, cancellationToken);
@@ -31,6 +33,7 @@ public sealed record DataEndpointReadRequest(
     string? AssetPath = null,
     DataContract? Contract = null)
 {
+    public Execution.BoundRuleScope? Scope { get; init; }
     public IndexedRead? IndexedRead { get; init; }
     public TimestampWindowRead? TimestampWindow { get; init; }
     /// <summary>Describes a CSV projection whose endpoint belongs to the source asset.</summary>

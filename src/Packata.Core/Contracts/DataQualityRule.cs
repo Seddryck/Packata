@@ -110,6 +110,8 @@ public sealed record DataQualityRule(string Kind, string? Description = null, st
     public QualityTarget? Target { get; init; }
     public IQualityDefinition? Definition { get; init; }
     public IReadOnlyList<QualityExpectation> Expectations { get; init; } = [];
+    public IReadOnlyDictionary<string, Execution.RuleScope> Scopes { get; init; }
+        = new ReadOnlyDictionary<string, Execution.RuleScope>(new Dictionary<string, Execution.RuleScope>(StringComparer.Ordinal));
     public QualityMetadata Metadata { get; init; } = new();
     public ExtensionMetadata Extensions { get; init; } = ExtensionMetadata.Empty;
     public IReadOnlyList<MappingDiagnostic> Diagnostics { get; init; } = [];
@@ -117,6 +119,8 @@ public sealed record DataQualityRule(string Kind, string? Description = null, st
     public DataQualityRule Snapshot() => this with
     {
         Expectations = Array.AsReadOnly(Expectations.ToArray()),
+        Scopes = new ReadOnlyDictionary<string, Execution.RuleScope>(Scopes.ToDictionary(pair => pair.Key,
+            pair => pair.Value.Snapshot(), StringComparer.Ordinal)),
         Metadata = Metadata with { Tags = Array.AsReadOnly(Metadata.Tags.ToArray()), References = Array.AsReadOnly(Metadata.References.ToArray()) },
         Extensions = MetadataSnapshot.CopyExtensions(Extensions),
         Diagnostics = Array.AsReadOnly(Diagnostics.ToArray())

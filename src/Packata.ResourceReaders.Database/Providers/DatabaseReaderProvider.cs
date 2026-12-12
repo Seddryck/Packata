@@ -4,6 +4,7 @@ using DubUrl.Querying.Parametrizing;
 using Packata.Database;
 using Packata.Core.Contracts;
 using Packata.Core.Reading;
+using Packata.Core.Execution;
 
 namespace Packata.ResourceReaders.Database.Providers;
 
@@ -20,6 +21,7 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
         request.Endpoint.Location is ConnectionLocation;
 
     public bool SupportsTimestampWindow => true;
+    public bool SupportsRuleScope => true;
 
     public async ValueTask<IDataReader> OpenAsync(ReaderOpenContext context,
         CancellationToken cancellationToken = default)
@@ -42,7 +44,7 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
         try
         {
             command = connection.CreateCommand();
-            command.CommandText = BuildQuery(endpoint, table, command, session, window);
+            command.CommandText = BuildQuery(endpoint, table, command, session, window, context.Request.Scope);
             return await ExecuteOwnedReaderAsync(command, connection, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
@@ -68,7 +70,7 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
     }
 
     private static string BuildQuery(DataEndpoint endpoint, string table, IDbCommand command,
-        DatabaseConnectionSession session, TimestampWindowRead? window)
+        DatabaseConnectionSession session, TimestampWindowRead? window, BoundRuleScope? scope)
     {
         var renderIdentifier = session.RenderIdentifier;
         var ns = ((ConnectionLocation)endpoint.Location).Namespace ?? OptionString(endpoint.Format, "namespace");
@@ -77,6 +79,8 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
             .Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => renderIdentifier(value!));
         var tableName = string.Join('.', identifiers);
 #pragma warning disable S2077 // Every object identifier segment is quoted by the provider.
+        if (scope is not null)
+            return $"SELECT * FROM {tableName} WHERE {DatabaseScopePredicate.Bind(scope, command, session)}";
         if (window is null)
             return $"SELECT * FROM {tableName}";
 #pragma warning restore S2077
@@ -86,7 +90,7 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
         var parameters = session.CreateParametrizer();
         if (session.UsesSqlite)
         {
-            timestamp = SqliteUnixTicks(timestamp);
+            timestamp = DatabaseScopePredicate.SqliteUnixTicks(timestamp);
             AddParameter(new DubUrlParameterBigInt("p1", window.Start.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks));
             AddParameter(new DubUrlParameterBigInt("p2", window.End.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks));
         }
@@ -102,19 +106,6 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
 #pragma warning restore S2077
 
         void AddParameter(DubUrlParameter parameter) => command.Parameters.Add(parameters.CreateParameter(command, parameter));
-    }
-
-    private static string SqliteUnixTicks(string timestamp)
-    {
-        // SQLite text may contain different offsets. Convert whole seconds first and keep the
-        // fractional ticks separate because SQLite's built-in date functions round fractions.
-        var isUtc = $"substr({timestamp}, -1) = 'Z'";
-        var offset = $"CASE WHEN {isUtc} THEN 'Z' ELSE substr({timestamp}, -6) END";
-        var offsetLength = $"CASE WHEN {isUtc} THEN 1 ELSE 6 END";
-        var seconds = $"strftime('%s', substr({timestamp}, 1, 19) || ({offset}))";
-        var fraction = $"substr({timestamp}, 21, length({timestamp}) - 20 - ({offsetLength}))";
-        var ticks = $"CASE WHEN substr({timestamp}, 20, 1) = '.' THEN CAST(substr({fraction} || '0000000', 1, 7) AS INTEGER) ELSE 0 END";
-        return $"({seconds} * {TimeSpan.TicksPerSecond} + ({ticks}))";
     }
 
     private static async ValueTask<IDataReader> ExecuteOwnedReaderAsync(IDbCommand command, IDbConnection connection,

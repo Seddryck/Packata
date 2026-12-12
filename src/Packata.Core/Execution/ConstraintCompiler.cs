@@ -277,15 +277,17 @@ public sealed class ConstraintCompiler(IEnumerable<ConstraintInput> inputs,
 
     private static IExecutableRule KeyPlan(ConstraintInput[] inputs, IReadOnlyList<string> fields, string id, bool primaryKey = false)
         => Plan(inputs[0], id, fields, QualityInputScope.Dataset,
-            (context, token) => ConstraintKeyMeasurement.UniqueAsync(inputs, fields, primaryKey, context, token));
+            (context, token) => ConstraintKeyMeasurement.UniqueAsync(inputs, fields, primaryKey, context, token),
+            requiresGlobalCoverage: primaryKey);
 
     private static IExecutableRule Plan(ConstraintInput input, string id, IReadOnlyList<string> fields, QualityInputScope scope,
-        Func<RuleExecutionContext, CancellationToken, ValueTask<RuleMeasurement>> measure)
+        Func<RuleExecutionContext, CancellationToken, ValueTask<RuleMeasurement>> measure, bool requiresGlobalCoverage = false)
         => new MeasuredExecutableRule(new(id, null, input.Source, RuleCategory.Constraint, new(input.Asset.Id, fields),
-            "packata.constraint", "1", input.EndpointId), new(scope), new Measurement(measure),
+            "packata.constraint", "1", input.EndpointId),
+            new(scope) { AcceptsBoundScope = true, RequiresGlobalCoverage = requiresGlobalCoverage }, new Measurement(measure),
             new ExpectationAssertionPlan([new(ExpectationOperator.Equal, QualityValue.From(0L))]));
 
-    internal static ValueTask<ConstraintScan> ScanAsync(ConstraintInput input, IReadOnlyList<string> fields, RuleExecutionContext context, CancellationToken token)
+    internal static ValueTask<ConstraintScan> ScanAsync(ConstraintInput input, IReadOnlyList<string> fields, RuleExecutionContext context, CancellationToken token, bool reference = false)
     {
         if (input.ReadError) throw new IOException("The input could not be inspected.");
         if (input.DiagnosticCode is { } diagnostic) throw new IncompleteRuleInputException(diagnostic);
@@ -294,7 +296,8 @@ public sealed class ConstraintCompiler(IEnumerable<ConstraintInput> inputs,
         if (fields.Any(field => !input.Columns.ContainsKey(field)))
             throw new IncompleteRuleInputException("CONSTRAINT_COLUMN_UNAVAILABLE");
         if (context.ConstraintInput is null) throw new IncompleteRuleInputException("CONSTRAINT_INPUT_CONTEXT_REQUIRED");
-        return context.ConstraintInput.ScanAsync(input, context.Limits, token);
+        var scope = !reference && context.BoundScope?.AssetId == input.Asset.Id ? context.BoundScope : null;
+        return context.ConstraintInput.ScanAsync(input, context.Limits, token, scope);
     }
 
     internal static RuleMeasurement Incomplete(string code)
