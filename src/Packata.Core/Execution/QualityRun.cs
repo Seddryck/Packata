@@ -90,6 +90,9 @@ public sealed record QualityRunReport(string Id, DateTimeOffset StartedAt, DateT
         };
     }
 
+    public ExecutionDecision? DecisionForResult(int index) => Decision is null ? null
+        : Results[index].Decision ?? LegacyDecision(Results[index], index);
+
     private static ExecutionDecision LegacyDecision(QualityRunResult result, int index) => result.Outcome switch
     {
         RuleOutcome.Failed => new(null, DecisionOutcome.Reject, [new("rule-violation", index)]),

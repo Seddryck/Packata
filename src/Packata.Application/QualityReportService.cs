@@ -30,6 +30,7 @@ public static class QualityReportService
         QualityReportSource source, QualityFilters filters, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var resultIds = ResultIds(report.Results);
         var document = new JObject
         {
             ["apiVersion"] = ApiVersion, ["kind"] = "ObservabilityResults", ["id"] = Guid.NewGuid().ToString(),
@@ -38,8 +39,8 @@ public static class QualityReportService
             ["run"] = new JObject { ["state"] = "completed" },
             ["contract"] = Object(("contractId", contract.Identity.Id), ("standard", "ODCS"),
                 (VersionProperty, contract.Identity.Version), ("server", Server(report, contract))),
-            ["customProperties"] = DocumentProperties(report, contract, specification, source, filters),
-            ["results"] = Results(report.Results)
+            ["customProperties"] = DocumentProperties(report, contract, specification, source, filters, resultIds),
+            ["results"] = Results(report, resultIds)
         };
         var redacted = (JObject)ContractJson.RedactedJson(document);
         cancellationToken.ThrowIfCancellationRequested();
@@ -47,7 +48,7 @@ public static class QualityReportService
     }
 
     private static JArray DocumentProperties(QualityRunReport report, DataContract contract, string specification,
-        QualityReportSource source, QualityFilters filters)
+        QualityReportSource source, QualityFilters filters, IReadOnlyList<string> resultIds)
     {
         var properties = new JArray();
         Add(properties, "runTiming", Timing(report.StartedAt, report.FinishedAt, report.Duration));
@@ -59,7 +60,9 @@ public static class QualityReportService
             ("type", Array(filters.Type)), ("dimension", Array(filters.Dimension)), ("tag", Array(filters.Tag)));
         if (applied.Count > 0) Add(properties, "filters", applied);
         Add(properties, "summary", Summary(report));
-        if (report.Results is [{ Scope: not null } result]) Add(properties, "scope", Scope(result));
+        var scope = report.Results is [{ Scope: not null } result] ? Scope(result) : null;
+        Add(properties, "scope", scope);
+        if (report.Decision is { } decision) Add(properties, "decision", Decision(decision, resultIds, scope, report.WorkId));
         return properties;
     }
 
@@ -75,14 +78,14 @@ public static class QualityReportService
         return summary;
     }
 
-    private static JArray Results(IReadOnlyList<QualityRunResult> entries)
+    private static string[] ResultIds(IReadOnlyList<QualityRunResult> entries)
     {
         var duplicateIds = entries.Where(r => r.Rule.SourceId is not null).GroupBy(r => r.Rule.SourceId, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key ?? throw new InvalidOperationException("A rule ID is required.")).ToHashSet(StringComparer.Ordinal);
         // Reserve native IDs before deriving IDs, including collisions between a native ID and a contract path.
         var used = entries.Where(r => r.Rule.SourceId is not null && !duplicateIds.Contains(r.Rule.SourceId))
             .Select(r => r.Rule.SourceId ?? throw new InvalidOperationException("A rule ID is required.")).ToHashSet(StringComparer.Ordinal);
-        var results = new JArray();
+        var resultIds = new string[entries.Count];
         for (var index = 0; index < entries.Count; index++)
         {
             var result = entries[index];
@@ -95,10 +98,33 @@ public static class QualityReportService
                 var suffix = 1;
                 while (!used.Add(id)) id = $"{basis}#{suffix++}";
             }
-            results.Add(Result(result, id));
+            resultIds[index] = id;
         }
-        return results;
+        return resultIds;
     }
+
+    private static JArray Results(QualityRunReport report, IReadOnlyList<string> resultIds)
+    {
+        var mixed = report.Decision is not null
+            && report.Results.Select(result => result.Decision?.Policy).Distinct(StringComparer.Ordinal).Skip(1).Any();
+        return new JArray(report.Results.Select((result, index) =>
+        {
+            var output = Result(result, resultIds[index]);
+            if (mixed && report.DecisionForResult(index) is { } decision)
+            {
+                var properties = (JArray)output["customProperties"]!;
+                Add(properties, "decision", Decision(decision, resultIds, result.Scope is null ? null : Scope(result), report.WorkId));
+            }
+            return output;
+        }));
+    }
+
+    private static JObject Decision(ExecutionDecision decision, IReadOnlyList<string> resultIds, JObject? scope, string? workId)
+        => Object(("policy", decision.Policy),
+            ("outcome", decision.Outcome.ToString().ToLowerInvariant()),
+            ("reasons", new JArray(decision.Reasons.Select(reason => Object(
+                ("code", reason.Code), ("resultId", reason.RuleIndex is { } index ? resultIds[index] : null))))),
+            ("scope", scope), ("workId", decision.WorkId ?? workId));
 
     private static string? Server(QualityRunReport report, DataContract contract)
     {

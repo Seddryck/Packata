@@ -202,6 +202,7 @@ Look up an extension by both its vendor and property name.
 | Document | `engines` | Participating engines, versions, handled rule types, and relevant runtime versions |
 | Document | `filters` | Explicitly supplied filters, each represented as an array; absent without filters |
 | Document | `summary` | Aggregate outcome and counts for pass/fail/warn/skip/error |
+| Document and results with mixed policies | `decision` | Policy identifier when applicable, outcome, and reason codes with OORS result IDs |
 | Result or single-result document | `scope` | Scope identity, bound parameters, and evaluated coverage |
 | Result | `ruleId` | Original contract rule ID, only when present |
 | Result | `asset`, `field`, `ruleType`, `description` | Exact available contract context; rule type is distinct from OORS observation type |
