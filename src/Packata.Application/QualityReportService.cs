@@ -59,6 +59,7 @@ public static class QualityReportService
             ("type", Array(filters.Type)), ("dimension", Array(filters.Dimension)), ("tag", Array(filters.Tag)));
         if (applied.Count > 0) Add(properties, "filters", applied);
         Add(properties, "summary", Summary(report));
+        if (report.Results is [{ Scope: not null } result]) Add(properties, "scope", Scope(result));
         return properties;
     }
 
@@ -137,9 +138,22 @@ public static class QualityReportService
         Add(properties, "field", field);
         Add(properties, "ruleType", rule.Kind);
         Add(properties, "description", rule.Metadata.Description ?? rule.Description);
+        if (result.Scope is not null) Add(properties, "scope", Scope(result));
         if (result.Execution is { Outcome: not RuleOutcome.Skipped } execution)
             Add(properties, "duration", Duration(execution.Duration));
         return properties;
+    }
+
+    private static JObject Scope(QualityRunResult result)
+    {
+        var scope = result.Scope!;
+        var measurement = result.Execution?.Measurement;
+        return Object(("name", scope.Name), ("asset", scope.AssetId), ("property", scope.Property),
+            ("operator", scope.Operator == ScopeOperator.Equals ? "equals" : "timestampRange"),
+            ("parameters", BoundedValue(scope.Parameters.ToDictionary(pair => pair.Key, pair => pair.Value.ToObject()))),
+            ("coverage", Object(("population", "scoped"), ("complete", measurement?.Complete == true),
+                ("evaluatedRows", result.Rule.Definition is SqlQuality ? null : measurement?.Population),
+                ("diagnostics", Array(measurement?.Diagnostics.Select(diagnostic => diagnostic.Code).ToArray() ?? [])))));
     }
 
     private static JObject Measurement(QualityRunResult result, JArray properties)

@@ -2,6 +2,7 @@
 using System.Data;
 using Packata.Core.Contracts;
 using Packata.Database;
+using DubUrl.Querying.Parametrizing;
 
 namespace Packata.Rules.Sql;
 
@@ -33,6 +34,7 @@ public sealed class SqlRuleSession(IDbConnection connection, Func<string, string
     public Func<string, string> QuoteIdentifier { get; } = quoteIdentifier;
     public SqlReadOnlyCapability ReadOnlyCapability { get; } = readOnlyCapability;
     public IDbTransaction? Transaction { get; } = transaction;
+    public Func<IParametrizer> CreateParametrizer { get; init; } = static () => new NamedParametrizer();
     public void Dispose()
     {
         try { if (ownsTransaction) Transaction?.Dispose(); }
@@ -47,6 +49,6 @@ public sealed class DatabaseSqlRuleConnectionSource(IDatabaseConnectionService d
     public async ValueTask<SqlRuleSession> OpenAsync(DataEndpoint endpoint, CancellationToken cancellationToken)
     {
         var session = await databases.OpenAsync(endpoint, cancellationToken).ConfigureAwait(false);
-        return new(session.Connection, session.RenderIdentifier, readOnlyCapability);
+        return new(session.Connection, session.RenderIdentifier, readOnlyCapability) { CreateParametrizer = session.CreateParametrizer };
     }
 }

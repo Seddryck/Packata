@@ -113,6 +113,42 @@ The authored SQL dialect is inferred from the server scheme, or the explicit
 connection URL for a custom server. Use portable SQL when overriding an endpoint
 to a different database at runtime.
 
+## Scoped execution
+
+Declare named scopes in a table-level quality rule's `customProperties`. Scope
+names are local to the rule and `property` names a logical property of its asset.
+
+```yaml
+customProperties:
+  - vendor: packata
+    property: scopes
+    value:
+      batch:
+        property: load_id
+        operator: equals
+        parameters: {value: batchId}
+      window:
+        property: ingested_at
+        operator: timestampRange
+        parameters: {start: from, end: to}
+```
+
+```console
+packata quality run contract.odcs.yaml --id batch-has-rows --scope batch --scope-param batchId=batch-002
+packata quality run contract.odcs.yaml --id batch-has-rows --scope window --scope-param from=2026-12-10T00:00:00Z --scope-param to=2026-12-11T00:00:00Z
+```
+
+Supply exactly the parameters required by the named scope on every selected rule.
+A timestamp range includes its start and excludes its end. Bounds require an
+explicit offset. Without `--scope`, rules evaluate their full input. In .NET, pass
+a `ScopeSelection` to `QualityExecutionService.RunAsync`.
+
+Supported file readers stream the selected rows. Databases bind parameters to a
+predicate on the physical column. A scoped SQL rule uses one `{object}` placeholder
+for its filtered input, for example `SELECT count(*) FROM {object} AS selected`.
+Scoped checks establish coverage only for their selected population. A complete
+count of zero matching rows is distinct from an incomplete read or rule error.
+
 ## OORS export
 
 OORS is the only export format. `--output-format json` (default) and `yaml` choose
@@ -142,6 +178,7 @@ Look up an extension by both its vendor and property name.
 | Document | `engines` | Participating engines, versions, handled rule types, and relevant runtime versions |
 | Document | `filters` | Explicitly supplied filters, each represented as an array; absent without filters |
 | Document | `summary` | Aggregate outcome and counts for pass/fail/warn/skip/error |
+| Result or single-result document | `scope` | Scope identity, bound parameters, and evaluated coverage |
 | Result | `ruleId` | Original contract rule ID, only when present |
 | Result | `asset`, `field`, `ruleType`, `description` | Exact available contract context; rule type is distinct from OORS observation type |
 | Result | `duration` | Attempted execution duration, omitted for unexecuted skips |

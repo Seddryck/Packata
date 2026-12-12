@@ -20,6 +20,10 @@ public interface IDataEndpointReaderProvider
     /// <value>True when the provider can apply the window and projection.</value>
     bool SupportsTimestampWindow => false;
 
+    /// <summary>Whether the provider applies a rule scope before returning rows.</summary>
+    /// <value>True when the provider can push a scope into the read.</value>
+    bool SupportsRuleScope => false;
+
     /// <summary>Requests a default representation for fields with an explicit binding contract.</summary>
     Type? GetDefaultRepresentation(DataField field) => null;
 

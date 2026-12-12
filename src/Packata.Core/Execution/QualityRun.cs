@@ -38,7 +38,10 @@ public enum QualityPlanStatus { Planned,
 public sealed record QualityPlanResult(DataQualityRule Rule, QualityPlanStatus Status, string? EngineId,
     string? Message, IReadOnlyList<CompilationFinding> Diagnostics);
 
-public sealed record QualityRunResult(DataQualityRule Rule, RuleOutcome Outcome, RuleResult? Execution, string? Message, string? EngineId);
+public sealed record QualityRunResult(DataQualityRule Rule, RuleOutcome Outcome, RuleResult? Execution, string? Message, string? EngineId)
+{
+    public BoundRuleScope? Scope { get; init; }
+}
 public sealed record QualityRunReport(string Id, DateTimeOffset StartedAt, DateTimeOffset FinishedAt, TimeSpan Duration,
     IReadOnlyList<QualityRunResult> Results, IReadOnlyList<QualityEngineInfo> Engines)
 {
@@ -91,18 +94,23 @@ public sealed class QualityRun
 
     public async Task<QualityRunReport> ExecuteAsync(DataContract contract, QualityFilters filters,
         Func<DataQualityRule, RuleExecutionContext> contextFactory, CancellationToken cancellationToken = default,
-        TimeProvider? clock = null, DateTimeOffset? startedAt = null, long? startTimestamp = null)
+        TimeProvider? clock = null, DateTimeOffset? startedAt = null, long? startTimestamp = null, ScopeSelection? scope = null)
     {
         clock ??= TimeProvider.System;
         var start = startedAt ?? clock.GetUtcNow();
         var timestamp = startTimestamp ?? clock.GetTimestamp();
         var selected = Select(contract, filters);
+        // Bind all requested parameters before compiling or evaluating the first rule.
+        var bound = scope is null ? [] : selected.Select(rule => scope.Bind(contract, rule)).ToArray();
         var results = new List<QualityRunResult>();
         var participating = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var rule in selected)
+        for (var index = 0; index < selected.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            results.Add(await ExecuteRuleAsync(rule, contract, contextFactory, participating, clock, cancellationToken).ConfigureAwait(false));
+            var ruleScope = scope is null ? null : bound[index];
+            var result = await ExecuteRuleAsync(selected[index], contract, contextFactory, participating, clock, cancellationToken, ruleScope)
+                .ConfigureAwait(false);
+            results.Add(result with { Scope = ruleScope });
         }
         return new(Guid.NewGuid().ToString(), start, clock.GetUtcNow(), clock.GetElapsedTime(timestamp), results.AsReadOnly(),
             ParticipatingEngines(participating, results));
@@ -127,7 +135,7 @@ public sealed class QualityRun
 
     private async Task<QualityRunResult> ExecuteRuleAsync(DataQualityRule rule, DataContract contract,
         Func<DataQualityRule, RuleExecutionContext> contextFactory, HashSet<string> participating,
-        TimeProvider clock, CancellationToken cancellationToken)
+        TimeProvider clock, CancellationToken cancellationToken, BoundRuleScope? scope)
     {
         var engine = FindEngine(rule);
         if (engine is not null) participating.Add(engine.Info.Id);
@@ -135,23 +143,38 @@ public sealed class QualityRun
         {
             var context = engine is null ? null : contextFactory(rule);
             var (planning, plan) = CompileRule(rule, contract, engine);
-            if (plan is null)
-            {
-                return new(rule, planning.Status == QualityPlanStatus.Unsupported ? RuleOutcome.Skipped : RuleOutcome.Error,
-                    null, planning.Status == QualityPlanStatus.NeedsInput ? "The rule configuration or required binding is invalid." : planning.Message,
-                    planning.EngineId);
-            }
-            var (execution, failed) = await AttemptAsync(plan, context!, clock, cancellationToken).ConfigureAwait(false);
-            var outcome = NormalizeOutcome(execution);
-            var message = failed ? "Rule compilation, binding or execution failed." : Message(outcome);
-            return new(rule, outcome, execution, message, planning.EngineId);
+            return plan is null ? UnavailablePlan(planning, scope)
+                : await RunPlanAsync(plan, rule, planning.EngineId, context!, scope, clock, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (ScopeSelectionException exception)
+        {
+            return new(rule, RuleOutcome.Error, null, exception.Message, engine?.Info.Id);
+        }
         catch (Exception)
         {
             // Compiler and binding exceptions may contain program text, raw records or secrets.
             return new(rule, RuleOutcome.Error, null, "Rule compilation, binding or execution failed.", engine?.Info.Id);
         }
+    }
+
+    private static QualityRunResult UnavailablePlan(QualityPlanResult planning, BoundRuleScope? scope)
+    {
+        if (scope is not null)
+            return new(planning.Rule, RuleOutcome.Error, null, "The selected rule cannot honor an execution scope.", planning.EngineId);
+        return new(planning.Rule, planning.Status == QualityPlanStatus.Unsupported ? RuleOutcome.Skipped : RuleOutcome.Error,
+            null, planning.Status == QualityPlanStatus.NeedsInput ? "The rule configuration or required binding is invalid." : planning.Message,
+            planning.EngineId);
+    }
+
+    private static async Task<QualityRunResult> RunPlanAsync(IExecutableRule plan, DataQualityRule rule, string? engineId,
+        RuleExecutionContext context, BoundRuleScope? scope, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        if (scope is not null) context = scope.Apply(context, plan);
+        var (execution, failed) = await AttemptAsync(plan, context, clock, cancellationToken).ConfigureAwait(false);
+        var outcome = NormalizeOutcome(execution);
+        var message = failed ? "Rule compilation, binding or execution failed." : Message(outcome);
+        return new(rule, outcome, execution with { Scope = scope }, message, engineId);
     }
 
     private static bool IsText(DataQualityRule rule) => rule.Definition is TextQuality || rule.Kind == "text";

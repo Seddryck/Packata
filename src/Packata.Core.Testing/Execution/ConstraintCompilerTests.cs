@@ -152,6 +152,36 @@ public class ConstraintCompilerTests
     }
 
     [Test]
+    public async Task ScopedSelfReferenceReadsAllLookupRowsAndRejectsGlobalPrimaryKeyEvaluation()
+    {
+        var asset = Asset("people", [new("id", "integer"), new("parent", "integer", Nullable: true), new("batch", "string")],
+            primary: ["id"], relationships: [new(["parent"], "people", ["id"])]);
+        var raw = new Rows(["id", "parent", "batch"], ["1", null, "previous"], ["2", "1", "current"], ["3", "99", "later"])
+            { IsReplayable = true };
+        var compilation = new ConstraintCompiler([Input(asset, raw)], [new("people", 0)]).Compile(asset, new());
+        var scope = new ScopeSelection("current", new Dictionary<string, string> { ["batchId"] = "current" })
+            .Bind(asset, new("batch", ScopeOperator.Equals, new Dictionary<string, string> { ["value"] = "batchId" }));
+        var context = new RuleExecutionContext(DateTimeOffset.UnixEpoch)
+        {
+            ConstraintInput = new(),
+            RuleScopes = new Dictionary<string, BoundRuleScope> { ["constraint:people:foreignKey:0"] = scope }
+        };
+        var foreign = compilation.Plans.Single(plan => plan.Descriptor.ExecutionId == "constraint:people:foreignKey:0");
+        var report = await RuleRunner.ExecuteAsync([new([foreign], [])], context);
+        var result = report.Results.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Outcome, Is.EqualTo(RuleOutcome.Passed));
+            Assert.That(result.Measurement.Population, Is.EqualTo(1));
+            Assert.That(result.Scope, Is.SameAs(scope));
+            Assert.That(raw.Opens, Is.EqualTo(2));
+        });
+
+        var global = context with { RuleScopes = new Dictionary<string, BoundRuleScope> { ["constraint:people:primaryKey"] = scope } };
+        await Assert.ThrowsAsync<ScopeSelectionException>(async () => await RuleRunner.ExecuteAsync([compilation], global));
+    }
+
+    [Test]
     public async Task Referenced_labels_can_only_encode_values_in_the_effective_subset()
     {
         var domain = new ValueDomain(allowedValues: [ScalarValue.From(1)], reference: new("codes", encodedAs: ValueEncoding.Label, boundAssetId: "codes"));
@@ -209,20 +239,26 @@ public class ConstraintCompilerTests
     private static object? Count(RuleEvaluationReport report, string suffix)
         => Finding(report, suffix).Measurement.Value!.ToObject();
 
-    private sealed class Rows(string[] names, params object?[][] rows) : IRuleDataSource
+    private sealed class Rows(string[] names, params object?[][] rows) : IScopedRuleDataSource
     {
         public string[] Names { get; } = names;
         public int Opens { get; private set; }
         public string SnapshotId => "fixture";
-        public bool IsReplayable => false;
+        public bool IsReplayable { get; init; }
         public bool IsComplete => true;
 
         public ValueTask<IDataReader> OpenAsync(QualityTarget target, string? endpointId, CancellationToken cancellationToken)
+            => Open(rows);
+
+        public ValueTask<IDataReader> OpenScopedAsync(QualityTarget target, string? endpointId, BoundRuleScope scope,
+            CancellationToken cancellationToken) => Open(rows.Where(row => scope.Includes(row[Array.IndexOf(Names, scope.Property)])));
+
+        private ValueTask<IDataReader> Open(IEnumerable<object?[]> selected)
         {
             Opens++;
             var table = new DataTable();
             foreach (var name in Names) table.Columns.Add(name, typeof(object));
-            foreach (var row in rows) table.Rows.Add(row);
+            foreach (var row in selected) table.Rows.Add(row);
             return ValueTask.FromResult<IDataReader>(table.CreateDataReader());
         }
     }

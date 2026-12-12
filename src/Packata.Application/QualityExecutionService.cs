@@ -58,7 +58,7 @@ public sealed class QualityExecutionService(IEnumerable<QualityEngine> engines, 
     }
 
     public async Task<QualityRunReport> RunAsync(DataContract contract, QualityFilters filters, string snapshot,
-        CancellationToken cancellationToken = default, DateTimeOffset? startedAt = null, long? startedTimestamp = null)
+        CancellationToken cancellationToken = default, DateTimeOffset? startedAt = null, long? startedTimestamp = null, ScopeSelection? scope = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var timer = clock ?? TimeProvider.System;
@@ -67,7 +67,7 @@ public sealed class QualityExecutionService(IEnumerable<QualityEngine> engines, 
         SelectRules(contract, filters);
         var runner = new QualityRun(engines);
         RuleExecutionContext Context(DataQualityRule rule) => new(start, Data: new ContractDataSource(contract, readers, snapshot));
-        return await runner.ExecuteAsync(contract, filters, Context, cancellationToken, timer, start, timestamp).ConfigureAwait(false);
+        return await runner.ExecuteAsync(contract, filters, Context, cancellationToken, timer, start, timestamp, scope).ConfigureAwait(false);
     }
     public static QualityEngine[] CreateEngines(ISqlRuleConnectionSource? connections) =>
     [
@@ -95,12 +95,14 @@ public sealed class QualityExecutionService(IEnumerable<QualityEngine> engines, 
     private static DataEndpointReadRequest SelectDataRequest(DataContract contract, QualityTarget target)
         => DataPreviewService.SelectRequest(contract, ContractInferenceService.SelectAsset(contract, target.AssetId));
 
-    private sealed class ContractDataSource(DataContract contract, IDataEndpointReaderFactory readers, string snapshot) : IRuleDataSource
+    private sealed class ContractDataSource(DataContract contract, IDataEndpointReaderFactory readers, string snapshot) : IScopedRuleDataSource
     {
         public string SnapshotId => snapshot;
         public bool IsReplayable => true;
         public bool IsComplete => true;
         public ValueTask<System.Data.IDataReader> OpenAsync(QualityTarget target, string? endpointId, CancellationToken cancellationToken)
             => readers.OpenAsync(SelectDataRequest(contract, target), cancellationToken);
+        public ValueTask<System.Data.IDataReader> OpenScopedAsync(QualityTarget target, string? endpointId, BoundRuleScope scope, CancellationToken cancellationToken)
+            => readers.OpenAsync(SelectDataRequest(contract, target) with { Scope = scope }, cancellationToken);
     }
 }

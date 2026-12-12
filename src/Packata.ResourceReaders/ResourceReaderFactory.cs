@@ -75,13 +75,27 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         var format = _formats.Resolve(endpoint);
         var provider = _providers.FirstOrDefault(candidate => candidate.CanHandle(request, format));
         ValidateProjectionRead(request, provider);
-        if (request.TimestampWindow is not null)
-            ValidateTimestampWindow(request, provider);
+        if (request.TimestampWindow is not null) ValidateTimestampWindow(request, provider);
+        if (request.Scope is not null) return await OpenScopedAsync(request, provider, format, cancellationToken).ConfigureAwait(false);
 
         if (request.IndexedRead is { } indexed)
             return await OpenIndexedAsync(request, indexed, provider, format, cancellationToken).ConfigureAwait(false);
 
         return await OpenOrdinaryAsync(request, provider, format, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask<IDataReader> OpenScopedAsync(DataEndpointReadRequest request,
+        IDataEndpointReaderProvider? provider, ResolvedDataFormat format, CancellationToken cancellationToken)
+    {
+        if (request.IndexedRead is not null || request.TimestampWindow is not null)
+            throw new NotSupportedException("An execution scope cannot be combined with indexed or timestamp window reads.");
+        if (provider?.SupportsRuleScope == true)
+            return await OpenOrdinaryAsync(request, provider, format, cancellationToken).ConfigureAwait(false);
+        if (request.Endpoint.Location is not (PathLocation or InlineLocation))
+            throw new NotSupportedException("The selected endpoint does not support execution scopes.");
+
+        var reader = await OpenOrdinaryAsync(request with { Scope = null }, provider, format, cancellationToken).ConfigureAwait(false);
+        return new OwnedDataReader(reader) { Scope = request.Scope, ScopeCancellation = cancellationToken };
     }
 
     private static void ValidateProjectionRead(DataEndpointReadRequest request, IDataEndpointReaderProvider? provider)

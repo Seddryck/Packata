@@ -15,11 +15,11 @@ internal static class QualityMapper
     };
 
     internal static IReadOnlyList<CanonicalRule> Map(IReadOnlyList<DataQualityRule> rules, QualityTarget target,
-        string path, ICollection<MappingDiagnostic> diagnostics)
-        => Array.AsReadOnly(rules.Select((rule, index) => Map(rule, target, $"{path}/{index}", diagnostics)).ToArray());
+        string path, ICollection<MappingDiagnostic> diagnostics, DataSchema? schema = null)
+        => Array.AsReadOnly(rules.Select((rule, index) => Map(rule, target, $"{path}/{index}", diagnostics, schema)).ToArray());
 
     private static CanonicalRule Map(DataQualityRule native, QualityTarget target, string path,
-        ICollection<MappingDiagnostic> diagnostics)
+        ICollection<MappingDiagnostic> diagnostics, DataSchema? schema)
     {
         var findings = new List<MappingDiagnostic>();
         void Warn(string message) => findings.Add(new("ODCS_QUALITY", MappingSeverity.Warning, path, message));
@@ -29,6 +29,8 @@ internal static class QualityMapper
         ReportDefinition(definition, Warn);
         var declared = DeclaredExpectations(native);
         var expectations = MapExpectations(declared, Warn);
+        var scopes = QualityScopeMapper.Map(native, schema,
+            message => findings.Add(new("ODCS_QUALITY_SCOPE", MappingSeverity.Error, path, message)));
         AppendDiagnostics(findings, diagnostics);
         var extensions = new Dictionary<string, object?> { ["declaration"] = native, ["expectations"] = declared };
         if (native.TagEntries is { HasKeyValueTags: true } tags)
@@ -36,7 +38,7 @@ internal static class QualityMapper
         return new CanonicalRule(type, native.Description, native.Query)
         {
             SourceId = native.Id, SourcePath = path, Target = target, Definition = definition,
-            Expectations = expectations, Metadata = MapMetadata(native),
+            Expectations = expectations, Metadata = MapMetadata(native), Scopes = scopes,
             Extensions = ExtensionMetadata.For("odcs", MetadataSnapshot.CopyDictionary(extensions)),
             Diagnostics = Array.AsReadOnly(findings.ToArray())
         };

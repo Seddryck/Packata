@@ -22,7 +22,11 @@ public sealed record RuleDescriptor(string ExecutionId, string? SourceId, string
 {
     public SlaEvaluationBinding? SlaBinding { get; init; }
 }
-public sealed record InputRequirements(QualityInputScope Scope, bool RequiresCompleteInput = true);
+public sealed record InputRequirements(QualityInputScope Scope, bool RequiresCompleteInput = true)
+{
+    public bool RequiresGlobalCoverage { get; init; }
+    public bool AcceptsBoundScope { get; init; }
+}
 public sealed record RuleDiagnostic(string Code, string Message);
 public sealed record CompilationFinding(string ExecutionId, CompilationFindingKind Kind, string Code, string Message);
 public sealed record CompilationResult(IReadOnlyList<IExecutableRule> Plans, IReadOnlyList<CompilationFinding> Diagnostics)
@@ -75,6 +79,9 @@ public sealed record RuleExecutionContext(DateTimeOffset ObservationTime, IRuleD
     IReadOnlyDictionary<string, QualityValue>? Bindings = null, RuleLimits? Limits = null,
     TimeProvider? Clock = null)
 {
+    public IReadOnlyDictionary<string, BoundRuleScope> RuleScopes { get; init; }
+        = System.Collections.ObjectModel.ReadOnlyDictionary<string, BoundRuleScope>.Empty;
+    public BoundRuleScope? BoundScope { get; internal init; }
     public ConstraintEvaluationInput? ConstraintInput { get; init; }
     public RuleLimits Limits { get; init; } = Limits ?? new();
     public TimeProvider Clock { get; init; } = Clock ?? TimeProvider.System;
@@ -95,7 +102,10 @@ public sealed record RuleMeasurement(QualityValue? Value, string? Unit = null, l
 }
 public sealed record RuleResult(RuleDescriptor Descriptor, RuleOutcome Outcome, RuleMeasurement Measurement,
     IReadOnlyList<QualityExpectation> Expectations, DateTimeOffset ObservationTime,
-    DateTimeOffset StartedAt, DateTimeOffset CompletedAt, TimeSpan Duration);
+    DateTimeOffset StartedAt, DateTimeOffset CompletedAt, TimeSpan Duration)
+{
+    public BoundRuleScope? Scope { get; init; }
+}
 
 public sealed record RuleEvaluationReport(IReadOnlyList<RuleResult> Results, IReadOnlyList<CompilationFinding> CompilationFindings)
 {

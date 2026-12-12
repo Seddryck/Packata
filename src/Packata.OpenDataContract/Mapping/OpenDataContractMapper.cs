@@ -152,7 +152,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
                 SpatialExtent = SpatialExtentMapper.Map(schema, options.EnableSpatialRfc0048, diagnostics)
             },
             endpoints.Select(x => new EndpointBinding(x.Id, schema.PhysicalName) { PartitionLayout = partitionLayout }).ToArray(),
-            QualityRules: QualityMapper.Map(schema.Quality, new QualityTarget(schema.Name), $"schema/{schema.Name}/quality", diagnostics),
+            QualityRules: QualityMapper.Map(schema.Quality, new QualityTarget(schema.Name), $"schema/{schema.Name}/quality", diagnostics, new DataSchema(fields)),
             Extensions: MapCustomProperties(schema.CustomProperties, schema.TagEntries));
     }
 

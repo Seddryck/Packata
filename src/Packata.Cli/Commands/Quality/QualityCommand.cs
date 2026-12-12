@@ -49,7 +49,7 @@ internal sealed class QualityCommand : AsyncCommand<QualitySettings>
             var readers = CreateReaders(source, database);
             var engines = QualityExecutionService.CreateEngines(database is null ? null : new SqlConnections(database, settings.SqlReadOnlyCredentials));
             var service = new QualityExecutionService(engines, readers, clock);
-            var report = await service.RunAsync(contract, settings.Filters, source.Source, cancellationToken, start, timestamp).ConfigureAwait(false);
+            var report = await service.RunAsync(contract, settings.Filters, source.Source, cancellationToken, start, timestamp, settings.ScopeSelection()).ConfigureAwait(false);
             WriteReport(report, contract, source, settings, clock, timestamp, cancellationToken);
             return report.ExitCode;
         }
@@ -90,6 +90,7 @@ internal sealed class QualityCommand : AsyncCommand<QualitySettings>
     {
         ContractOperationException operation => operation.Diagnostic.Message,
         QualitySelectionException selection => selection.Message,
+        ScopeSelectionException scope => scope.Message,
         OperationCanceledException => "Quality run cancelled.",
         _ => "Unable to complete the quality run or produce a valid OORS report. Check the contract, bindings and output destination."
     };
@@ -118,7 +119,10 @@ internal sealed class QualityCommand : AsyncCommand<QualitySettings>
                     command.CommandText = "PRAGMA query_only = ON";
                     command.ExecuteNonQuery();
                 }
-                return new(session.Connection, session.RenderIdentifier, sqlite ? SqlReadOnlyCapability.EnforcedByProvider : SqlReadOnlyCapability.ReadOnlyCredentials);
+                return new(session.Connection, session.RenderIdentifier, sqlite ? SqlReadOnlyCapability.EnforcedByProvider : SqlReadOnlyCapability.ReadOnlyCredentials)
+                {
+                    CreateParametrizer = session.CreateParametrizer
+                };
             }
             catch { session.Connection.Dispose(); throw; }
         }

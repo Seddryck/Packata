@@ -15,11 +15,13 @@ public sealed record ConstraintRelationshipPrerequisite(string AssetId, int Rela
 /// <summary>Per-run scan state shared by constraint plans. Create a fresh instance for each execution.</summary>
 public sealed class ConstraintEvaluationInput
 {
-    private readonly ConcurrentDictionary<ConstraintInput, Lazy<Task<ConstraintScan>>> _scans = new();
+    private readonly ConcurrentDictionary<(ConstraintInput Input, BoundRuleScope? Scope), Lazy<Task<ConstraintScan>>> _scans = new();
 
-    internal async ValueTask<ConstraintScan> ScanAsync(ConstraintInput input, RuleLimits limits, CancellationToken token)
+    internal async ValueTask<ConstraintScan> ScanAsync(ConstraintInput input, RuleLimits limits, CancellationToken token,
+        BoundRuleScope? scope = null)
     {
-        var scan = _scans.GetOrAdd(input, key => new(() => ReadAsync(key, limits, token)));
+        var key = (input, scope);
+        var scan = _scans.GetOrAdd(key, binding => new(() => ReadAsync(binding.Input, limits, binding.Scope, token)));
         try
         {
             return await scan.Value.WaitAsync(token).ConfigureAwait(false);
@@ -27,18 +29,18 @@ public sealed class ConstraintEvaluationInput
         catch (OperationCanceledException)
         {
             // The shared scan was interrupted. Never reuse a partial snapshot.
-            if (scan.Value.IsCanceled) _scans.TryRemove(new(input, scan));
+            if (scan.Value.IsCanceled) _scans.TryRemove(new(key, scan));
             token.ThrowIfCancellationRequested();
             throw new IncompleteRuleInputException("TIME_BUDGET");
         }
     }
 
-    private static async Task<ConstraintScan> ReadAsync(ConstraintInput input, RuleLimits limits, CancellationToken token)
+    private static async Task<ConstraintScan> ReadAsync(ConstraintInput input, RuleLimits limits, BoundRuleScope? scope, CancellationToken token)
     {
         if (input.ReadError) throw new IOException("The input could not be inspected.");
         if (input.DiagnosticCode is { } diagnostic) throw new IncompleteRuleInputException(diagnostic);
         if (input.Data is null) throw new IncompleteRuleInputException("RAW_INPUT_UNAVAILABLE");
-        using var reader = await OpenAsync(input, token).ConfigureAwait(false);
+        using var reader = await OpenAsync(input, scope, token).ConfigureAwait(false);
         var fields = input.Asset.Schema!.Fields.Where(field => input.Columns.ContainsKey(field.Name)).ToArray();
         var parsers = fields.Select(field => new ConstraintValueParser(input.Asset.Schema!, field)).ToArray();
         var rows = new List<ConstraintCell[]>();
@@ -59,10 +61,21 @@ public sealed class ConstraintEvaluationInput
         return new(fields, rows, input.Data.IsComplete ? null : "RAW_INPUT_INCOMPLETE");
     }
 
-    private static async ValueTask<System.Data.IDataReader> OpenAsync(ConstraintInput input, CancellationToken token)
+    private static async ValueTask<System.Data.IDataReader> OpenAsync(ConstraintInput input, BoundRuleScope? scope, CancellationToken token)
     {
-        try { return await input.Data!.OpenAsync(new(input.Asset.Id), input.EndpointId, token).ConfigureAwait(false); }
-        catch (NotSupportedException) { throw new IncompleteRuleInputException("RAW_INPUT_UNSUPPORTED"); }
+        var target = new QualityTarget(input.Asset.Id);
+        try
+        {
+            if (scope is null)
+                return await input.Data!.OpenAsync(target, input.EndpointId, token).ConfigureAwait(false);
+            if (input.Data is IScopedRuleDataSource scoped)
+                return await scoped.OpenScopedAsync(target, input.EndpointId, scope, token).ConfigureAwait(false);
+            throw new NotSupportedException();
+        }
+        catch (NotSupportedException)
+        {
+            throw new IncompleteRuleInputException(scope is null ? "RAW_INPUT_UNSUPPORTED" : "SCOPE_READER_UNSUPPORTED");
+        }
     }
 
     private static async ValueTask<bool> NextAsync(System.Data.IDataReader reader, CancellationToken token)

@@ -42,7 +42,7 @@ public sealed class MeasuredExecutableRule(RuleDescriptor descriptor, InputRequi
             outcome = RuleOutcome.Error;
         }
         return new(Descriptor, outcome, measured, assertion.Expectations, context.ObservationTime,
-            start, context.Clock.GetUtcNow(), watch.Elapsed);
+            start, context.Clock.GetUtcNow(), watch.Elapsed) { Scope = context.BoundScope };
     }
     private async ValueTask<(RuleMeasurement Measurement, RuleOutcome Outcome)> EvaluateAsync(RuleExecutionContext context, CancellationToken token)
     {
@@ -74,8 +74,12 @@ public static class RuleRunner
         var dataConsumed = false;
         var plans = inputs.SelectMany(c => c.Plans).OrderBy(p => p.Descriptor.ExecutionId, StringComparer.Ordinal).ToArray();
         var duplicates = plans.GroupBy(p => p.Descriptor.ExecutionId, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
-        foreach (var plan in plans)
+        var contexts = plans.Select(plan => context.RuleScopes.TryGetValue(plan.Descriptor.ExecutionId, out var scope)
+            ? scope.Apply(context, plan) : context).ToArray();
+        for (var index = 0; index < plans.Length; index++)
         {
+            var plan = plans[index];
+            var scoped = contexts[index];
             cancellationToken.ThrowIfCancellationRequested();
             if (duplicates.Contains(plan.Descriptor.ExecutionId))
             {
@@ -91,7 +95,8 @@ public static class RuleRunner
                     [], context.ObservationTime, now, now, TimeSpan.Zero));
                 continue;
             }
-            results.Add(await plan.ExecuteAsync(context, cancellationToken).ConfigureAwait(false));
+            var result = await plan.ExecuteAsync(scoped, cancellationToken).ConfigureAwait(false);
+            results.Add(result with { Scope = scoped.BoundScope });
             dataConsumed |= consumesData;
         }
         return new(Array.AsReadOnly(results.ToArray()), Array.AsReadOnly(findings

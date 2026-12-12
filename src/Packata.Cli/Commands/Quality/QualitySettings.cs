@@ -55,12 +55,35 @@ internal sealed class QualitySettings : QualityFilterSettings
     [CommandOption("--sql-read-only-credentials")]
     [Description("Assert that database credentials enforce read-only SQL access. SQLite is enforced automatically.")]
     public bool SqlReadOnlyCredentials { get; init; }
+    [CommandOption("--scope <NAME>")]
+    [Description("Select a named scope declared on each selected rule.")]
+    public string? Scope { get; init; }
+    [CommandOption("--scope-param <NAME=VALUE>")]
+    [Description("Bind a scope parameter; repeatable.")]
+    public string[] ScopeParameters { get; init; } = [];
+
+    internal ScopeSelection? ScopeSelection()
+    {
+        if (Scope is null && ScopeParameters.Length == 0) return null;
+        if (string.IsNullOrWhiteSpace(Scope)) throw new ScopeSelectionException("--scope-param requires a non-empty --scope name.");
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var parameter in ScopeParameters)
+        {
+            var separator = parameter.IndexOf('=');
+            if (separator <= 0 || string.IsNullOrWhiteSpace(parameter[..separator])
+                || !parameters.TryAdd(parameter[..separator], parameter[(separator + 1)..]))
+                throw new ScopeSelectionException("Supply each --scope-param once using name=value.");
+        }
+        return new(Scope, parameters);
+    }
 
     public override ValidationResult Validate()
     {
         var result = base.Validate();
         if (!result.Successful) return result;
         if (OutputFormat is not ("json" or "yaml")) return ValidationResult.Error("--output-format must be json or yaml (OORS).");
+        try { ScopeSelection(); }
+        catch (ScopeSelectionException error) { return ValidationResult.Error(error.Message); }
         return OptionValidation.Output(Output);
     }
 }
