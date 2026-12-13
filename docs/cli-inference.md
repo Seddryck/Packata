@@ -12,6 +12,8 @@ permalink: /cli-inference/
 ## schema infer / infer
 
 ```text
+packata schema infer [SOURCE] [OPTIONS]
+packata infer [SOURCE] [OPTIONS]
 packata schema infer <SOURCE> --asset <ID> [OPTIONS]
 packata infer <SOURCE> --asset <ID> [OPTIONS]
 packata schema infer <SOURCE> --input-format json-schema [--asset <ID>] [--output <PATH> --output-format <FORMAT>]

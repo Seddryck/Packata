@@ -19,7 +19,7 @@ internal sealed class InferSettings : StagingCommandSettings
     public string? FileFormat { get; init; }
 
     [CommandOption("--table <NAME>")]
-    [Description("Infer directly from a database table or view using --connection-env VARIABLE.")]
+    [Description("Infer directly from a database table or view. Requires a connection environment variable.")]
     public string? Table { get; init; }
 
     [CommandOption("--catalog <NAME>")]
@@ -74,7 +74,7 @@ internal sealed class InferSettings : StagingCommandSettings
     public bool NoDialectInference { get; init; }
 
     [CommandOption("--sheet-name <NAME>")]
-    [Description("Excel worksheet name; mutually exclusive with --sheet-number.")]
+    [Description("Excel worksheet name. Select the worksheet by name or number.")]
     public string? SheetName { get; init; }
 
     [CommandOption("--sheet-number <NUMBER>")]
@@ -127,28 +127,44 @@ internal sealed class InferSettings : StagingCommandSettings
 
     private ValidationResult ValidateMode()
     {
-        var count = (Source is null ? 0 : 1) + (File is null ? 0 : 1) + (Table is null ? 0 : 1);
+        var count = new[] { Source, File, Table }.Count(input => input is not null);
         if (count != 1)
             return ValidationResult.Error("Choose exactly one input: SOURCE, --file, or --table with --connection-env VARIABLE.");
         if (IsDirect && InputFormat != "auto")
             return ValidationResult.Error("--input-format applies only to descriptor or JSON Schema input.");
-        if (FileFormat is not null && (File is null || FileFormat is not ("csv" or "tsv" or "psv" or "xls" or "xlsx" or "parquet" or "pqt")))
+        if (FileFormat is not null && (File is null || !IsSupportedFileFormat(FileFormat)))
             return ValidationResult.Error("--file-format requires --file and a supported file format.");
-        if (File is not null && (string.IsNullOrWhiteSpace(File) || ConnectionEnvironment.Length > 0
-            || AccessTokenFileEnvironment.Length > 0 || Connectors.Length > 0))
-            return ValidationResult.Error("--file requires a nonempty path or URL and cannot be combined with database options.");
         if (Table is null && (Catalog is not null || Schema is not null))
             return ValidationResult.Error("--catalog and --schema require --table.");
-        if (Table is not null)
-        {
-            if (ConnectionEnvironment.Length != 1 || !System.Text.RegularExpressions.Regex.IsMatch(ConnectionEnvironment[0], @"\A[A-Za-z_][A-Za-z0-9_]*\z"))
-                return ValidationResult.Error("--table requires one --connection-env VARIABLE containing the name of an environment variable.");
-            if (string.IsNullOrWhiteSpace(Table) || (Catalog is not null && string.IsNullOrWhiteSpace(Catalog))
-                || (Schema is not null && string.IsNullOrWhiteSpace(Schema)))
-                return ValidationResult.Error("Supply a nonempty database object and nonempty qualifiers.");
-            if (Table.Contains('.') && (Catalog is not null || Schema is not null))
-                return ValidationResult.Error("Use an unqualified --table with --catalog or --schema.");
-        }
+        if (File is not null) return ValidateDirectFile();
+        return Table is null ? ValidationResult.Success() : ValidateDirectTable(Table);
+    }
+
+    private ValidationResult ValidateDirectFile()
+    {
+        if (string.IsNullOrWhiteSpace(File) || ConnectionEnvironment.Length > 0
+            || AccessTokenFileEnvironment.Length > 0 || Connectors.Length > 0)
+            return ValidationResult.Error("--file requires a nonempty path or URL and cannot be combined with database options.");
         return ValidationResult.Success();
     }
+
+    private ValidationResult ValidateDirectTable(string table)
+    {
+        if (ConnectionEnvironment.Length != 1 || !IsEnvironmentVariableName(ConnectionEnvironment[0]))
+            return ValidationResult.Error("--table requires one --connection-env VARIABLE containing the name of an environment variable.");
+        if (string.IsNullOrWhiteSpace(table) || IsBlankQualifier(Catalog) || IsBlankQualifier(Schema))
+            return ValidationResult.Error("Supply a nonempty database object and nonempty qualifiers.");
+        if (table.Contains('.') && (Catalog is not null || Schema is not null))
+            return ValidationResult.Error("Use an unqualified --table with --catalog or --schema.");
+        return ValidationResult.Success();
+    }
+
+    private static bool IsSupportedFileFormat(string format) =>
+        format is "csv" or "tsv" or "psv" or "xls" or "xlsx" or "parquet" or "pqt";
+
+    private static bool IsBlankQualifier(string? value) => value is not null && string.IsNullOrWhiteSpace(value);
+
+    private static bool IsEnvironmentVariableName(string name) =>
+        name.Length > 0 && (char.IsAsciiLetter(name[0]) || name[0] == '_')
+        && name.All(character => char.IsAsciiLetterOrDigit(character) || character == '_');
 }

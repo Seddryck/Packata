@@ -42,15 +42,18 @@ internal static class InferenceService
         DataEndpoint endpoint, InferSettings settings, IReadOnlyDictionary<string, DatabaseRuntimeOptions> tokenOverrides,
         CancellationToken cancellationToken) =>
         InferDatabaseAsync(document.Contract, asset, endpoint, Path.GetDirectoryName(document.SourcePath) ?? "",
-            settings.Connectors, settings.ConnectionEnvironment, tokenOverrides, cancellationToken);
+            settings, tokenOverrides, cancellationToken);
 
     internal static async Task<InferenceSelection> InferDatabaseAsync(DataContract contract, DataAsset asset,
-        DataEndpoint endpoint, string rootPath, string[] connectors, string[] connectionEnvironment,
-        IReadOnlyDictionary<string, DatabaseRuntimeOptions> tokenOverrides, CancellationToken cancellationToken,
-        bool direct = false)
+        DataEndpoint endpoint, string rootPath, InferSettings settings,
+        IReadOnlyDictionary<string, DatabaseRuntimeOptions> tokenOverrides, CancellationToken cancellationToken)
     {
+        var direct = settings.Table is not null;
+        var connectionEnvironment = direct
+            ? [$"{endpoint.Id}={settings.ConnectionEnvironment.Single()}"]
+            : settings.ConnectionEnvironment;
         using var database = new CliDatabase(new CliConfiguration(), rootPath,
-            contract.Endpoints, connectors, connectionEnvironment, tokenOverrides: tokenOverrides);
+            contract.Endpoints, settings.Connectors, connectionEnvironment, tokenOverrides: tokenOverrides);
         try
         {
             var connection = await database.ResolveAsync(endpoint, cancellationToken).ConfigureAwait(false);

@@ -1,5 +1,7 @@
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Packata.Application.Validation;
+using Packata.Core.Contracts;
 
 namespace Packata.Cli.Testing;
 
@@ -34,7 +36,8 @@ public sealed class DirectInferenceTests
         File.Copy(Path.Combine(TestContext.CurrentContext.TestDirectory, "Resources", fixture), Path.Combine(workspace.Path, "input"));
         var result = await workspace.RunInWorkspace(["infer", "--file", "input", "--file-format", format, .. options]);
         Assert.That(result.ExitCode, Is.Zero, result.Output + result.Error);
-        Assert.That(result.Output, Does.Contain("File format: " + format));
+        var plainOutput = Regex.Replace(result.Output, @"\x1b\[[0-9;]*m", "", RegexOptions.None, TimeSpan.FromSeconds(1));
+        Assert.That(plainOutput, Does.Contain("File format: " + format));
         Assert.That(Directory.GetFiles(workspace.Path).Select(Path.GetFileName), Is.EqualTo(new[] { "input" }));
 
         foreach (var (standard, target) in new[] { ("odcs", "contract.yaml"), ("datapackage", "datapackage.json") })
@@ -67,12 +70,31 @@ public sealed class DirectInferenceTests
     [TestCase("schema", "infer", "--file", "rows.csv", "--input-format", "json-schema")]
     [TestCase("schema", "infer", "--file", "rows.csv", "--write")]
     [TestCase("schema", "infer", "--table", "customers", "--connection-env", "DB_URL", "--output", "contract.yaml")]
+    [TestCase("schema", "infer", "--table", "customers", "--connection-env", "source=DB_URL")]
+    [TestCase("schema", "infer", "--table", "customers", "--connection-env", "9DB_URL")]
     public async Task Rejects_conflicting_or_incomplete_direct_options(params string[] args)
     {
         using var workspace = new CliWorkspace();
         var result = await workspace.RunInWorkspace(args);
         Assert.That(result.ExitCode, Is.EqualTo(2), result.Output + result.Error);
         Assert.That(Directory.GetFiles(workspace.Path), Is.Empty);
+    }
+
+    [TestCase("?option=value")]
+    [TestCase("#fragment")]
+    public void Database_binding_omits_runtime_url_suffix(string suffix)
+    {
+        using var workspace = new CliWorkspace();
+        const string url = "postgresql://localhost/warehouse";
+        var asset = new DataAsset("dataset", "dataset", "customers", null, AssetKind.Table, null, []);
+        var endpoint = new DataEndpoint("source", null, EndpointKind.Database, null,
+            new ConnectionLocation("postgresql", ConnectionUrl: url + suffix));
+        var warnings = new List<string>();
+
+        var binding = DirectInferenceBinding.ForDatabase(asset, endpoint, Path.Combine(workspace.Path, "contract.yaml"), warnings);
+
+        Assert.That(binding.Connection?.ConnectionUrl, Is.EqualTo(url));
+        Assert.That(warnings, Has.Count.EqualTo(1));
     }
 
     [Test]

@@ -35,9 +35,9 @@ internal sealed record DirectInferenceBinding(
         ICollection<string> warnings)
     {
         var location = (ConnectionLocation)endpoint.Location;
-        var source = new Uri(location.ConnectionUrl!);
+        var source = new Uri(location.ConnectionUrl ?? throw new InvalidOperationException("Database inference returned no connection URL."));
         // The inference provider has removed user information. Preserve DubUrl path syntax when dropping options.
-        var url = source.OriginalString.Split('?', '#')[0];
+        var url = source.OriginalString.Split(['?', '#'], 2)[0];
         if (source.Scheme is ("sqlite" or "sq" or "duckdb" or "duck") && source.Host is ("." or "localhost"))
         {
             var file = System.IO.Path.GetFullPath(Uri.UnescapeDataString(source.AbsolutePath.TrimStart('/')));
@@ -47,7 +47,7 @@ internal sealed record DirectInferenceBinding(
                 ? $"{source.Scheme}:////{new Uri(file).AbsolutePath.TrimStart('/')}"
                 : $"{source.Scheme}://./{relative.OriginalString}";
         }
-        if (source.Query.Length > 0)
+        if (source.Query.Length > 0 || source.Fragment.Length > 0)
             warnings.Add("The generated database binding omits URL credentials and provider options. Use --connection-env to supply runtime settings.");
         return new(Connection: location with { ConnectionUrl = url },
             DatabaseObject: asset.PhysicalName, DatabaseObjectKind: asset.Kind);

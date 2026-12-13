@@ -25,7 +25,7 @@ internal static class DirectInferenceCommand
             {
                 var tokenOverrides = CliDatabase.ResolveTokenOverrides(contract.Endpoints, settings.AccessTokenFileEnvironment);
                 inference = await InferenceService.InferDatabaseAsync(contract, asset, endpoint, Directory.GetCurrentDirectory(),
-                    settings.Connectors, [$"source={settings.ConnectionEnvironment.Single()}"], tokenOverrides, token, direct: true).ConfigureAwait(false);
+                    settings, tokenOverrides, token).ConfigureAwait(false);
                 inference = inference with { Asset = inference.Asset with { Id = id, Name = id } };
             }
             catch (Exception error) when (error is not OperationCanceledException)
@@ -33,15 +33,7 @@ internal static class DirectInferenceCommand
                 return CliOutput.Error(error);
             }
 
-            // Provider diagnostic prose may include connection details. Keep its severity and code.
-            var result = inference.Result with
-            {
-                Diagnostics = inference.Result.Diagnostics.Select(item => item with
-                {
-                    Message = "Database metadata discovery reported a diagnostic. Check permissions and connector support."
-                }).ToArray()
-            };
-            InferencePresenter.Write([], result, inference.Asset, inference.Endpoint, "connection from --connection-env");
+            WriteDatabasePreview(inference);
         }
         else
         {
@@ -51,11 +43,28 @@ internal static class DirectInferenceCommand
         }
 
         if (!inference.Result.IsSuccessful) return 1;
-        if (settings.Output is null) return 0;
+        return settings.Output is null ? 0 : WriteDescriptor(inference, source, settings.Output, settings.OutputFormat, token);
+    }
 
-        var target = Path.GetFullPath(settings.Output);
+    private static void WriteDatabasePreview(InferenceSelection inference)
+    {
+        // Provider diagnostic prose may include connection details. Keep its severity and code.
+        var result = inference.Result with
+        {
+            Diagnostics = inference.Result.Diagnostics.Select(item => item with
+            {
+                Message = "Database metadata discovery reported a diagnostic. Check permissions and connector support."
+            }).ToArray()
+        };
+        InferencePresenter.Write([], result, inference.Asset, inference.Endpoint, "connection from --connection-env");
+    }
+
+    private static int WriteDescriptor(InferenceSelection inference, Uri? source, string output,
+        string? outputFormat, CancellationToken token)
+    {
+        var target = Path.GetFullPath(output);
         var warnings = new List<string>();
-        var format = settings.OutputFormat!;
+        var format = outputFormat ?? throw new InvalidOperationException("Output format is required.");
         var binding = source is null
             ? DirectInferenceBinding.ForDatabase(inference.Asset, inference.Endpoint, target, warnings)
             : DirectInferenceBinding.ForFile(source, inference.Endpoint, target, format, warnings);

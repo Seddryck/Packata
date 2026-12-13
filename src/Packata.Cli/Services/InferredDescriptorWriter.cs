@@ -6,6 +6,8 @@ namespace Packata.Cli;
 
 internal static class InferredDescriptorWriter
 {
+    private const string FormatKey = "format";
+
     internal static (string Content, IReadOnlyList<string> Warnings) Create(DataAsset asset, string format,
         DirectInferenceBinding? binding = null)
     {
@@ -52,7 +54,14 @@ internal static class InferredDescriptorWriter
             ["status"] = "draft",
             ["schema"] = new[] { dataset }
         };
-        if (binding?.Connection is { } connection)
+        if (binding is not null && OdcsServer(binding, dataset) is { } server)
+            document["servers"] = new[] { server };
+        return new SerializerBuilder().WithQuotingNecessaryStrings().DisableAliases().Build().Serialize(document);
+    }
+
+    private static Dictionary<string, object?>? OdcsServer(DirectInferenceBinding binding, Dictionary<string, object?> dataset)
+    {
+        if (binding.Connection is { } connection)
         {
             dataset["physicalName"] = binding.DatabaseObject;
             dataset["physicalType"] = binding.DatabaseObjectKind == AssetKind.View ? "view" : "table";
@@ -63,14 +72,14 @@ internal static class InferredDescriptorWriter
             if (connection.Database is not null) server["database"] = connection.Database;
             if (connection.Host is not null) server["host"] = connection.Host;
             if (connection.Namespace is not null) server["schema"] = connection.Namespace;
-            document["servers"] = new[] { server };
+            return server;
         }
-        else if (binding is { Path: not null, Format: { } format })
+        if (binding is { Path: not null, Format: { } format })
         {
             dataset["physicalType"] = "file";
             var server = new Dictionary<string, object?>
             {
-                ["server"] = "source", ["type"] = "local", ["path"] = binding.Path, ["format"] = format.Name
+                ["server"] = "source", ["type"] = "local", ["path"] = binding.Path, [FormatKey] = format.Name
             };
             var dialect = FileDialect(format, odcs: true);
             if (dialect.Count > 0)
@@ -80,9 +89,9 @@ internal static class InferredDescriptorWriter
                     vendor = "packata", property = item.Key, value = item.Value
                 }).ToArray();
             }
-            document["servers"] = new[] { server };
+            return server;
         }
-        return new SerializerBuilder().WithQuotingNecessaryStrings().DisableAliases().Build().Serialize(document);
+        return null;
     }
 
     private static Dictionary<string, object?> OdcsField(DataField field, string path, ICollection<string> warnings, bool direct)
@@ -114,15 +123,8 @@ internal static class InferredDescriptorWriter
         ICollection<string> warnings, bool direct)
     {
         var options = new Dictionary<string, object?>();
-        if (field.Format is not null)
-        {
-            options["format"] = direct && type == "number" ? field.Format switch
-            {
-                "fp32" => "f32",
-                "fp64" => "f64",
-                _ => field.Format
-            } : field.Format;
-        }
+        var format = OdcsFormat(field.Format, type, direct);
+        if (format is not null) options[FormatKey] = format;
         foreach (var constraint in field.Constraints)
         {
             var value = ConstraintValue(constraint);
@@ -144,6 +146,14 @@ internal static class InferredDescriptorWriter
         }
         if (options.Count > 0) result["logicalTypeOptions"] = options;
     }
+
+    private static string? OdcsFormat(string? format, string? type, bool direct) =>
+        (format, type, direct) switch
+        {
+            ("fp32", "number", true) => "f32",
+            ("fp64", "number", true) => "f64",
+            _ => format
+        };
 
     private static bool TryOdcsEnum(JsonElement value, string? type, out List<Dictionary<string, object?>> entries)
     {
@@ -214,7 +224,15 @@ internal static class InferredDescriptorWriter
             ["data"] = Array.Empty<object>(),
             ["schema"] = tableSchema
         };
-        if (binding?.Connection is { } connection)
+        if (binding is not null) SetDataPackageBinding(resource, binding);
+        if (asset.Description is not null) resource["description"] = asset.Description;
+        return JsonSerializer.Serialize(new { name = asset.Id, resources = new[] { resource } },
+            new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static void SetDataPackageBinding(Dictionary<string, object?> resource, DirectInferenceBinding binding)
+    {
+        if (binding.Connection is { } connection)
         {
             resource["connection"] = connection.ConnectionUrl;
             resource["dialect"] = new { type = "database", table = binding.DatabaseObject };
@@ -223,14 +241,11 @@ internal static class InferredDescriptorWriter
         {
             resource.Remove("data");
             resource["path"] = binding.Path;
-            resource["format"] = format.Name;
+            resource[FormatKey] = format.Name;
             if (format.Compression is not null) resource["compression"] = format.Compression;
             var dialect = FileDialect(format, odcs: false);
             if (dialect.Count > 0) resource["dialect"] = dialect;
         }
-        if (asset.Description is not null) resource["description"] = asset.Description;
-        return JsonSerializer.Serialize(new { name = asset.Id, resources = new[] { resource } },
-            new JsonSerializerOptions { WriteIndented = true });
     }
 
     private static Dictionary<string, object?> DataPackageField(DataField field, bool allRequired, ICollection<string> warnings, bool direct)
@@ -238,14 +253,22 @@ internal static class InferredDescriptorWriter
         var type = field.LogicalType switch { "timestamp" => "datetime", null => "any", _ => field.LogicalType };
         var result = FieldMetadata(field, "type", type);
         if (field.Unit is not null) Warn(warnings, field.Name, "Data Package cannot represent the declared unit as field metadata.");
-        if (field.Format is not null && (direct ? field.Format == "uuid" && type == "string" : type is not ("date" or "datetime" or "time")))
-            result["format"] = field.Format;
+        if (CanWriteDataPackageFormat(field.Format, type, direct)) result[FormatKey] = field.Format;
         if (field.Required && !allRequired)
             Warn(warnings, field.Name, "Data Package field matching cannot preserve individual presence requirements in a mixed schema.");
         var constraints = DataPackageConstraints(field, warnings);
         if (constraints.Count > 0) result["constraints"] = constraints;
         return result;
     }
+
+    private static bool CanWriteDataPackageFormat(string? format, string type, bool direct) =>
+        (format, type, direct) switch
+        {
+            (null, _, _) => false,
+            ("uuid", "string", true) => true,
+            (_, "date" or "datetime" or "time", _) => false,
+            _ => !direct
+        };
 
     private static Dictionary<string, object?> DataPackageConstraints(DataField field, ICollection<string> warnings)
     {
@@ -282,10 +305,13 @@ internal static class InferredDescriptorWriter
     private static Dictionary<string, object?> FileDialect(DataFormat format, bool odcs)
     {
         var spreadsheet = format.Name is "xls" or "xlsx";
-        var names = spreadsheet ? new[] { "header", "headerRows", "sheetName", "sheetNumber" }
-            : odcs ? ["header", "headerRows", "delimiter", "quoteChar", "lineTerminator", "commentRows"]
-            : ["header", "headerRows", "delimiter", "quoteChar", "lineTerminator", "doubleQuote", "escapeChar",
-                "nullSequence", "skipInitialSpace", "commentRows", "commentChar"];
+        string[] names = (spreadsheet, odcs) switch
+        {
+            (true, _) => ["header", "headerRows", "sheetName", "sheetNumber"],
+            (false, true) => ["header", "headerRows", "delimiter", "quoteChar", "lineTerminator", "commentRows"],
+            _ => ["header", "headerRows", "delimiter", "quoteChar", "lineTerminator", "doubleQuote", "escapeChar",
+                "nullSequence", "skipInitialSpace", "commentRows", "commentChar"]
+        };
         var dialect = format.Options.Where(item => item.Value is not null && names.Contains(item.Key))
             .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
         if (!odcs && format.Name is "csv" or "tsv" or "psv" or "xls" or "xlsx")
