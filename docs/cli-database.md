@@ -177,7 +177,7 @@ packata config unset connectors.store
 | --- | --- | --- |
 | `connectors.offline` | `false` | Disable connector downloads, including explicit installation; available connectors and database networking still work. |
 | `connectors.store` | DubUrl's OS-appropriate per-user store | Directory for verified installed connector packs. |
-| `connectors.catalog` | Bundled DubUrl 0.46.0 distribution catalog | Optional local curated distribution catalog override, validated by DubUrl. |
+| `connectors.catalog` | Bundled DubUrl Providers 0.78.0 distribution catalog | Optional local curated distribution catalog override, validated by DubUrl. |
 | `connectors.preferred.<scheme>` | No preference | Resolve a scheme with multiple candidate technologies to a canonical connector ID. |
 
 User settings are written atomically to `Packata/config.json` under the operating system's
@@ -191,11 +191,11 @@ commands report effective origins and masked user values in text or JSON. Unsett
 removes the override without deleting installed packs.
 
 The CLI bundles the schema-v2 `connector-catalog.json` published with
-[DubUrl v0.46.0](https://github.com/Seddryck/DubUrl/releases/tag/v0.46.0). It pins archive URLs,
+[DubUrl Providers v0.78.0](https://github.com/Seddryck/DubUrl.Providers/releases/tag/connectors-v0.78.0). It pins archive URLs,
 SHA-256 hashes and compatibility metadata, so first-use downloads need no catalog setup.
 
 The catalog itself is not fetched or silently upgraded at runtime. The original release
-download has SHA-256 `CB7F078BEA5299D077120FC718079977683A4768EE3A5D3E6E91495E9C8BF719`.
+download has SHA-256 `995E2CFD65A9DF200B288E61BF06542B5F968C8E35E57CEEFEA855E739D58B39`.
 Future catalog updates must review package versions and archive pins together. Hosts can
 still choose another validated local distribution catalog explicitly.
 

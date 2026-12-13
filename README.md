@@ -277,7 +277,7 @@ Manage connectors with `packata connector list`, `packata connector show <id>`, 
 `packata config list` shows effective settings and their origins. The original `packata infer` spelling
 remains a compatibility alias. See [database CLI commands and configuration](docs/cli-database.md) for all actions,
 settings, connector preferences, and runtime connection environment overrides.
-The bundled DubUrl 0.46.0 distribution catalog pins archive URLs and hashes, so first-use connector
+The bundled DubUrl Providers 0.78.0 distribution catalog pins archive URLs and hashes, so first-use connector
 downloads require no catalog configuration.
 
 Update an existing installation with `dotnet tool update --global Packata-cli`.

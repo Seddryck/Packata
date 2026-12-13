@@ -42,8 +42,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Pinned from https://github.com/Seddryck/DubUrl/releases/tag/v0.46.0. -->
-    <EmbeddedResource Include="Resources/connector-catalog-0.46.0.json" LogicalName="Packata.Cli.ConnectorCatalog" />
+    <!-- Pinned from https://github.com/Seddryck/DubUrl.Providers/releases/tag/connectors-v0.78.0. -->
+    <EmbeddedResource Include="Resources/connector-catalog-0.78.0.json" LogicalName="Packata.Cli.ConnectorCatalog" />
     <InternalsVisibleTo Include="Packata.Cli.Testing" />
   </ItemGroup>
 
