@@ -85,7 +85,7 @@ internal sealed class InferSettings : StagingCommandSettings
     {
         var source = base.Validate();
         if (!source.Successful) return source;
-        var mode = ValidateMode();
+        var mode = ValidateInputSelection();
         if (!mode.Successful) return mode;
         if (Write && Output is not null)
             return ValidationResult.Error("--output and --write cannot be combined.");
@@ -125,28 +125,36 @@ internal sealed class InferSettings : StagingCommandSettings
         return OptionValidation.Output(Output);
     }
 
-    private ValidationResult ValidateMode()
+    private ValidationResult ValidateInputSelection()
     {
         var count = new[] { Source, File, Table }.Count(input => input is not null);
         if (count != 1)
             return ValidationResult.Error("Choose exactly one input: SOURCE, --file, or --table with --connection-env VARIABLE.");
         if (IsDirect && InputFormat != "auto")
             return ValidationResult.Error("--input-format applies only to descriptor or JSON Schema input.");
-        if (FileFormat is not null && (File is null || !IsSupportedFileFormat(FileFormat)))
-            return ValidationResult.Error("--file-format requires --file and a supported file format.");
-        if (Table is null && (Catalog is not null || Schema is not null))
-            return ValidationResult.Error("--catalog and --schema require --table.");
-        if (File is not null) return ValidateDirectFile();
-        return Table is null ? ValidationResult.Success() : ValidateDirectTable(Table);
+        return File is { } file ? ValidateDirectFile(file) : ValidateWithoutFile();
     }
 
-    private ValidationResult ValidateDirectFile()
+    private ValidationResult ValidateWithoutFile()
     {
-        if (string.IsNullOrWhiteSpace(File) || ConnectionEnvironment.Length > 0
+        if (FileFormat is not null)
+            return ValidationResult.Error("--file-format requires --file and a supported file format.");
+        return Table is { } table ? ValidateDirectTable(table) : ValidateNoTableQualifiers();
+    }
+
+    private ValidationResult ValidateDirectFile(string file)
+    {
+        if (FileFormat is { } format && !IsSupportedFileFormat(format))
+            return ValidationResult.Error("--file-format requires --file and a supported file format.");
+        if (string.IsNullOrWhiteSpace(file) || ConnectionEnvironment.Length > 0
             || AccessTokenFileEnvironment.Length > 0 || Connectors.Length > 0)
             return ValidationResult.Error("--file requires a nonempty path or URL and cannot be combined with database options.");
-        return ValidationResult.Success();
+        return ValidateNoTableQualifiers();
     }
+
+    private ValidationResult ValidateNoTableQualifiers() => Catalog is null && Schema is null
+        ? ValidationResult.Success()
+        : ValidationResult.Error("--catalog and --schema require --table.");
 
     private ValidationResult ValidateDirectTable(string table)
     {

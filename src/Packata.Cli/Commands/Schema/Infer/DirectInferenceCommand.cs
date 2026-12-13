@@ -8,40 +8,56 @@ namespace Packata.Cli;
 
 internal static class DirectInferenceCommand
 {
-    public static async Task<int> RunAsync(InferSettings settings, IReadOnlyList<string> arguments, CancellationToken token)
+    public static Task<int> RunAsync(InferSettings settings, IReadOnlyList<string> arguments, CancellationToken token) =>
+        settings.File is { } file
+            ? RunFileAsync(ResolveFile(file), settings, arguments, token)
+            : RunDatabaseAsync(settings, token);
+
+    private static async Task<int> RunFileAsync(Uri source, InferSettings settings, IReadOnlyList<string> arguments,
+        CancellationToken token)
     {
-        var id = settings.Asset ?? "dataset";
-        var source = settings.File is null ? null : ResolveFile(settings.File);
-        var endpoint = source is null
-            ? new DataEndpoint("source", null, EndpointKind.Database, null, new ConnectionLocation("database", Namespace: settings.Schema, Catalog: settings.Catalog))
-            : new DataEndpoint("source", null, EndpointKind.File, null, new PathLocation([source.AbsoluteUri]), new DataFormat(settings.FileFormat));
-        var asset = new DataAsset(id, id, settings.Table, null, source is null ? AssetKind.Table : AssetKind.File, null,
-            [new EndpointBinding(endpoint.Id)]);
-        var contract = new DataContract(new ContractIdentity(id, id), new ContractMetadata(), [asset], [endpoint], new ContractGovernance());
+        var endpoint = new DataEndpoint("source", null, EndpointKind.File, null,
+            new PathLocation([source.AbsoluteUri]), new DataFormat(settings.FileFormat));
+        var (contract, asset) = CreateInput(settings.Asset, endpoint, AssetKind.File, null);
+        var inference = await InferenceService.InferFileAsync(InferenceService.DirectFileInput(contract), asset,
+            endpoint, settings, arguments, token).ConfigureAwait(false);
+        InferencePresenter.Write([], inference.Result, inference.Asset, inference.Endpoint);
+        return Complete(inference, source, settings, token);
+    }
+
+    private static async Task<int> RunDatabaseAsync(InferSettings settings, CancellationToken token)
+    {
+        var endpoint = new DataEndpoint("source", null, EndpointKind.Database, null,
+            new ConnectionLocation("database", Namespace: settings.Schema, Catalog: settings.Catalog));
+        var (contract, asset) = CreateInput(settings.Asset, endpoint, AssetKind.Table, settings.Table);
         InferenceSelection inference;
-        if (source is null)
+        try
         {
-            try
-            {
-                var tokenOverrides = CliDatabase.ResolveTokenOverrides(contract.Endpoints, settings.AccessTokenFileEnvironment);
-                inference = await InferenceService.InferDatabaseAsync(contract, asset, endpoint, Directory.GetCurrentDirectory(),
-                    settings, tokenOverrides, token).ConfigureAwait(false);
-                inference = inference with { Asset = inference.Asset with { Id = id, Name = id } };
-            }
-            catch (Exception error) when (error is not OperationCanceledException)
-            {
-                return CliOutput.Error(error);
-            }
-
-            WriteDatabasePreview(inference);
+            var tokenOverrides = CliDatabase.ResolveTokenOverrides(contract.Endpoints, settings.AccessTokenFileEnvironment);
+            inference = await InferenceService.InferDatabaseAsync(contract, asset, endpoint, Directory.GetCurrentDirectory(),
+                settings, tokenOverrides, token).ConfigureAwait(false);
+            inference = inference with { Asset = inference.Asset with { Id = asset.Id, Name = asset.Name } };
         }
-        else
+        catch (Exception error) when (error is not OperationCanceledException)
         {
-            inference = await InferenceService.InferFileAsync(InferenceService.DirectFileInput(contract), asset,
-                endpoint, settings, arguments, token).ConfigureAwait(false);
-            InferencePresenter.Write([], inference.Result, inference.Asset, inference.Endpoint);
+            return CliOutput.Error(error);
         }
 
+        WriteDatabasePreview(inference);
+        return Complete(inference, null, settings, token);
+    }
+
+    private static (DataContract Contract, DataAsset Asset) CreateInput(string? assetId, DataEndpoint endpoint,
+        AssetKind kind, string? physicalName)
+    {
+        var id = assetId ?? "dataset";
+        var asset = new DataAsset(id, id, physicalName, null, kind, null, [new EndpointBinding(endpoint.Id)]);
+        var contract = new DataContract(new ContractIdentity(id, id), new ContractMetadata(), [asset], [endpoint], new ContractGovernance());
+        return (contract, asset);
+    }
+
+    private static int Complete(InferenceSelection inference, Uri? source, InferSettings settings, CancellationToken token)
+    {
         if (!inference.Result.IsSuccessful) return 1;
         return settings.Output is null ? 0 : WriteDescriptor(inference, source, settings.Output, settings.OutputFormat, token);
     }

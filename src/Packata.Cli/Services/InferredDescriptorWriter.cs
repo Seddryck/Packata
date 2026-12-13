@@ -65,33 +65,43 @@ internal static class InferredDescriptorWriter
         {
             dataset["physicalName"] = binding.DatabaseObject;
             dataset["physicalType"] = binding.DatabaseObjectKind == AssetKind.View ? "view" : "table";
-            var server = new Dictionary<string, object?>
-            {
-                ["server"] = "source", ["type"] = "custom", ["endpointUrl"] = connection.ConnectionUrl
-            };
-            if (connection.Database is not null) server["database"] = connection.Database;
-            if (connection.Host is not null) server["host"] = connection.Host;
-            if (connection.Namespace is not null) server["schema"] = connection.Namespace;
-            return server;
+            return OdcsDatabaseServer(connection);
         }
-        if (binding is { Path: not null, Format: { } format })
+        if (binding is { Path: { } path, Format: { } format })
         {
             dataset["physicalType"] = "file";
-            var server = new Dictionary<string, object?>
-            {
-                ["server"] = "source", ["type"] = "local", ["path"] = binding.Path, [FormatKey] = format.Name
-            };
-            var dialect = FileDialect(format, odcs: true);
-            if (dialect.Count > 0)
-            {
-                server["customProperties"] = dialect.Select(item => new
-                {
-                    vendor = "packata", property = item.Key, value = item.Value
-                }).ToArray();
-            }
-            return server;
+            return OdcsFileServer(path, format);
         }
         return null;
+    }
+
+    private static Dictionary<string, object?> OdcsDatabaseServer(ConnectionLocation connection)
+    {
+        var server = new Dictionary<string, object?>
+        {
+            ["server"] = "source", ["type"] = "custom", ["endpointUrl"] = connection.ConnectionUrl
+        };
+        if (connection.Database is not null) server["database"] = connection.Database;
+        if (connection.Host is not null) server["host"] = connection.Host;
+        if (connection.Namespace is not null) server["schema"] = connection.Namespace;
+        return server;
+    }
+
+    private static Dictionary<string, object?> OdcsFileServer(string path, DataFormat format)
+    {
+        var server = new Dictionary<string, object?>
+        {
+            ["server"] = "source", ["type"] = "local", ["path"] = path, [FormatKey] = format.Name
+        };
+        var dialect = FileDialect(format, odcs: true);
+        if (dialect.Count > 0)
+        {
+            server["customProperties"] = dialect.Select(item => new
+            {
+                vendor = "packata", property = item.Key, value = item.Value
+            }).ToArray();
+        }
+        return server;
     }
 
     private static Dictionary<string, object?> OdcsField(DataField field, string path, ICollection<string> warnings, bool direct)
