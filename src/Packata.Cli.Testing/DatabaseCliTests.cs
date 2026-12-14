@@ -286,7 +286,7 @@ public sealed class DatabaseCliTests
             }
             Assert.That(compact.Output, Does.Contain("CONNECTOR").And.Contain("Not installed").And.Not.Contain("Aliases"));
             Assert.That(detailed.Output, Does.Contain("Aliases").And.Contain("API range").And.Contain("Dependencies"));
-            Assert.That(shown.Output, Does.Contain("duckdb-native · 0.46.0").And.Contain("Aliases"));
+            Assert.That(shown.Output, Does.Contain("duckdb-native · 0.78.0").And.Contain("Aliases"));
             Assert.That(verboseJson.Output, Is.EqualTo(json.Output));
             Assert.That(help.Output, Does.Contain("--verbose"));
             Assert.That(Directory.Exists(Path.Combine(_root, "store")), Is.False);
@@ -302,7 +302,7 @@ public sealed class DatabaseCliTests
         Configuration.Set("connectors.store", Path.Combine(_root, "store"));
         var catalog = Configuration.Catalog();
         Assert.That(catalog.Entries, Is.Not.Empty);
-        Assert.That(catalog.Entries.All(entry => entry.Version == "0.46.0"), Is.True);
+        Assert.That(catalog.Entries.All(entry => entry.Version == "0.78.0"), Is.True);
         using var connectors = new CliConnectors(Configuration);
         Assert.That(connectors.List().All(entry => entry.DownloadAvailable), Is.True);
         Assert.That(catalog.Entries.All(entry => entry.DownloadUri?.Scheme == "https"
@@ -365,7 +365,7 @@ public sealed class DatabaseCliTests
         Assert.That(inference.ExitCode, Is.Zero, inference.Output + inference.Error);
         Assert.That(inference.Error, Does.Contain("Acquiring connector sqlite-microsoft"));
         var installed = Configuration.Store.Inspect().Single();
-        Assert.That(installed.Manifest.Version, Is.EqualTo("0.46.0"));
+        Assert.That(installed.Manifest.Version, Is.EqualTo("0.78.0"));
         Configuration.Set("connectors.offline", "true");
         var preview = Run("data", "preview", source, "--asset", "customers", "--output-format", "json");
         Assert.That(preview.ExitCode, Is.Zero, preview.Output + preview.Error);
