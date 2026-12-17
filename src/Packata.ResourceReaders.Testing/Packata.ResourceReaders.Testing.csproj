@@ -9,7 +9,7 @@
     <EmbeddedResource Include="Resources\typed-cells.xls" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Chrononuensis" Version="0.32.1" />
+    <PackageReference Include="Chrononuensis" Version="0.32.4" />
     <PackageReference Include="DubUrl.Provider.DuckDb" Version="$(DubUrlProviderVersion)" />
     <PackageReference Include="DubUrl.Provider.Sqlite" Version="$(DubUrlProviderVersion)" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
