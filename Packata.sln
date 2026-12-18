@@ -126,6 +126,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Packata.Ossie", "src\Packat
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Packata.Ossie.Testing", "src\Packata.Ossie.Testing\Packata.Ossie.Testing.csproj", "{8F0ADB50-5B49-474E-B704-ABC84AB79F99}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Packata.ResourceReaders.Avro", "src\Packata.ResourceReaders.Avro\Packata.ResourceReaders.Avro.csproj", "{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -628,6 +630,18 @@ Global
 		{8F0ADB50-5B49-474E-B704-ABC84AB79F99}.Release|x64.Build.0 = Release|Any CPU
 		{8F0ADB50-5B49-474E-B704-ABC84AB79F99}.Release|x86.ActiveCfg = Release|Any CPU
 		{8F0ADB50-5B49-474E-B704-ABC84AB79F99}.Release|x86.Build.0 = Release|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Debug|x64.Build.0 = Debug|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Debug|x86.Build.0 = Debug|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Release|x64.ActiveCfg = Release|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Release|x64.Build.0 = Release|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Release|x86.ActiveCfg = Release|Any CPU
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -668,6 +682,7 @@ Global
 		{F8DD039E-B590-4919-AA67-49F80812DB7A} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{AFA0A035-36DB-48E0-A90F-C0D331787389} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{8F0ADB50-5B49-474E-B704-ABC84AB79F99} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{34A3FBC2-27FA-43E7-9F4B-55E203FF9F2B} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {4AF64100-8E3B-4ACF-8266-89231A365F92}

@@ -169,6 +169,7 @@ readers are available in .NET but are not currently registered for CLI preview.
 | --- | --- | --- |
 | CSV, TSV, PSV; inline data | `Packata.ResourceReaders` | Built in |
 | Excel | `Packata.ResourceReaders.Excel` | `AddExcel()` |
+| Avro | `Packata.ResourceReaders.Avro` | `AddAvro()` |
 | Parquet | `Packata.ResourceReaders.Parquet` | `AddParquet()` |
 | Fixed-width | `Packata.ResourceReaders.FixedWidth` | `AddFixedWidth()`; also configure layout resolution |
 | NDJSON / JSON Lines | `Packata.ResourceReaders.Ndjson` | `AddNdjson()` |
@@ -206,6 +207,56 @@ the format.
 If the format is recognized but the provider is missing, Packata throws
 `ReaderProviderUnavailableException`. Its message names the package and
 registration method to add.
+
+### Read Avro object container files
+
+Install the `Packata.ResourceReaders.Avro` package and register its provider:
+
+```csharp
+using Packata.Core.Contracts;
+using Packata.ResourceReaders;
+using Packata.ResourceReaders.Avro;
+
+var factory = ResourceReaderFactory.Create(options => options.AddAvro());
+var endpoint = new DataEndpoint("events", "events", EndpointKind.File, null,
+    new PathLocation(["events.avro"]));
+using var reader = await factory.OpenAsync(endpoint);
+while (reader.Read())
+    Console.WriteLine(reader["id"]);
+```
+
+The format is selected by the `.avro` extension, explicit `avro` format,
+or `application/avro` and `application/vnd.apache.avro` media types.
+The reader uses the embedded writer schema and exposes column names and types
+before the first record, including for empty containers. Records are decoded
+incrementally in container block order. The supported internal codecs are
+`null` (uncompressed) and `deflate`.
+
+| Avro field | .NET type |
+| --- | --- |
+| boolean, int, long, float, double | bool, int, long, float, double |
+| string, enum | string |
+| bytes, fixed | byte[] |
+| null | object (DBNull.Value) |
+| date | DateTime |
+| time-millis, time-micros | TimeSpan |
+| timestamp-millis, timestamp-micros | DateTime |
+| local-timestamp-millis, local-timestamp-micros | DateTime |
+| uuid | Guid |
+| decimal | decimal (precision 1–28, scale 0–precision) |
+
+Nullable scalar unions may contain null and one supported non-null type in
+either order. Null values are exposed as `DBNull.Value`. Multiple paths
+must have identical field names, physical or logical column shapes and
+nullability (including fixed size and decimal precision/scale). Field order
+may vary; the first container defines the output order. Enum symbols can vary.
+
+Unsupported logical annotations, codecs, nested records, arrays, maps,
+root unions, and unions with multiple non-null branches raise errors
+identifying the container and, for field errors, the field. The reader
+supports object container files with embedded schemas. Raw Avro messages,
+schema registries, explicit reader schemas and automatic schema merging
+are outside this subset.
 
 ### Read local delimited files matched by a glob
 
