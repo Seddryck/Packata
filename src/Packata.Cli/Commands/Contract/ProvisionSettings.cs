@@ -5,6 +5,10 @@ namespace Packata.Cli;
 
 internal sealed class ProvisionSettings : DatabaseCommandSettings
 {
+    [CommandArgument(0, "<SOURCE>")]
+    [Description("Contract document to read. Supported locations depend on the command.")]
+    public required string Source { get; init; }
+
     [CommandOption("--target <URL>")]
     [Description("Target database connection URL. Prefer --target-env for credentials.")]
     public string? Target { get; init; }

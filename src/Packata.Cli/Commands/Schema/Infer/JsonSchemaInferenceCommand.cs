@@ -17,14 +17,15 @@ internal static class JsonSchemaInferenceCommand
             || arguments.Any(argument => argument == "--staging-maximum-bytes"
                 || argument.StartsWith("--staging-maximum-bytes=", StringComparison.Ordinal)))
             throw new NotSupportedException("Sampling, staging, and database options do not apply to JSON Schema inference.");
-        if (ContractSource.IsArchive(settings.Source))
+        var sourcePath = settings.Source!;
+        if (ContractSource.IsArchive(sourcePath))
             throw new NotSupportedException("Supply a standalone JSON Schema document outside an archive.");
 
-        using var source = await ContractSource.LoadAsync(settings.Source, settings.InputFormat, token, rawOnly: true).ConfigureAwait(false);
+        using var source = await ContractSource.LoadAsync(sourcePath, settings.InputFormat, token, rawOnly: true).ConfigureAwait(false);
         using var json = JsonDocument.Parse(source.OriginalText);
         var result = JsonSchemaInference.Infer(json.RootElement, settings.Asset ?? "dataset", token);
         if (result.IsSuccessful)
-            InferencePresenter.WriteFields(result.Contract.Assets.Single(), settings.Source, showRequired: true);
+            InferencePresenter.WriteFields(result.Contract.Assets.Single(), sourcePath, showRequired: true);
         InferencePresenter.WriteDiagnostics(result);
         if (!result.IsSuccessful) return 1;
 

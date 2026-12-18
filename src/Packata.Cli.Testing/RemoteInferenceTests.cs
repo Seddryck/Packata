@@ -87,6 +87,21 @@ public sealed class RemoteInferenceTests(string standard)
     }
 
     [Test]
+    public async Task Infer_DirectUrlRedactsTheSignatureInPresentationAndOutput()
+    {
+        using var workspace = new CliWorkspace();
+        await using var server = new HttpFixture();
+        server.Routes["/data?sig=private-signature"] = (200, Data("csv"));
+        var format = standard == "odcs" ? "odcs" : "datapackage";
+        var target = Path.Combine(workspace.Path, "output");
+        var result = await CliWorkspace.Run("schema", "infer", "--file", server.Url + "data?sig=private-signature",
+            "--file-format", "csv", "--header", "present", "--output", target, "--output-format", format);
+        Assert.That(result.ExitCode, Is.Zero, result.Output + result.Error);
+        Assert.That(result.Output + result.Error, Does.Not.Contain("private-signature"));
+        Assert.That(File.ReadAllText(target), Does.Contain(server.Url + "data").And.Not.Contain("private-signature"));
+    }
+
+    [Test]
     public async Task Infer_RemoteOutputNormalizesAllPathsAndCanBeReloaded()
     {
         using var workspace = new CliWorkspace();

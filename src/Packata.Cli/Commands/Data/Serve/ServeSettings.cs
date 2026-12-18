@@ -5,7 +5,7 @@ using Spectre.Console.Cli;
 
 namespace Packata.Cli;
 
-internal sealed class ServeSettings : StagingCommandSettings
+internal sealed class ServeSettings : RequiredStagingCommandSettings
 {
     [CommandOption("--asset <ID>")]
     [Description("Exact asset IDs to expose; repeat for multiple assets. At least one is required.")]
