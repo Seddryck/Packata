@@ -215,6 +215,112 @@ public sealed class DefinitionResolutionTests
         Assert.That(LocalDefinitionSources.Text(second.Syntax.Root, "description"), Is.EqualTo("Original"));
     }
 
+    [TestCase("https://reader@example.invalid", "https://reader@example.invalid", null)]
+    [TestCase("https://reader@example.invalid/model.yaml@v1.2.0#/schema/id", "https://reader@example.invalid/model.yaml", "v1.2.0")]
+    [TestCase("folder@name/model.yaml", "folder@name/model.yaml", null)]
+    public void SeparatesVersionFromLocator(string text, string locator, string? version)
+    {
+        var reference = DocumentReference.ParseVersioned(text, "draft");
+        Assert.That(reference.Original, Is.EqualTo(text));
+        Assert.That(reference.Locator, Is.EqualTo(locator));
+        Assert.That(reference.Version, Is.EqualTo(version));
+    }
+
+    [Test]
+    public async Task ResolvesSameDocumentAndPreservesReferenceWhenRelocatedAsync()
+    {
+        using var workspace = new Workspace();
+        var source = workspace.Write("contract.json", Contract("""
+            {"id":"target","name":"target","authoritativeDefinitions":[{"type":"semanticDefinition","url":"#/schema/model/properties/stable"}]},
+            {"id":"stable","name":"renamed","description":"Local definition"}
+            """));
+        var result = await DefinitionResolutionService.ResolveAsync(source, Imports,
+            new(Path.Combine(workspace.Root, "published", "resolved.json"), Strict: true));
+        Assert.That(result.Complete, Is.True);
+        Assert.That(result.Content, Does.Contain("Local definition").And.Contain("#/schema/model/properties/stable"));
+    }
+
+    [Test]
+    public async Task StablePropertyBindingChecksVersionAndRejectsNamesAsync()
+    {
+        using var workspace = new Workspace();
+        var source = workspace.Write("source.json", """
+            {"kind":"DataContract","apiVersion":"v3.2.0","version":"v1.2.0","schema":[
+                {"id":"measurements","name":"renamed","properties":[
+                    {"id":"other","name":"other"},{"id":"activePower","name":"power"}]}]}
+            """);
+        var referencing = Path.Combine(workspace.Root, "nested", "target.yaml");
+        var resolver = new DocumentReferenceResolver(new LocalDefinitionSources(default).ReadAsync);
+        var dialect = new OdcsPropertyDialect();
+        var (document, property) = await resolver.ResolveAsync(
+            "../source.json@1.2.0#/schema/measurements/properties/activePower", referencing, dialect);
+        Assert.That(document.Path, Is.EqualTo(source));
+        Assert.That(LocalDefinitionSources.Text(property, "name"), Is.EqualTo("power"));
+        var (_, sameDocument) = await resolver.ResolveAsync("schema/measurements/properties/activePower", source, dialect);
+        Assert.That(sameDocument, Is.SameAs(property));
+        var mismatch = await Assert.ThrowsAsync<DefinitionResolutionException>(async () =>
+            await resolver.ResolveAsync("../source.json@2.0.0#/schema/measurements/properties/activePower", referencing, dialect));
+        Assert.That(mismatch!.Code, Is.EqualTo("RES_VERSION"));
+        var absent = await Assert.ThrowsAsync<DefinitionResolutionException>(async () =>
+            await resolver.ResolveAsync("#/schema/measurements/properties/power", source, dialect));
+        Assert.That(absent!.Code, Is.EqualTo("RES_TARGET"));
+    }
+
+    [Test]
+    public async Task RejectsAmbiguousAndMultiplePropertySourcesAsync()
+    {
+        using var workspace = new Workspace();
+        var source = workspace.Write("source.json", """
+            {"kind":"DataContract","apiVersion":"v3.2.0","version":"1.0.0","schema":[
+                {"id":"measurements","properties":[{"id":"power"},{"id":"power"}]}]}
+            """);
+        var resolver = new DocumentReferenceResolver(new LocalDefinitionSources(default).ReadAsync);
+        const string reference = "#/schema/measurements/properties/power";
+        var duplicate = await Assert.ThrowsAsync<DefinitionResolutionException>(async () =>
+            await OdcsPropertyDialect.BindAsync([reference], source, resolver));
+        Assert.That(duplicate!.Code, Is.EqualTo("RES_TARGET"));
+        var multiple = await Assert.ThrowsAsync<DefinitionResolutionException>(async () =>
+            await OdcsPropertyDialect.BindAsync([reference, reference], source, resolver));
+        Assert.That(multiple!.Code, Is.EqualTo("RES_TARGET"));
+    }
+
+    [TestCase("model.yaml@latest#/schema/model/properties/a~1b", "latest", "a/b")]
+    [TestCase("model.yaml#/schema/model/properties/a~0b", null, "a~b")]
+    public void PreservesLegacyFragmentEscapingAndFloatingVersions(string text, string? version, string id)
+    {
+        var locator = DefinitionLocator.Parse(text);
+        Assert.That(locator.Reference.Original, Is.EqualTo(text));
+        Assert.That(locator.Version, Is.EqualTo(version));
+        Assert.That(locator.Segments[^1], Is.EqualTo(id));
+    }
+
+    [Test]
+    public async Task IndependentDialectUsesSharedRelativeRetrievalAsync()
+    {
+        using var workspace = new Workspace();
+        var target = workspace.Write("terms/term.yaml", "description: Independent");
+        var resolver = new DocumentReferenceResolver(new LocalDefinitionSources(default).ReadAsync);
+        var dialect = new IndependentDialect();
+        var (document, value) = await resolver.ResolveAsync("../terms/term.yaml!description",
+            Path.Combine(workspace.Root, "nested", "model.yaml"), dialect);
+        Assert.That(document.Path, Is.EqualTo(Path.GetFullPath(target)));
+        Assert.That(value, Is.EqualTo("Independent"));
+    }
+
+    private sealed class IndependentDialect : IDocumentReferenceDialect<string?>
+    {
+        public DocumentReference Parse(string reference)
+        {
+            var parts = reference.Split('!');
+            return new(reference, "independent", parts[0], null, parts[1]);
+        }
+
+        public void AssertVersion(DefinitionDocument document, DocumentReference reference) { }
+
+        public string? Select(DefinitionDocument document, DocumentReference reference)
+            => LocalDefinitionSources.Text(document.Syntax.Root, reference.Fragment!);
+    }
+
     private static NUnit.Framework.Constraints.IResolveConstraint Matches(string code, MappingSeverity severity)
         => Has.Property(nameof(MappingDiagnostic.Code)).EqualTo(code).And.Property(nameof(MappingDiagnostic.Severity)).EqualTo(severity);
 
