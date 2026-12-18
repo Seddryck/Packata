@@ -112,7 +112,7 @@ internal static class ExternalCsvProjection
         }
         catch (DefinitionResolutionException exception)
         {
-            throw Failure(output, transform, exception.Message);
+            throw Failure(output, transform, $"Could not read the referenced ODCS contract. {exception.Message}");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FormatException or YamlDotNet.Core.YamlException
             or System.Text.Json.JsonException or Newtonsoft.Json.JsonException or NotSupportedException)

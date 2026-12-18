@@ -27,15 +27,21 @@ internal sealed record DefinitionLocator(DocumentReference Reference, IReadOnlyL
         if (path.Length == 0 && (fragment is null || version is not null))
             throw Malformed("Supply a definition file or a same-document property fragment.");
         ValidateVersion(version);
+        return new(parsed with { Locator = ParseLocalFile(path) }, segments);
+    }
+
+    private static string ParseLocalFile(string path)
+    {
+        if (path.Length == 0) return path;
         if (path.Contains("://", StringComparison.Ordinal))
             throw Unsupported("Network and file URI locators are unsupported. Use a relative local definition file.");
 
         var file = Unescape(path);
-        if (file.Length > 0 && (file[0] == '/' || file.IndexOfAny(['\\', ':', '?', '#', '*', '"', '<', '>', '|']) >= 0))
+        if (file[0] == '/' || file.IndexOfAny(['\\', ':', '?', '#', '*', '"', '<', '>', '|']) >= 0)
             throw Unsupported("Only relative local YAML or JSON file locators are supported.");
-        if (file.Length > 0 && Path.GetExtension(file).ToLowerInvariant() is not (".yaml" or ".yml" or ".json"))
+        if (Path.GetExtension(file).ToLowerInvariant() is not (".yaml" or ".yml" or ".json"))
             throw Unsupported("Registry identifiers are unsupported. Reference a relative .yaml, .yml or .json file.");
-        return new(parsed with { Locator = file }, segments);
+        return file;
     }
 
     private static void ValidateVersion(string? version)
