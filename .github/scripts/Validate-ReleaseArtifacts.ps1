@@ -26,6 +26,7 @@ $packageIds = @(
     'Packata.ResourceReaders.FixedWidth',
     'Packata.ResourceReaders.KeyValue',
     'Packata.ResourceReaders.Ndjson',
+    'Packata.ResourceReaders.Avro',
     'Packata.ResourceReaders.Parquet',
     'Packata.ResourceReaders.WebLogs',
     'Packata.Provisioners',

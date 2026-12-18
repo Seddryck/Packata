@@ -193,14 +193,24 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     public bool Read()
     {
         _converted?.Clear();
-        if (Scope is not { } scope) return _inner.Read();
+        if (Scope is not { } scope) return ReadInner();
         while (true)
         {
             ScopeCancellation.ThrowIfCancellationRequested();
-            var hasRow = _inner.Read();
+            var hasRow = ReadInner();
             _scopeOrdinal ??= ScopeOrdinal(scope);
             if (!hasRow) return false;
             if (scope.Includes(GetRawValue(_scopeOrdinal.Value))) return true;
+        }
+    }
+
+    private bool ReadInner()
+    {
+        try { return _inner.Read(); }
+        catch when (_inner.IsClosed)
+        {
+            ResourceDisposal.Run([Dispose], suppressFailures: true);
+            throw;
         }
     }
 
