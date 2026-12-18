@@ -28,6 +28,13 @@ internal sealed class LineageExportCommand : AsyncCommand<LineageExportSettings>
             if (!mapped.IsSuccessful) return ExitCodes.InvalidDocument;
 
             var asset = ContractSelection.Asset(mapped.RequireValue(), settings.Asset);
+            if (asset.Lineage.Any(lineage => lineage.UnitConversion is not null || FieldLineage.IsUnitConversionLogic(lineage.Logic)))
+            {
+                var external = await Packata.Application.DataPreviewService.SelectExternalRequestAsync(source.ParsedDocument, asset,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                var request = external?.Request ?? Packata.Application.DataPreviewService.SelectRequest(mapped.RequireValue(), asset);
+                asset = request.DerivedCsv?.Asset ?? asset;
+            }
             var result = OpenLineageExporter.Export(asset, new(
                 new(settings.JobNamespace, settings.JobName),
                 new(settings.DatasetNamespace, settings.OutputDataset),

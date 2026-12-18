@@ -61,7 +61,7 @@ internal sealed class DelimitedReaderProvider : IDataEndpointIndexedReaderProvid
     {
         var dialect = await ResolveDialectAsync(context, cancellationToken).ConfigureAwait(false);
         var named = dialect.Build().Header;
-        var projection = new ExpressifCsvProjection(context, named, DecodeCategories);
+        var projection = new CsvComputedProjection(context, named, DecodeCategories);
         var schema = CreateSchema(context, named)!;
         projection.Register(schema);
         var reader = Open(context, CreateBuilder(context, dialect, schema));

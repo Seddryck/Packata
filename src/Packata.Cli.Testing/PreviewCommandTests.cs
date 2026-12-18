@@ -87,6 +87,32 @@ public sealed class PreviewCommandTests
         Assert.That(result.Error, Does.Contain(reference).And.Contain($"property '{outputField}'").And.Contain(diagnostic));
     }
 
+    [Test]
+    public async Task Preview_ConvertsExternalMeasurementByStablePropertyId()
+    {
+        using var workspace = new CliWorkspace();
+        var path = UnitConversionFixture.Write(workspace);
+        var result = await CliWorkspace.Run("data", "preview", path, "--asset", "converted", "--output-format", "json");
+        Assert.That(result.ExitCode, Is.Zero, result.Error);
+        var json = JObject.Parse(result.Output);
+        Assert.That(json["columns"]!.Values<string>(), Is.EqualTo(new[] { "power", "label" }));
+        Assert.That(json["rows"]![0]![0]!.Value<decimal>(), Is.EqualTo(1.5m));
+        Assert.That(json["rows"]![1]![0]!.Value<decimal>(), Is.EqualTo(2.5m));
+    }
+
+    [TestCase("../source/contract.yaml#/schema/measurements", "MW", "ucum::unit-conversion", "stable-property-id")]
+    [TestCase("../source/contract.yaml#/schema/measurements/properties/unknown", "MW", "ucum::unit-conversion", "unresolved")]
+    [TestCase("../source/missing.yaml#/schema/measurements/properties/activePower", "MW", "ucum::unit-conversion", "Could not read")]
+    [TestCase("../source/contract.yaml#/schema/measurements/properties/activePower", "m", "ucum::unit-conversion", "incompatible dimensions")]
+    [TestCase("../source/contract.yaml#/schema/measurements/properties/activePower", "MW", "unit::power", "Unsupported unit conversion syntax")]
+    public async Task Preview_ReportsMeasurementBindingErrors(string reference, string target, string operation, string diagnostic)
+    {
+        using var workspace = new CliWorkspace();
+        var path = UnitConversionFixture.Write(workspace, reference, target, operation);
+        var result = await CliWorkspace.Run("data", "preview", path, "--asset", "converted", "--output-format", "json");
+        Assert.That(result.ExitCode, Is.Not.Zero);
+        Assert.That(result.Error, Does.Contain(diagnostic));
+    }
     private static void WriteExternalCsvSource(CliWorkspace workspace, bool ambiguous = false)
         => workspace.Write("source/contract.yaml", $$"""
             apiVersion: v3.2.0

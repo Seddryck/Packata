@@ -4,12 +4,13 @@ using Expressif;
 using Expressif.Syntax;
 using Packata.Core;
 using Packata.Core.Contracts;
+using Packata.Measurements;
 using PocketCsvReader;
 using PocketCsvReader.Configuration;
 
 namespace Packata.ResourceReaders.Providers;
 
-internal sealed class ExpressifCsvProjection
+internal sealed class CsvComputedProjection
 {
     private readonly DataAsset _asset;
     private readonly string? _externalReference;
@@ -18,7 +19,7 @@ internal sealed class ExpressifCsvProjection
     private readonly NamedSchemaDataReader.Column[] _columns;
     private readonly ComputedColumn[] _computed;
 
-    internal ExpressifCsvProjection(ReaderOpenContext context, bool named, bool decodeCategories)
+    internal CsvComputedProjection(ReaderOpenContext context, bool named, bool decodeCategories)
     {
         var projection = context.Request.DerivedCsv!;
         _asset = projection.Asset;
@@ -45,27 +46,27 @@ internal sealed class ExpressifCsvProjection
         }).ToArray();
     }
 
-    private Dictionary<DataField, string> ResolveTransforms(IReadOnlyList<DataField> outputs)
+    private Dictionary<DataField, FieldLineage> ResolveTransforms(IReadOnlyList<DataField> outputs)
     {
         var duplicate = outputs.GroupBy(field => field.Name, StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1);
         if (duplicate is not null)
             throw Error(duplicate.Key, "Expected a unique output property name.");
 
-        var transforms = new Dictionary<DataField, string>();
+        var transforms = new Dictionary<DataField, FieldLineage>();
         foreach (var lineage in _asset.Lineage)
         {
-            if (FieldLineage.GetExpressifExpression(lineage.Logic) is not { } expression) continue;
+            if (!lineage.IsComputed) continue;
             var target = string.Join(".", lineage.TargetPath);
             var matches = lineage.TargetPath is [var name]
                 ? outputs.Where(field => (field.PhysicalName ?? field.Name) == name).ToArray() : [];
-            if (matches is not [var output] || !transforms.TryAdd(output, expression))
+            if (matches is not [var output] || !transforms.TryAdd(output, lineage))
                 throw Error(target, "Expected a unique top-level output property.");
         }
         return transforms;
     }
 
     private (NamedSchemaDataReader.Column[] Columns, ComputedColumn[] Computed) BuildColumns(
-        IReadOnlyList<DataField> outputs, Dictionary<DataField, string> transforms)
+        IReadOnlyList<DataField> outputs, Dictionary<DataField, FieldLineage> transforms)
     {
         var mapper = new RuntimeTypeMapper();
         var reserved = _source.Select(field => field.Name).Concat(outputs.Select(field => field.Name))
@@ -75,7 +76,7 @@ internal sealed class ExpressifCsvProjection
         for (var index = 0; index < outputs.Count; index++)
         {
             var output = outputs[index];
-            if (!transforms.TryGetValue(output, out var expression))
+            if (!transforms.TryGetValue(output, out var transform))
             {
                 var input = FindSource(output.PhysicalName ?? output.Name, output.Name);
                 columns[index] = new(output.Name, input.Name, input.RuntimeType, _named ? null : input.Ordinal);
@@ -92,7 +93,8 @@ internal sealed class ExpressifCsvProjection
             var outputType = output.LogicalType == "timestamp"
                 && !output.Constraints.Any(constraint => constraint is { Kind: "timezone", Value: true })
                 ? typeof(DateTime) : ResolveType(mapper, output);
-            computed.Add(Compile(output.Name, nativeName, outputType, expression));
+            computed.Add(transform.UnitConversion is not null ? CompileUnitConversion(output, nativeName, outputType, transform)
+                : Compile(output.Name, nativeName, outputType, FieldLineage.GetExpressifExpression(transform.Logic)!));
             columns[index] = new(output.Name, nativeName, outputType);
         }
         return (columns, computed.ToArray());
@@ -141,6 +143,20 @@ internal sealed class ExpressifCsvProjection
     {
         try
         {
+            if (column.Conversion is { } conversion)
+            {
+                if (cells.IsNull(0) || cells[0].IsEmpty) return null;
+                var value = ReadCell(cells, column.Inputs[0].Field, 0);
+                if ((value is double d && !double.IsFinite(d)) || (value is float f && !float.IsFinite(f))) throw new OverflowException();
+                if (conversion == new UnitConversionPlan(1, 0)) return value;
+                if (column.RuntimeType == typeof(double) || column.RuntimeType == typeof(float))
+                {
+                    var converted = conversion.Convert(Convert.ToDouble(value, CultureInfo.InvariantCulture));
+                    if (!double.IsFinite(converted) || (column.RuntimeType == typeof(float) && !float.IsFinite((float)converted))) throw new OverflowException();
+                    return converted;
+                }
+                return conversion.Convert(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+            }
             var record = new Dictionary<string, object?>(column.Inputs.Length, StringComparer.Ordinal);
             for (var index = 0; index < column.Inputs.Length; index++)
             {
@@ -148,11 +164,11 @@ internal sealed class ExpressifCsvProjection
                 record.Add(input.Reference, ReadCell(cells, input.Field, index));
             }
 
-            return column.Expression.Evaluate(record);
+            return column.Expression!.Evaluate(record);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            throw Error(column.Name, "Expression evaluation failed for the current CSV row.", error);
+            throw Error(column.Name, column.Conversion is not null ? $"Unit conversion {column.Units} failed for the current CSV row." : "Expression evaluation failed for the current CSV row.", error);
         }
     }
 
@@ -162,11 +178,13 @@ internal sealed class ExpressifCsvProjection
         if (result is T typed) return typed;
         try
         {
-            return (T)ConvertNumeric(result, column.RuntimeType);
+            var converted = (T)ConvertNumeric(result, column.RuntimeType);
+            if (column.Conversion is not null && converted is float single && !float.IsFinite(single)) throw new OverflowException();
+            return converted;
         }
         catch (Exception error) when (error is InvalidCastException or OverflowException)
         {
-            throw Error(column.Name, $"Result of type '{result.GetType().Name}' is incompatible with '{column.RuntimeType.Name}'.", error);
+            throw Error(column.Name, $"Result of type '{result.GetType().Name}' is incompatible with '{column.RuntimeType.Name}' {column.Units}.", error);
         }
     }
 
@@ -215,6 +233,25 @@ internal sealed class ExpressifCsvProjection
         }
     }
 
+    private ComputedColumn CompileUnitConversion(DataField output, string nativeName, Type type, FieldLineage transform)
+    {
+        if (transform.Sources is not [{ Fields: [var field] }]) throw Error(output.Name, "Unit conversion requires one resolved source property.");
+        var input = FindSource(field, output.Name);
+        var sourceUnit = input.Field.Measurement?.Unit;
+        var targetUnit = output.Measurement?.Unit;
+        var units = $"'{input.Field.StableId ?? input.Name}' ({sourceUnit}) to '{output.StableId ?? output.Name}' ({targetUnit})";
+        if (!IsNumeric(Type.GetTypeCode(type)) || !IsNumeric(Type.GetTypeCode(input.RuntimeType)) || sourceUnit is null || targetUnit is null)
+            throw Error(output.Name, $"Unit conversion {units} requires numeric source and target properties with declared UCUM units.");
+        try
+        {
+            var conversion = transform.UnitConversion?.Plan ?? UcumMeasurementService.Bind(input.Field.Measurement!, output.Measurement!);
+            return new(output.Name, nativeName, type, null, [new(field, input)], conversion, units);
+        }
+        catch (Exception exception) when (exception is ArgumentException or OverflowException)
+        {
+            throw Error(output.Name, $"Cannot bind unit conversion {units}: {exception.Message}", exception);
+        }
+    }
     private SourceField FindSource(string name, string property)
     {
         var matches = _source.Where(input => input.Field.Name == name || input.Name == name).ToArray();
@@ -230,7 +267,7 @@ internal sealed class ExpressifCsvProjection
             var field = _asset.Schema?.Fields.FirstOrDefault(field => field.Name == property);
             var target = field?.PhysicalName ?? property;
             var reference = _asset.Lineage.FirstOrDefault(lineage => string.Join(".", lineage.TargetPath) == target
-                && FieldLineage.GetExpressifExpression(lineage.Logic) is not null)?.Sources[0].Reference ?? _externalReference;
+                && lineage.IsComputed)?.Sources[0].Reference ?? _externalReference;
             message = $"Source '{reference}': {message}";
         }
         return new(_asset.Id, property, message, inner);
@@ -271,5 +308,5 @@ internal sealed class ExpressifCsvProjection
     }
 
     private sealed record Input(string Reference, SourceField Field);
-    private sealed record ComputedColumn(string Name, string NativeName, Type RuntimeType, IExpression Expression, Input[] Inputs);
+    private sealed record ComputedColumn(string Name, string NativeName, Type RuntimeType, IExpression? Expression, Input[] Inputs, UnitConversionPlan? Conversion = null, string? Units = null);
 }

@@ -20,6 +20,7 @@ $packageIds = @(
     'Packata.Database',
     'Packata.DataPackage',
     'Packata.ExtendedTypes',
+    'Packata.Measurements',
     'Packata.ResourceReaders',
     'Packata.ResourceReaders.Database',
     'Packata.ResourceReaders.Excel',
