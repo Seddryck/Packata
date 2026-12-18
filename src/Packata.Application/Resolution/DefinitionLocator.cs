@@ -6,8 +6,12 @@ internal sealed class DefinitionResolutionException(string code, string message)
 }
 
 /// <summary>Parses the local file subset of the RFC-0032 Option C locator grammar without opening a source.</summary>
-internal sealed record DefinitionLocator(string File, string? Version, string? Fragment, IReadOnlyList<string> Segments)
+internal sealed record DefinitionLocator(DocumentReference Reference, IReadOnlyList<string> Segments)
 {
+    internal string File => Reference.Locator;
+    internal string? Version => Reference.Version;
+    internal string? Fragment => Reference.Fragment;
+
     internal const string LinkType = "semanticDefinition";
 
     internal static DefinitionLocator Parse(string? reference)
@@ -15,25 +19,29 @@ internal sealed record DefinitionLocator(string File, string? Version, string? F
         if (string.IsNullOrWhiteSpace(reference) || reference.Length > 4096 || reference.Any(char.IsControl))
             throw Malformed("A semanticDefinition link requires a non-empty locator of at most 4096 characters.");
 
-        var separator = reference.IndexOf('#');
-        var locator = separator < 0 ? reference : reference[..separator];
-        var fragment = separator < 0 ? null : reference[(separator + 1)..];
-        if (locator.Length == 0) throw Malformed("Supply a definition file before the fragment.");
+        var parsed = DocumentReference.ParseVersioned(reference, "rfc0032-legacy");
+        var path = parsed.Locator;
+        var version = parsed.Version;
+        var fragment = parsed.Fragment;
         var segments = FragmentSegments(fragment);
-        var versionSeparator = locator.LastIndexOf('@');
-        var hasVersion = versionSeparator > locator.LastIndexOf('/');
-        var version = hasVersion ? locator[(versionSeparator + 1)..] : null;
-        var path = hasVersion ? locator[..versionSeparator] : locator;
+        if (path.Length == 0 && (fragment is null || version is not null))
+            throw Malformed("Supply a definition file or a same-document property fragment.");
         ValidateVersion(version);
+        return new(parsed with { Locator = ParseLocalFile(path) }, segments);
+    }
+
+    private static string ParseLocalFile(string path)
+    {
+        if (path.Length == 0) return path;
         if (path.Contains("://", StringComparison.Ordinal))
             throw Unsupported("Network and file URI locators are unsupported. Use a relative local definition file.");
 
         var file = Unescape(path);
-        if (file.Length == 0 || file[0] == '/' || file.IndexOfAny(['\\', ':', '?', '#', '*', '"', '<', '>', '|']) >= 0)
+        if (file[0] == '/' || file.IndexOfAny(['\\', ':', '?', '#', '*', '"', '<', '>', '|']) >= 0)
             throw Unsupported("Only relative local YAML or JSON file locators are supported.");
         if (Path.GetExtension(file).ToLowerInvariant() is not (".yaml" or ".yml" or ".json"))
             throw Unsupported("Registry identifiers are unsupported. Reference a relative .yaml, .yml or .json file.");
-        return new(file, version, fragment, segments);
+        return file;
     }
 
     private static void ValidateVersion(string? version)
@@ -45,7 +53,7 @@ internal sealed record DefinitionLocator(string File, string? Version, string? F
             throw Malformed("Use an exact @version or @latest. Version ranges are unsupported.");
     }
 
-    private static string[] FragmentSegments(string? fragment)
+    internal static string[] FragmentSegments(string? fragment)
     {
         if (fragment is null) return [];
         if (!fragment.StartsWith('/') || fragment.Contains('#'))
@@ -79,16 +87,11 @@ internal sealed record DefinitionLocator(string File, string? Version, string? F
     internal static string WithoutPrefix(string version) => version.StartsWith('v') ? version[1..] : version;
 
     internal string TargetPath(string referencingFile)
-    {
-        try { return Path.GetFullPath(File, Path.GetDirectoryName(referencingFile)!); }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            throw Malformed("The relative definition file path is invalid.");
-        }
-    }
+        => DocumentReferenceResolver.ResolveLocal(Reference, referencingFile);
 
     internal string Rebase(string referencingFile, string outputFile)
     {
+        if (File.Length == 0) return Reference.Original;
         var relative = Path.GetRelativePath(Path.GetDirectoryName(outputFile)!, TargetPath(referencingFile));
         if (Path.IsPathRooted(relative))
             throw new DefinitionResolutionException("RES_OUTPUT_BASE", "The output directory cannot preserve the relative definition link. Write the result on the same volume.");
