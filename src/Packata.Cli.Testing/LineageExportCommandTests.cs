@@ -92,6 +92,21 @@ public sealed class LineageExportCommandTests
         Assert.That(help.Output, Does.Contain("--asset").And.Contain("--job-name").And.Contain("--source-dataset").And.Contain("--output"));
     }
 
+    [Test]
+    public async Task ExportsResolvedUnitConversionPropertyLineage()
+    {
+        using var workspace = new CliWorkspace();
+        const string reference = "../source/contract.yaml#/schema/measurements/properties/activePower";
+        var source = UnitConversionFixture.Write(workspace, reference);
+        var result = await CliWorkspace.Run("lineage", "export", source, "--asset", "converted",
+            "--job-namespace", "test", "--job-name", "convert", "--dataset-namespace", "local",
+            "--output-dataset", "converted", "--source-dataset", reference + "=measurements");
+        Assert.That(result.ExitCode, Is.Zero, result.Error);
+        var json = JObject.Parse(result.Output);
+        var input = json["outputs"]![0]!["facets"]!["columnLineage"]!["fields"]!["power"]!["inputFields"]![0]!;
+        Assert.That(input["field"]!.Value<string>(), Is.EqualTo("actual_power"));
+        Assert.That(input["transformations"]![0]!["description"]!.Value<string>(), Does.Contain("ucum::unit-conversion"));
+    }
     private static string[] Arguments(string source, params string[] extra) =>
     [
         "lineage", "export", source, "--asset", "prices",

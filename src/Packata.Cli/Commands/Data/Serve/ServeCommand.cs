@@ -24,7 +24,7 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
             CommandOutput.Diagnostic(exception.Diagnostic);
             return ExitCodes.Invocation;
         }
-        catch (DataPreviewSelectionException exception) when (settings.PublishServer is not null)
+        catch (DataPreviewSelectionException exception)
         {
             CommandOutput.Diagnostic(ServePublication.Invalid(exception.Message).Diagnostic);
             return ExitCodes.Invocation;
@@ -54,7 +54,7 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
         if (!mapped.IsSuccessful) return ExitCodes.InvalidDocument;
 
         var contract = mapped.RequireValue();
-        var (assets, baseUri) = await SelectAssetsAsync(source, contract, publication, settings, cancellationToken).ConfigureAwait(false);
+        var (assets, baseUri) = await SelectAssetsAsync(source, contract, settings, cancellationToken).ConfigureAwait(false);
         using var database = OpenDatabase(contract, assets, baseUri, settings);
         var readers = database?.CreateReaders(baseUri) ?? CreateFileReaders(source, baseUri, settings);
         var representations = CreateRepresentations(publication?.Format ?? settings.Formats);
@@ -68,14 +68,26 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
     }
 
     private static async Task<(ServedAsset[] Assets, Uri BaseUri)> SelectAssetsAsync(ContractSource source,
-        DataContract contract, ServePublication? publication, ServeSettings settings, CancellationToken cancellationToken)
+        DataContract contract, ServeSettings settings, CancellationToken cancellationToken)
     {
-        var external = publication is null ? null : await DataPreviewService.SelectExternalRequestAsync(
-            source.Archive is null ? source.ParsedDocument : source.ParsedDocument with { BaseUri = null },
-            ContractSelection.Asset(contract, settings.Assets[0]), settings.Binding, cancellationToken).ConfigureAwait(false);
-        var assets = settings.Assets.Select(id => new ServedAsset(contract, id, settings.Binding ?? 0,
-            (sourceContract, asset, _) => external?.Request ?? DataPreviewService.SelectRequest(sourceContract, asset, settings.Binding))).ToArray();
-        return (assets, external?.BaseUri ?? source.BaseUri);
+        var document = source.Archive is null ? source.ParsedDocument : source.ParsedDocument with { BaseUri = null };
+        var assets = new List<ServedAsset>();
+        var baseUri = source.BaseUri;
+        foreach (var id in settings.Assets)
+        {
+            var asset = ContractSelection.Asset(contract, id);
+            var external = await DataPreviewService.SelectExternalRequestAsync(document, asset,
+                settings.Binding, cancellationToken).ConfigureAwait(false);
+            if (external is { } selection && settings.Assets.Length == 1) baseUri = selection.BaseUri;
+            var request = external?.Request ?? DataPreviewService.SelectRequest(contract, asset, settings.Binding);
+            if (external is { } multiple && settings.Assets.Length > 1 && request.Endpoint.Location is PathLocation paths)
+            {
+                request = request with { Endpoint = request.Endpoint with { Location = paths with
+                    { Paths = paths.Paths.Select(path => Uri.TryCreate(path, UriKind.Absolute, out _) ? path : Path.GetFullPath(path, multiple.BaseUri.LocalPath)).ToArray() } } };
+            }
+            assets.Add(new ServedAsset(contract, id, settings.Binding ?? 0, (_, _, _) => request));
+        }
+        return (assets.ToArray(), baseUri);
     }
 
     private static CliDatabase? OpenDatabase(DataContract contract, ServedAsset[] assets, Uri baseUri, ServeSettings settings)

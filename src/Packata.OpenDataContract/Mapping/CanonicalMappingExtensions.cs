@@ -5,6 +5,17 @@ namespace Packata.OpenDataContract.Mapping;
 
 public static class CanonicalMappingExtensions
 {
+    /// <summary>Projects explicitly declared measurement metadata into vendor-qualified ODCS properties.</summary>
+    public static IReadOnlyList<CustomProperty> ToOdcsMeasurementProperties(this MeasurementDescriptor? measurement, string apiVersion = "v3.2.0")
+    {
+        if (measurement is null) return [];
+        if (Version.TryParse(apiVersion.TrimStart('v'), out var version) && version < new Version(3, 2))
+            throw new NotSupportedException("Vendor-qualified measurement properties require ODCS v3.2 or newer. Configure a compatible native mapping for older versions.");
+        return new[] { ("unit", measurement.Unit), ("unitReference", measurement.UnitReference), ("quantityKind", measurement.QuantityKind) }
+            .Where(item => item.Item2 is not null)
+            .Select(item => new CustomProperty { Vendor = "packata", Property = item.Item1, Value = item.Item2 }).ToArray();
+    }
+
     /// <summary>Projects the canonical asset's measures for inclusion among an ODCS schema object's properties.</summary>
     public static MappingResult<IReadOnlyList<SchemaProperty>> ToOdcsMeasureProperties(this DataAsset asset)
     {

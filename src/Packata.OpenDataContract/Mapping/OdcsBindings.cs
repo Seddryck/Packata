@@ -20,6 +20,9 @@ internal sealed class OdcsBindings
     internal BindingSelector? DefaultValue { get; }
     internal BindingSelector? DefaultExpression { get; }
     internal BindingSelector? PhysicalTypeContext { get; }
+    internal BindingSelector? Unit { get; }
+    internal BindingSelector? UnitReference { get; }
+    internal BindingSelector? QuantityKind { get; }
     internal BindingSelector? Delimiter { get; }
     internal BindingSelector? QuoteChar { get; }
     internal BindingSelector? LineTerminator { get; }
@@ -41,6 +44,9 @@ internal sealed class OdcsBindings
         DefaultValue = Resolve(BindingOwner.Field, "defaultValue", options.Field.DefaultValue);
         DefaultExpression = Resolve(BindingOwner.Field, "defaultExpression", options.Field.DefaultExpression);
         PhysicalTypeContext = Resolve(BindingOwner.Field, "physicalTypeContext", options.Field.PhysicalTypeContext);
+        Unit = Resolve(BindingOwner.Field, "unit", options.Field.Unit);
+        UnitReference = Resolve(BindingOwner.Field, "unitReference", options.Field.UnitReference);
+        QuantityKind = Resolve(BindingOwner.Field, "quantityKind", options.Field.QuantityKind);
         Delimiter = Resolve(BindingOwner.Server, "delimiter", options.Server.Delimiter);
         QuoteChar = Resolve(BindingOwner.Server, "quoteChar", options.Server.QuoteChar);
         LineTerminator = Resolve(BindingOwner.Server, "lineTerminator", options.Server.LineTerminator);
@@ -58,6 +64,9 @@ internal sealed class OdcsBindings
             (DefaultValue, BindingOwner.Field),
             (DefaultExpression, BindingOwner.Field),
             (PhysicalTypeContext, BindingOwner.Field),
+            (Unit, BindingOwner.Field),
+            (UnitReference, BindingOwner.Field),
+            (QuantityKind, BindingOwner.Field),
             (Delimiter, BindingOwner.Server),
             (QuoteChar, BindingOwner.Server),
             (LineTerminator, BindingOwner.Server),

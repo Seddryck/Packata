@@ -19,6 +19,9 @@ public sealed record OdcsMappingOptions
             DefaultValue = OdcsBindingOverride.Disabled,
             DefaultExpression = OdcsBindingOverride.Disabled,
             PhysicalTypeContext = OdcsBindingOverride.Disabled,
+            Unit = OdcsBindingOverride.Disabled,
+            UnitReference = OdcsBindingOverride.Disabled,
+            QuantityKind = OdcsBindingOverride.Disabled,
         },
         Server = new()
         {
@@ -34,6 +37,8 @@ public sealed record OdcsMappingOptions
     };
 
     public OdcsSchemaBindings Schema { get; init; } = new();
+
+    public Packata.Measurements.MeasurementVocabulary? MeasurementVocabulary { get; init; }
 
     /// <summary>Opts into mapping and validating the proposed RFC-0048 spatial profile.</summary>
     /// <value>Whether the proposed spatial profile is enabled.</value>
@@ -81,6 +86,9 @@ public sealed record OdcsFieldBindings
     public OdcsBindingOverride DefaultExpression { get; init; } = OdcsBindingOverride.BuiltIn;
 
     public OdcsBindingOverride PhysicalTypeContext { get; init; } = OdcsBindingOverride.BuiltIn;
+    public OdcsBindingOverride Unit { get; init; } = OdcsBindingOverride.BuiltIn;
+    public OdcsBindingOverride UnitReference { get; init; } = OdcsBindingOverride.BuiltIn;
+    public OdcsBindingOverride QuantityKind { get; init; } = OdcsBindingOverride.BuiltIn;
 }
 
 public sealed record OdcsServerBindings

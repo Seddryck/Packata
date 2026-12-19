@@ -103,9 +103,9 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         if (request.DerivedCsv is { } projection
             && (provider is not DelimitedReaderProvider || request.IndexedRead is not null || request.TimestampWindow is not null))
         {
-            var property = projection.Asset.Lineage.FirstOrDefault(lineage => FieldLineage.GetExpressifExpression(lineage.Logic) is not null);
+            var property = projection.Asset.Lineage.FirstOrDefault(lineage => lineage.IsComputed);
             throw new CsvProjectionException(projection.Asset.Id, string.Join(".", property?.TargetPath ?? []),
-                "Expressif projections require a delimited source and an ordinary row read.");
+                "Computed projections require a delimited source and an ordinary row read.");
         }
     }
 

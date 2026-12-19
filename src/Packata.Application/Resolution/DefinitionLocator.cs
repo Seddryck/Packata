@@ -45,7 +45,7 @@ internal sealed record DefinitionLocator(string File, string? Version, string? F
             throw Malformed("Use an exact @version or @latest. Version ranges are unsupported.");
     }
 
-    private static string[] FragmentSegments(string? fragment)
+    internal static string[] FragmentSegments(string? fragment)
     {
         if (fragment is null) return [];
         if (!fragment.StartsWith('/') || fragment.Contains('#'))

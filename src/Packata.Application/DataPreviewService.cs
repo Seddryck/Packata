@@ -28,9 +28,11 @@ public sealed class DataPreviewService(IDataEndpointReaderFactory readers)
     /// <summary>Resolves a binding without acquiring credentials, connectors or resource data.</summary>
     public static DataEndpointReadRequest SelectRequest(DataContract contract, DataAsset asset, int? bindingIndex = null)
     {
-        var transforms = asset.Lineage.Where(lineage => FieldLineage.GetExpressifExpression(lineage.Logic) is not null).ToArray();
+        var transforms = asset.Lineage.Where(lineage => lineage.IsComputed).ToArray();
         if (transforms.Length == 0) return SelectBinding(contract, asset, bindingIndex);
 
+        if (transforms.Any(transform => (transform.UnitConversion is not null || FieldLineage.IsUnitConversionLogic(transform.Logic))))
+            return UnitConversionBinding.SelectLocal(contract, asset, transforms, bindingIndex);
         var source = ResolveProjectionSource(contract, asset, transforms);
         return SelectBinding(contract, source, bindingIndex) with
         {
@@ -45,7 +47,7 @@ public sealed class DataPreviewService(IDataEndpointReaderFactory readers)
         var matches = first.Sources is [{ AssetId: { } sourceId }]
             ? contract.Assets.Where(candidate => candidate.Id == sourceId).ToArray() : [];
         if (matches is not [{ Schema: not null } source] || source.Id == asset.Id
-            || source.Lineage.Any(lineage => FieldLineage.GetExpressifExpression(lineage.Logic) is not null))
+            || source.Lineage.Any(lineage => lineage.IsComputed))
             throw InvalidProjectionSource(asset, first);
 
         foreach (var transform in transforms)
