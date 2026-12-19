@@ -51,6 +51,41 @@ public class MeasureMappingTests
     }
 
     [Test]
+    public void MeasurementDeclarationsAndVendorRoundTripForFieldsAndMeasures()
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""
+            apiVersion: v3.2.0
+            kind: DataContract
+            id: measurements
+            version: 1.0.0
+            status: draft
+            schema:
+              - name: readings
+                properties:
+                  - name: power
+                    id: input-power
+                    logicalType: number
+                    customProperties:
+                      - {vendor: packata, property: unit, value: kW}
+                      - {vendor: acme, property: unit, value: MW}
+                  - name: total
+                    logicalType: number
+                    semanticType: measure
+                    transformLogic: SUM(power)
+                    customProperties: [{vendor: packata, property: unit, value: kW}]
+            """));
+        var native = new DataContractFactory().LoadFromStream(stream);
+        var yaml = new DataContractSerializer().Serialize(native);
+        using var serialized = new MemoryStream(Encoding.UTF8.GetBytes(yaml));
+        var reloaded = new DataContractFactory().LoadFromStream(serialized);
+        var schema = reloaded.ToCanonicalContract().RequireValue().Assets[0].Schema!;
+        Assert.That(schema.Fields[0].Measurement?.Unit, Is.EqualTo("kW"));
+        Assert.That(schema.Fields[0].StableId, Is.EqualTo("input-power"));
+        Assert.That(schema.Measures[0].Measurement?.Unit, Is.EqualTo("kW"));
+        Assert.That(reloaded.Schema[0].Properties[0].CustomProperties.Select(property => property.Vendor),
+            Is.EqualTo(new[] { "packata", "acme" }));
+    }
+    [Test]
     public void ReportsDialectAlternativesThatDoNotFitInTransformLogic()
     {
         var asset = new DataAsset("orders", "orders", null, null, AssetKind.View, new DataSchema([])

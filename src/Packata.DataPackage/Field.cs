@@ -8,6 +8,18 @@ namespace Packata.DataPackage;
 
 public class Field
 {
+    [Newtonsoft.Json.JsonProperty("packata:unit")]
+    [YamlDotNet.Serialization.YamlMember(Alias = "packata:unit", ApplyNamingConventions = false)]
+    public object? Unit { get; set; }
+
+    [Newtonsoft.Json.JsonProperty("packata:unitReference")]
+    [YamlDotNet.Serialization.YamlMember(Alias = "packata:unitReference", ApplyNamingConventions = false)]
+    public object? UnitReference { get; set; }
+
+    [Newtonsoft.Json.JsonProperty("packata:quantityKind")]
+    [YamlDotNet.Serialization.YamlMember(Alias = "packata:quantityKind", ApplyNamingConventions = false)]
+    public object? QuantityKind { get; set; }
+
     /// <summary>Packata extension metadata for this field.</summary>
     /// <value>The field-level custom properties.</value>
     [Newtonsoft.Json.JsonProperty("packata:customProperties")]

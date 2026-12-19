@@ -42,7 +42,15 @@ internal static partial class LineageMapper
     private static FieldLineage MapTransformation(SchemaBaseProperty property, string[] path,
         IReadOnlyList<SchemaObject> schemas, ICollection<MappingDiagnostic> diagnostics, string diagnosticPath)
     {
-        var references = (property.TransformSourceObjects ?? []).Distinct(StringComparer.Ordinal).ToArray();
+        var references = (property.TransformSourceObjects ?? []).ToArray();
+        if (FieldLineage.IsUnitConversionLogic(property.TransformLogic))
+        {
+            return new(path, references.Select(reference => new LineageSource(reference, null, [])).ToArray(), property.TransformLogic, property.TransformDescription)
+            {
+                UnitConversion = property.TransformLogic?.Trim() is "ucum::unit-conversion" or "unit::conversion" ? new() : null,
+            };
+        }
+        references = references.Distinct(StringComparer.Ordinal).ToArray();
         var matches = references.Select(reference =>
             schemas.Where(schema => schema.Name == reference || schema.PhysicalName == reference).ToArray()).ToArray();
         var fields = references.Select(_ => new List<string>()).ToArray();

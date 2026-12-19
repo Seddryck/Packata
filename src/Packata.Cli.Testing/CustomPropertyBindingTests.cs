@@ -25,7 +25,12 @@ public sealed class CustomPropertyBindingTests
         var listed = await Json("config", "list");
         var bindingSettings = listed.Where(entry => entry.Value<string>("key")!.StartsWith("mapping.", StringComparison.Ordinal)
             && entry["builtInValue"]?.Type != JTokenType.Boolean);
-        Assert.That(bindingSettings.Count(), Is.EqualTo(18));
+        Assert.That(bindingSettings.Count(), Is.EqualTo(24));
+        foreach (var format in new[] { "odcs", "datapackage" })
+        {
+            foreach (var property in new[] { "unit", "unitReference", "quantityKind" })
+                Assert.That(bindingSettings.Select(entry => entry.Value<string>("key")), Does.Contain($"mapping.{format}.field.{property}"));
+        }
         var set = await CliWorkspace.RunWithEnvironment(environment, ["config", "set", key, """{"property":"additionalProperties","vendor":null}"""]);
         Assert.That(set.ExitCode, Is.Zero, set.Error);
         var effective = (await Json("config", "get", key))[0]!;

@@ -10,6 +10,7 @@
       "src\\Packata.DataPackage.Testing\\Packata.DataPackage.Testing.csproj",
       "src\\Packata.DataPackage\\Packata.DataPackage.csproj",
       "src\\Packata.ExtendedTypes\\Packata.ExtendedTypes.csproj",
+      "src\\Packata.Measurements\\Packata.Measurements.csproj",
       "src\\Packata.OpenDataContract.Testing\\Packata.OpenDataContract.Testing.csproj",
       "src\\Packata.OpenDataContract\\Packata.OpenDataContract.csproj",
       "src\\Packata.OpenLineage\\Packata.OpenLineage.csproj",

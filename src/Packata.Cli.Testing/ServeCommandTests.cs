@@ -246,6 +246,20 @@ public class ServeCommandTests
         }, "--formats", "ndjson");
     }
 
+    [Test]
+    public async Task ServesExternalUnitConversion()
+    {
+        using var workspace = new CliWorkspace();
+        var path = UnitConversionFixture.Write(workspace);
+        await WithServedAsset(path, "converted", async (http, asset) =>
+        {
+            var rows = await ReadNdjson(http, asset.GetProperty("dataUrl").GetString());
+            Assert.That(rows, Has.Length.EqualTo(2));
+            using var first = JsonDocument.Parse(rows[0]);
+            Assert.That(decimal.Parse(first.RootElement.GetProperty("power").GetString()!, System.Globalization.CultureInfo.InvariantCulture), Is.EqualTo(1.5m));
+            Assert.That(first.RootElement.GetProperty("label").GetString(), Is.EqualTo("first"));
+        }, "--formats", "ndjson");
+    }
     private static async Task<string[]> ReadNdjson(HttpClient http, string? url)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
