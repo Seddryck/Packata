@@ -287,6 +287,8 @@ jobs:
             src/Packata.ResourceReaders.KeyValue/obj
             src/Packata.ResourceReaders.Ndjson/bin/Release
             src/Packata.ResourceReaders.Ndjson/obj
+            src/Packata.ResourceReaders.Avro/bin/Release
+            src/Packata.ResourceReaders.Avro/obj
             src/Packata.ResourceReaders.Parquet/bin/Release
             src/Packata.ResourceReaders.Parquet/obj
             src/Packata.ResourceReaders.WebLogs/bin/Release
@@ -351,6 +353,7 @@ jobs:
             'Packata.ResourceReaders.FixedWidth',
             'Packata.ResourceReaders.KeyValue',
             'Packata.ResourceReaders.Ndjson',
+            'Packata.ResourceReaders.Avro',
             'Packata.ResourceReaders.Parquet',
             'Packata.ResourceReaders.WebLogs',
             'Packata.Provisioners',
