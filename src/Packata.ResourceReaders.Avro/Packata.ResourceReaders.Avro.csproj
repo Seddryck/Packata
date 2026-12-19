@@ -4,6 +4,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Packata.ResourceReaders\Packata.ResourceReaders.csproj" />
+    <!-- Writer schema inspection preserves Avro annotations and logical types before native decoding. -->
     <PackageReference Include="Apache.Avro" Version="1.12.2" />
+    <PackageReference Include="PocketCsvReader.Avro" Version="2.111.0" />
   </ItemGroup>
 </Project>

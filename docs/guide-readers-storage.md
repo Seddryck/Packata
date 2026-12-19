@@ -229,8 +229,9 @@ The format is selected by the `.avro` extension, explicit `avro` format,
 or `application/avro` and `application/vnd.apache.avro` media types.
 The reader uses the embedded writer schema and exposes column names and types
 before the first record, including for empty containers. Records are decoded
-incrementally in container block order. The supported internal codecs are
-`null` (uncompressed) and `deflate`.
+incrementally through PocketCsvReader.Avro. Its native decoder currently requires
+a Windows x64 process. The supported internal codecs are `null` (uncompressed),
+`deflate`, `snappy`, `zstandard`, `bzip2`, and `xz`.
 
 | Avro field | .NET type |
 | --- | --- |

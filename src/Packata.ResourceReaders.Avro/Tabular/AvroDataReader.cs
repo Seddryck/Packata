@@ -2,17 +2,18 @@ using System.Data;
 using System.Globalization;
 using System.Text.Json;
 using global::Avro;
-using global::Avro.File;
-using global::Avro.Generic;
+using global::Avro.IO;
+using PocketCsvReader;
+using PocketAvroReader = PocketCsvReader.Avro.AvroReader;
 
 namespace Packata.ResourceReaders.Avro.Tabular;
 
 /// <summary>Streams flat records from Avro object container files.</summary>
 public sealed class AvroDataReader : IDataReader
 {
-    private readonly List<IFileReader<GenericRecord>> _readers = [];
+    private readonly List<IDataReader> _readers = [];
     private readonly IReadOnlyList<string> _paths;
-    private readonly Column[] _columns;
+    private Column[] _columns;
     private int _file;
     private object[]? _values;
     private bool _closed;
@@ -29,21 +30,11 @@ public sealed class AvroDataReader : IDataReader
                 var path = paths[index];
                 try
                 {
-                    var reader = DataFileReader<GenericRecord>.OpenReader(streams[index], leaveOpen: true);
-                    _readers.Add(reader);
-                    var codec = reader.GetMetaKeys().Contains("avro.codec") ? reader.GetMetaString("avro.codec") : "null";
-                    if (codec is not ("null" or "deflate"))
-                        throw new NotSupportedException($"Unsupported Avro codec '{codec}'.");
-
-                    var columns = ReadColumns(reader);
-                    if (index == 0)
-                        _columns = columns;
-                    else
-                        ValidateShape(columns);
+                    _readers.Add(OpenFile(streams[index], index == 0));
                 }
-                catch (FileNotFoundException error) when (error.FileName?.StartsWith("Avro.File.", StringComparison.Ordinal) == true)
+                catch (PlatformNotSupportedException error)
                 {
-                    throw new NotSupportedException($"Avro file '{path}': unsupported Avro codec ({error.FileName}).", error);
+                    throw new PlatformNotSupportedException($"Avro file '{path}': {error.Message}", error);
                 }
                 catch (NotSupportedException error)
                 {
@@ -62,13 +53,57 @@ public sealed class AvroDataReader : IDataReader
         }
     }
 
-    private static Column[] ReadColumns(IFileReader<GenericRecord> reader)
+    private IDataReader OpenFile(Stream stream, bool first)
     {
-        if (reader.GetSchema() is not RecordSchema record)
+        var header = new AvroHeaderStream(stream);
+        try
+        {
+            var columns = ReadColumns(header);
+            if (first)
+                _columns = columns;
+            else
+                ValidateShape(columns);
+
+            header.Replay();
+            return new PocketAvroReader().ToDataReader(
+                ReaderSource.From(header, leaveOpen: false), _columns.Select(column => column.Name).ToArray());
+        }
+        catch
+        {
+            header.Dispose();
+            throw;
+        }
+    }
+
+    private static Column[] ReadColumns(Stream header)
+    {
+        var decoder = new BinaryDecoder(header);
+        var magic = new byte[4];
+        decoder.ReadFixed(magic);
+        if (!magic.AsSpan().SequenceEqual("Obj\u0001"u8))
+            throw new InvalidDataException("Invalid Avro object container signature.");
+
+        var metadata = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        for (var count = decoder.ReadMapStart(); count > 0; count = decoder.ReadMapNext())
+        {
+            for (long index = 0; index < count; index++)
+                metadata.Add(decoder.ReadString(), decoder.ReadBytes());
+        }
+
+        var codec = metadata.TryGetValue("avro.codec", out var encodedCodec)
+            ? System.Text.Encoding.UTF8.GetString(encodedCodec) : "null";
+        if (codec is not ("null" or "deflate" or "snappy" or "zstandard" or "bzip2" or "xz"))
+            throw new NotSupportedException($"Unsupported Avro codec '{codec}'.");
+
+        if (!metadata.TryGetValue("avro.schema", out var schemaBytes))
+            throw new InvalidDataException("Missing Avro writer schema.");
+
+        var schemaText = System.Text.Encoding.UTF8.GetString(schemaBytes);
+        if (Schema.Parse(schemaText) is not RecordSchema record)
             throw new NotSupportedException("The writer schema must be a flat record.");
 
-        // Avro may fall back to the physical schema for unknown or invalid logical annotations.
-        using var schema = JsonDocument.Parse(reader.GetMetaString("avro.schema"));
+        // Retain original annotations that the schema parser may otherwise ignore.
+        using var schema = JsonDocument.Parse(schemaBytes);
         var rawFields = schema.RootElement.GetProperty("fields").EnumerateArray().ToArray();
         return record.Fields.Select((field, index) => ReadColumn(field, rawFields[index].GetProperty("type"))).ToArray();
     }
@@ -173,14 +208,13 @@ public sealed class AvroDataReader : IDataReader
             while (_file < _readers.Count)
             {
                 var reader = _readers[_file];
-                if (!reader.HasNext())
+                if (!reader.Read())
                 {
                     _file++;
                     continue;
                 }
 
-                var record = reader.Next();
-                _values = _columns.Select(column => ConvertValue(record[column.Name])).ToArray();
+                _values = _columns.Select((column, ordinal) => ConvertValue(reader.GetValue(ordinal), column)).ToArray();
                 return true;
             }
             return false;
@@ -193,12 +227,13 @@ public sealed class AvroDataReader : IDataReader
         }
     }
 
-    private static object ConvertValue(object? value) => value switch
+    private static object ConvertValue(object value, Column column) => value switch
     {
-        null => DBNull.Value,
-        GenericEnum symbol => symbol.Value,
-        GenericFixed fixedValue => fixedValue.Value.ToArray(),
-        AvroDecimal number => (decimal)number,
+        DBNull => value,
+        string text when column.Type == typeof(Guid) => Guid.Parse(text),
+        byte[] bytes when column.Type == typeof(Guid) => new Guid(bytes, bigEndian: true),
+        DateTimeOffset stamp when column.Shape.StartsWith("local-timestamp-", StringComparison.Ordinal) => stamp.DateTime,
+        DateTimeOffset stamp => stamp.UtcDateTime,
         _ => value
     };
 
