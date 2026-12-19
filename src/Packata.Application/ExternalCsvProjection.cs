@@ -85,11 +85,25 @@ internal static class ExternalCsvProjection
         if (baseUri is not { IsFile: true, IsUnc: false } || transform.Sources is not [{ AssetId: null } source])
             throw Failure(output, transform, "Supply one relative local ODCS contract reference per computed property.");
 
+        var (locator, path) = ParseLocalReference(baseUri, output, transform, source.Reference);
+
+        if (transform.UnitConversion is not null)
+        {
+            var (assetId, fieldId) = UnitConversionBinding.PropertyIds(output, transform, locator.Segments);
+            return new(transform, path, assetId, locator.Version, fieldId);
+        }
+        if (locator.Segments is not ["schema", var id])
+            throw Failure(output, transform, "Use a contract file followed by '#/schema/<stable-id>'.");
+        return new(transform, path, id, locator.Version);
+    }
+
+    private static (DefinitionLocator Locator, string Path) ParseLocalReference(Uri baseUri, DataAsset output, FieldLineage transform, string reference)
+    {
         DefinitionLocator locator;
         string path;
         try
         {
-            locator = DefinitionLocator.Parse(source.Reference);
+            locator = DefinitionLocator.Parse(reference);
             path = Path.GetFullPath(locator.File, baseUri.LocalPath);
         }
         catch (DefinitionResolutionException exception)
@@ -101,14 +115,7 @@ internal static class ExternalCsvProjection
             throw Failure(output, transform, "The relative contract path is invalid.");
         }
 
-        if (transform.UnitConversion is not null)
-        {
-            var (assetId, fieldId) = UnitConversionBinding.PropertyIds(output, transform, locator.Segments);
-            return new(transform, path, assetId, locator.Version, fieldId);
-        }
-        if (locator.Segments is not ["schema", var id])
-            throw Failure(output, transform, "Use a contract file followed by '#/schema/<stable-id>'.");
-        return new(transform, path, id, locator.Version);
+        return (locator, path);
     }
 
     private static async Task<ContractDocument> LoadSourceAsync(ContractDocument document, DataAsset output,

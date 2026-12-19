@@ -268,18 +268,23 @@ internal static class InferredDescriptorWriter
         var type = field.LogicalType switch { "timestamp" => "datetime", null => "any", _ => field.LogicalType };
         var result = FieldMetadata(field, "type", type);
         if (field.Unit is not null) Warn(warnings, field.Name, "Data Package cannot represent the declared unit as field metadata.");
-        if (field.Measurement is { } measurement)
-        {
-            if (measurement.Unit is { } unit) result["packata:unit"] = unit;
-            if (measurement.UnitReference is { } reference) result["packata:unitReference"] = reference;
-            if (measurement.QuantityKind is { } kind) result["packata:quantityKind"] = kind;
-        }
+        AddDataPackageMeasurement(result, field.Measurement);
         if (CanWriteDataPackageFormat(field.Format, type, direct)) result[FormatKey] = field.Format;
         if (field.Required && !allRequired)
             Warn(warnings, field.Name, "Data Package field matching cannot preserve individual presence requirements in a mixed schema.");
         var constraints = DataPackageConstraints(field, warnings);
         if (constraints.Count > 0) result["constraints"] = constraints;
         return result;
+    }
+
+    private static void AddDataPackageMeasurement(Dictionary<string, object?> result, MeasurementDescriptor? measurement)
+    {
+        if (measurement is not null)
+        {
+            if (measurement.Unit is { } unit) result["packata:unit"] = unit;
+            if (measurement.UnitReference is { } reference) result["packata:unitReference"] = reference;
+            if (measurement.QuantityKind is { } kind) result["packata:quantityKind"] = kind;
+        }
     }
 
     private static bool CanWriteDataPackageFormat(string? format, string type, bool direct) =>

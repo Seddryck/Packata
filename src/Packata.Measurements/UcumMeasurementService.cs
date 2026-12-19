@@ -14,16 +14,17 @@ public static class UcumMeasurementService
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);
-        const string difference = "http://qudt.org/vocab/quantitykind/TemperatureDifference";
+        var difference = MeasurementVocabulary.Identifier("quantitykind", "TemperatureDifference");
         var sourceDifference = source.QuantityKind == difference;
         var targetDifference = target.QuantityKind == difference;
-        var plan = Bind(source.Unit ?? throw new ArgumentException("Source UCUM unit is missing."),
-            target.Unit ?? throw new ArgumentException("Target UCUM unit is missing."));
+        var sourceUnit = source.Unit ?? throw new ArgumentException("Source UCUM unit is missing.");
+        var targetUnit = target.Unit ?? throw new ArgumentException("Target UCUM unit is missing.");
+        var plan = Bind(sourceUnit, targetUnit);
         if (sourceDifference != targetDifference)
             throw new ArgumentException("Temperature differences require explicit TemperatureDifference quantity kinds on both properties.");
         if (sourceDifference)
         {
-            if (Temperature(source.Unit!) is null || Temperature(target.Unit!) is null)
+            if (Temperature(sourceUnit) is null || Temperature(targetUnit) is null)
                 throw new ArgumentException("Temperature differences currently support K, Cel and [degF].");
             return plan with { Offset = 0 };
         }
@@ -102,10 +103,11 @@ public static class UcumMeasurementService
 
     private static HashSet<string> ReadSpecialUnits()
     {
-        using var stream = typeof(UCUM).Assembly.GetManifestResourceStream("Fhir.Metrics.Data.ucum-essence.xml")!;
+        using var stream = typeof(UCUM).Assembly.GetManifestResourceStream("Fhir.Metrics.Data.ucum-essence.xml")
+            ?? throw new InvalidOperationException("The pinned UCUM definitions are missing.");
         return XDocument.Load(stream).Descendants().Where(element => element.Name.LocalName == "unit"
             && (string?)element.Attribute("isSpecial") == "yes")
-            .Select(element => (string)element.Attribute("Code")!).ToHashSet(StringComparer.Ordinal);
+            .Select(element => (string?)element.Attribute("Code")).OfType<string>().ToHashSet(StringComparer.Ordinal);
     }
 }
 

@@ -23,8 +23,10 @@ public sealed class MeasurementVocabulary
     private static MeasurementVocabulary LoadBuiltIn()
     {
         var assembly = typeof(MeasurementVocabulary).Assembly;
-        using var units = new StreamReader(assembly.GetManifestResourceStream("Packata.Measurements.Vocabulary.qudt-3.5.5-units.tsv")!);
-        using var kinds = new StreamReader(assembly.GetManifestResourceStream("Packata.Measurements.Vocabulary.qudt-3.5.5-quantitykinds.tsv")!);
+        using var units = new StreamReader(assembly.GetManifestResourceStream("Packata.Measurements.Vocabulary.qudt-3.5.5-units.tsv")
+            ?? throw new InvalidOperationException("The pinned QUDT unit snapshot is missing."));
+        using var kinds = new StreamReader(assembly.GetManifestResourceStream("Packata.Measurements.Vocabulary.qudt-3.5.5-quantitykinds.tsv")
+            ?? throw new InvalidOperationException("The pinned QUDT quantity-kind snapshot is missing."));
         return new("3.5.5", units, kinds);
     }
 
@@ -43,9 +45,13 @@ public sealed class MeasurementVocabulary
     internal string[]? FindUnit(string uri) => Find(uri, "unit", units);
     internal string[]? FindKind(string uri) => Find(uri, "quantitykind", kinds);
 
+    // QUDT uses HTTP identifiers as vocabulary keys; these URIs are never requested.
+    internal static string Identifier(string category, string identifier)
+        => new UriBuilder(Uri.UriSchemeHttp, "qudt.org") { Path = $"vocab/{category}/{identifier}" }.Uri.AbsoluteUri;
+
     private static string[]? Find(string uri, string category, Dictionary<string, string[]> entries)
     {
-        var prefix = $"http://qudt.org/vocab/{category}/";
+        var prefix = Identifier(category, "");
         return uri.StartsWith(prefix, StringComparison.Ordinal) ? entries.GetValueOrDefault(uri[prefix.Length..]) : null;
     }
 }
@@ -57,66 +63,82 @@ public static class MeasurementValidation
     {
         if (unit is null && reference is null && kind is null) return null;
         vocabulary ??= MeasurementVocabulary.Default;
-        string? Text(object? value, string name)
-        {
-            if (value is null) return null;
-            if (value is string text && !string.IsNullOrWhiteSpace(text)) return text;
-            diagnostics.Add(new("MEASUREMENT_VALUE", MappingSeverity.Error, path, $"Measurement {name} must be a non-empty string."));
-            return null;
-        }
-        var descriptor = new MeasurementDescriptor(Text(unit, "unit"), Text(reference, "unitReference"), Text(kind, "quantityKind"));
+        var descriptor = new MeasurementDescriptor(ReadText(unit, "unit", path, diagnostics),
+            ReadText(reference, "unitReference", path, diagnostics), ReadText(kind, "quantityKind", path, diagnostics));
         if (logicalType is not ("number" or "integer" or "float" or "decimal"))
             diagnostics.Add(new("MEASUREMENT_TYPE", MappingSeverity.Error, path, "Measurement declarations require a numeric field."));
-        if (descriptor.Unit is { } code)
+        ValidateUcum(descriptor.Unit, path, diagnostics);
+        var knownUnit = Resolve(descriptor.UnitReference, vocabulary.FindUnit, vocabulary.Version, path, diagnostics);
+        var knownKind = Resolve(descriptor.QuantityKind, vocabulary.FindKind, vocabulary.Version, path, diagnostics);
+        if (knownUnit is not null)
         {
-            try { UcumMeasurementService.Validate(code); }
-            catch (ArgumentException error) { diagnostics.Add(new("MEASUREMENT_UCUM", MappingSeverity.Error, path, error.Message)); }
-        }
-        string[]? Resolve(string? value, Func<string, string[]?> lookup)
-        {
-            if (value is null) return null;
-            if (!Uri.TryCreate(value, UriKind.Absolute, out _))
-                diagnostics.Add(new("MEASUREMENT_URI", MappingSeverity.Error, path, $"'{value}' must be an absolute URI."));
-            else if (lookup(value) is { } found) return found;
-            else diagnostics.Add(new("MEASUREMENT_UNRESOLVED", MappingSeverity.Warning, path, $"'{value}' could not be resolved in QUDT {vocabulary.Version}."));
-            return null;
-        }
-        var knownUnit = Resolve(descriptor.UnitReference, vocabulary.FindUnit);
-        var knownKind = Resolve(descriptor.QuantityKind, vocabulary.FindKind);
-        if (knownUnit is not null && descriptor.Unit is { } declared)
-        {
-            var codes = knownUnit[0].Split('|', StringSplitOptions.RemoveEmptyEntries);
-            if (codes is [var mapped])
-            {
-                try
-                {
-                    var conversion = UcumMeasurementService.Bind(descriptor, descriptor with { Unit = mapped });
-                    if (conversion != new UnitConversionPlan(1, 0))
-                        diagnostics.Add(new("MEASUREMENT_EQUIVALENCE", MappingSeverity.Error, path, $"UCUM '{declared}' is not equivalent to QUDT unit '{descriptor.UnitReference}'."));
-                }
-                catch (IncompatibleUnitException error)
-                {
-                    diagnostics.Add(new("MEASUREMENT_EQUIVALENCE", MappingSeverity.Error, path, error.Message));
-                }
-                catch (ArgumentException)
-                {
-                    diagnostics.Add(new("MEASUREMENT_UNVERIFIED", MappingSeverity.Warning, path, $"UCUM equivalence with '{descriptor.UnitReference}' is unverified in QUDT {vocabulary.Version}."));
-                }
-            }
-            else
-            {
-                diagnostics.Add(new("MEASUREMENT_UNVERIFIED", MappingSeverity.Warning, path, $"No unique UCUM cross-reference for '{descriptor.UnitReference}' in QUDT {vocabulary.Version}."));
-            }
-        }
-        if (knownUnit is not null && knownKind is not null)
-        {
-            var kinds = knownUnit[1].Split('|', StringSplitOptions.RemoveEmptyEntries);
-            var kindId = descriptor.QuantityKind!.Split('/')[^1];
-            if (knownUnit[2].Length > 0 && knownKind[0].Length > 0 && knownUnit[2] != knownKind[0])
-                diagnostics.Add(new("MEASUREMENT_QUANTITY_KIND", MappingSeverity.Error, path, $"QUDT {vocabulary.Version} declares incompatible dimensions for the unit and quantity kind."));
-            else if (!kinds.Contains(kindId, StringComparer.Ordinal))
-                diagnostics.Add(new("MEASUREMENT_QUANTITY_KIND", MappingSeverity.Warning, path, $"The unit and quantity kind relationship is unverified in QUDT {vocabulary.Version}."));
+            CheckEquivalence(descriptor, knownUnit, vocabulary.Version, path, diagnostics);
+            if (knownKind is not null && descriptor.QuantityKind is { } quantityKind)
+                CheckQuantityKind(quantityKind, knownUnit, knownKind, vocabulary.Version, path, diagnostics);
         }
         return descriptor;
+    }
+
+    private static string? ReadText(object? value, string name, string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (value is null) return null;
+        if (value is string text && !string.IsNullOrWhiteSpace(text)) return text;
+        diagnostics.Add(new("MEASUREMENT_VALUE", MappingSeverity.Error, path, $"Measurement {name} must be a non-empty string."));
+        return null;
+    }
+
+    private static void ValidateUcum(string? code, string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (code is null) return;
+        try { UcumMeasurementService.Validate(code); }
+        catch (ArgumentException error) { diagnostics.Add(new("MEASUREMENT_UCUM", MappingSeverity.Error, path, error.Message)); }
+    }
+
+    private static string[]? Resolve(string? value, Func<string, string[]?> lookup, string version,
+        string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (value is null) return null;
+        if (!Uri.TryCreate(value, UriKind.Absolute, out _))
+            diagnostics.Add(new("MEASUREMENT_URI", MappingSeverity.Error, path, $"'{value}' must be an absolute URI."));
+        else if (lookup(value) is { } found) return found;
+        else diagnostics.Add(new("MEASUREMENT_UNRESOLVED", MappingSeverity.Warning, path, $"'{value}' could not be resolved in QUDT {version}."));
+        return null;
+    }
+
+    private static void CheckEquivalence(MeasurementDescriptor descriptor, string[] knownUnit, string version,
+        string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (descriptor.Unit is not { } declared) return;
+        var codes = knownUnit[0].Split('|', StringSplitOptions.RemoveEmptyEntries);
+        if (codes is not [var mapped])
+        {
+            diagnostics.Add(new("MEASUREMENT_UNVERIFIED", MappingSeverity.Warning, path, $"No unique UCUM cross-reference for '{descriptor.UnitReference}' in QUDT {version}."));
+            return;
+        }
+        try
+        {
+            var conversion = UcumMeasurementService.Bind(descriptor, descriptor with { Unit = mapped });
+            if (conversion != new UnitConversionPlan(1, 0))
+                diagnostics.Add(new("MEASUREMENT_EQUIVALENCE", MappingSeverity.Error, path, $"UCUM '{declared}' is not equivalent to QUDT unit '{descriptor.UnitReference}'."));
+        }
+        catch (IncompatibleUnitException error)
+        {
+            diagnostics.Add(new("MEASUREMENT_EQUIVALENCE", MappingSeverity.Error, path, error.Message));
+        }
+        catch (ArgumentException)
+        {
+            diagnostics.Add(new("MEASUREMENT_UNVERIFIED", MappingSeverity.Warning, path, $"UCUM equivalence with '{descriptor.UnitReference}' is unverified in QUDT {version}."));
+        }
+    }
+
+    private static void CheckQuantityKind(string quantityKind, string[] knownUnit, string[] knownKind, string version,
+        string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        var kinds = knownUnit[1].Split('|', StringSplitOptions.RemoveEmptyEntries);
+        var kindId = quantityKind.Split('/')[^1];
+        if (knownUnit[2].Length > 0 && knownKind[0].Length > 0 && knownUnit[2] != knownKind[0])
+            diagnostics.Add(new("MEASUREMENT_QUANTITY_KIND", MappingSeverity.Error, path, $"QUDT {version} declares incompatible dimensions for the unit and quantity kind."));
+        else if (!kinds.Contains(kindId, StringComparer.Ordinal))
+            diagnostics.Add(new("MEASUREMENT_QUANTITY_KIND", MappingSeverity.Warning, path, $"The unit and quantity kind relationship is unverified in QUDT {version}."));
     }
 }

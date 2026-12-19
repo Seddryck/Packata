@@ -39,9 +39,10 @@ internal sealed class CsvComputedProjection
         var mapper = new RuntimeTypeMapper();
         return context.Schema!.Fields.Select((field, ordinal) =>
         {
-            var type = context.FieldBindings.TryGetValue(ordinal, out var binding) ? binding.RuntimeType
-                : decodeCategories && field.ValueDomain?.Entries?.Any(entry => entry.Label is not null) == true
-                    ? typeof(string) : ResolveType(mapper, field);
+            Type type;
+            if (context.FieldBindings.TryGetValue(ordinal, out var binding)) type = binding.RuntimeType;
+            else if (decodeCategories && field.ValueDomain?.Entries?.Any(entry => entry.Label is not null) == true) type = typeof(string);
+            else type = ResolveType(mapper, field);
             return new SourceField(field, ordinal, type);
         }).ToArray();
     }
@@ -83,22 +84,27 @@ internal sealed class CsvComputedProjection
                 continue;
             }
 
-            var nativeName = output.Name;
-            // PocketCsvReader appends computed fields and requires names distinct from the physical headers.
-            if (SourceOrdinals.ContainsKey(nativeName))
-            {
-                nativeName = $"__packata_{index}";
-                while (!reserved.Add(nativeName)) nativeName += "_";
-            }
-            var outputType = output.LogicalType == "timestamp"
-                && !output.Constraints.Any(constraint => constraint is { Kind: "timezone", Value: true })
-                ? typeof(DateTime) : ResolveType(mapper, output);
+            var nativeName = ComputedName(output.Name, index, reserved);
+            var outputType = ResolveOutputType(mapper, output);
             computed.Add(transform.UnitConversion is not null ? CompileUnitConversion(output, nativeName, outputType, transform)
                 : Compile(output.Name, nativeName, outputType, FieldLineage.GetExpressifExpression(transform.Logic)!));
             columns[index] = new(output.Name, nativeName, outputType);
         }
         return (columns, computed.ToArray());
     }
+
+    private string ComputedName(string name, int index, HashSet<string> reserved)
+    {
+        // PocketCsvReader appends computed fields and requires names distinct from the physical headers.
+        if (!SourceOrdinals.ContainsKey(name)) return name;
+        var builder = new System.Text.StringBuilder($"__packata_{index}");
+        while (!reserved.Add(builder.ToString())) builder.Append('_');
+        return builder.ToString();
+    }
+
+    private static Type ResolveOutputType(RuntimeTypeMapper mapper, DataField output)
+        => output.LogicalType == "timestamp" && !output.Constraints.Any(constraint => constraint is { Kind: "timezone", Value: true })
+            ? typeof(DateTime) : ResolveType(mapper, output);
 
     internal IReadOnlyDictionary<string, int> SourceOrdinals { get; }
 
@@ -143,20 +149,7 @@ internal sealed class CsvComputedProjection
     {
         try
         {
-            if (column.Conversion is { } conversion)
-            {
-                if (cells.IsNull(0) || cells[0].IsEmpty) return null;
-                var value = ReadCell(cells, column.Inputs[0].Field, 0);
-                if ((value is double d && !double.IsFinite(d)) || (value is float f && !float.IsFinite(f))) throw new OverflowException();
-                if (conversion == new UnitConversionPlan(1, 0)) return value;
-                if (column.RuntimeType == typeof(double) || column.RuntimeType == typeof(float))
-                {
-                    var converted = conversion.Convert(Convert.ToDouble(value, CultureInfo.InvariantCulture));
-                    if (!double.IsFinite(converted) || (column.RuntimeType == typeof(float) && !float.IsFinite((float)converted))) throw new OverflowException();
-                    return converted;
-                }
-                return conversion.Convert(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
-            }
+            if (column.Conversion is { } conversion) return EvaluateUnitConversion(column, conversion, cells);
             var record = new Dictionary<string, object?>(column.Inputs.Length, StringComparer.Ordinal);
             for (var index = 0; index < column.Inputs.Length; index++)
             {
@@ -170,6 +163,30 @@ internal sealed class CsvComputedProjection
         {
             throw Error(column.Name, column.Conversion is not null ? $"Unit conversion {column.Units} failed for the current CSV row." : "Expression evaluation failed for the current CSV row.", error);
         }
+    }
+
+    private object? EvaluateUnitConversion(ComputedColumn column, UnitConversionPlan conversion, ComputedFieldInputs cells)
+    {
+        if (cells.IsNull(0) || cells[0].IsEmpty) return null;
+        var value = ReadCell(cells, column.Inputs[0].Field, 0);
+        EnsureFinite(value);
+        if (conversion == new UnitConversionPlan(1, 0)) return value;
+        if (column.RuntimeType == typeof(double) || column.RuntimeType == typeof(float))
+            return ConvertFloatingPoint(column.RuntimeType, conversion, value);
+        return conversion.Convert(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+    }
+
+    private static void EnsureFinite(object value)
+    {
+        if ((value is double d && !double.IsFinite(d)) || (value is float f && !float.IsFinite(f))) throw new OverflowException();
+    }
+
+    private static double ConvertFloatingPoint(Type type, UnitConversionPlan conversion, object value)
+    {
+        var converted = conversion.Convert(Convert.ToDouble(value, CultureInfo.InvariantCulture));
+        EnsureFinite(converted);
+        if (type == typeof(float)) EnsureFinite((float)converted);
+        return converted;
     }
 
     private T ConvertResult<T>(ComputedColumn column, object? result)
@@ -237,14 +254,13 @@ internal sealed class CsvComputedProjection
     {
         if (transform.Sources is not [{ Fields: [var field] }]) throw Error(output.Name, "Unit conversion requires one resolved source property.");
         var input = FindSource(field, output.Name);
-        var sourceUnit = input.Field.Measurement?.Unit;
-        var targetUnit = output.Measurement?.Unit;
-        var units = $"'{input.Field.StableId ?? input.Name}' ({sourceUnit}) to '{output.StableId ?? output.Name}' ({targetUnit})";
-        if (!IsNumeric(Type.GetTypeCode(type)) || !IsNumeric(Type.GetTypeCode(input.RuntimeType)) || sourceUnit is null || targetUnit is null)
-            throw Error(output.Name, $"Unit conversion {units} requires numeric source and target properties with declared UCUM units.");
+        var source = input.Field.Measurement;
+        var target = output.Measurement;
+        var units = DescribeUnits(input, output);
+        ValidateMeasurementTypes(output, input, type, units);
         try
         {
-            var conversion = transform.UnitConversion?.Plan ?? UcumMeasurementService.Bind(input.Field.Measurement!, output.Measurement!);
+            var conversion = transform.UnitConversion?.Plan ?? UcumMeasurementService.Bind(source!, target!);
             return new(output.Name, nativeName, type, null, [new(field, input)], conversion, units);
         }
         catch (Exception exception) when (exception is ArgumentException or OverflowException)
@@ -252,6 +268,16 @@ internal sealed class CsvComputedProjection
             throw Error(output.Name, $"Cannot bind unit conversion {units}: {exception.Message}", exception);
         }
     }
+    private static string DescribeUnits(SourceField input, DataField output)
+        => $"'{input.Field.StableId ?? input.Name}' ({input.Field.Measurement?.Unit}) to '{output.StableId ?? output.Name}' ({output.Measurement?.Unit})";
+
+    private void ValidateMeasurementTypes(DataField output, SourceField input, Type type, string units)
+    {
+        if (!IsNumeric(Type.GetTypeCode(type)) || !IsNumeric(Type.GetTypeCode(input.RuntimeType))
+            || input.Field.Measurement?.Unit is null || output.Measurement?.Unit is null)
+            throw Error(output.Name, $"Unit conversion {units} requires numeric source and target properties with declared UCUM units.");
+    }
+
     private SourceField FindSource(string name, string property)
     {
         var matches = _source.Where(input => input.Field.Name == name || input.Name == name).ToArray();
