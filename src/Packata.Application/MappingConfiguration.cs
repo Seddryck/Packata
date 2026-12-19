@@ -29,6 +29,9 @@ internal static class MappingConfiguration
         OdcsPrefix + "field.defaultValue",
         OdcsPrefix + "field.defaultExpression",
         OdcsPrefix + "field.physicalTypeContext",
+        OdcsPrefix + "field.quantityKind",
+        OdcsPrefix + "field.unitReference",
+        OdcsPrefix + "field.unit",
         OdcsPrefix + "server.delimiter",
         OdcsPrefix + "server.quoteChar",
         OdcsPrefix + "server.lineTerminator",
@@ -40,6 +43,9 @@ internal static class MappingConfiguration
         DefaultValueKey,
         DefaultExpressionKey,
         PhysicalTypeContextKey,
+        "mapping.datapackage.field.quantityKind",
+        "mapping.datapackage.field.unitReference",
+        "mapping.datapackage.field.unit",
     ];
 
     internal static IEnumerable<string> SettingKeys => Keys.Select(key => key);
@@ -76,6 +82,9 @@ internal static class MappingConfiguration
                 DefaultValue = ReadOdcs(settings, OdcsPrefix + "field.defaultValue"),
                 DefaultExpression = ReadOdcs(settings, OdcsPrefix + "field.defaultExpression"),
                 PhysicalTypeContext = ReadOdcs(settings, OdcsPrefix + "field.physicalTypeContext"),
+                QuantityKind = ReadOdcs(settings, OdcsPrefix + "field.quantityKind"),
+                UnitReference = ReadOdcs(settings, OdcsPrefix + "field.unitReference"),
+                Unit = ReadOdcs(settings, OdcsPrefix + "field.unit"),
             },
             Server = new()
             {
@@ -94,6 +103,9 @@ internal static class MappingConfiguration
             DefaultValue = ReadDataPackage(settings, DefaultValueKey),
             DefaultExpression = ReadDataPackage(settings, DefaultExpressionKey),
             PhysicalTypeContext = ReadDataPackage(settings, PhysicalTypeContextKey),
+            QuantityKind = ReadDataPackage(settings, "mapping.datapackage.field.quantityKind"),
+            UnitReference = ReadDataPackage(settings, "mapping.datapackage.field.unitReference"),
+            Unit = ReadDataPackage(settings, "mapping.datapackage.field.unit"),
         };
         try
         {

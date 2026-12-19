@@ -80,6 +80,9 @@ Prefix these IDs with `mapping.odcs.`. The built-in vendor is `packata`, and the
 | `field.defaultValue` | Schema property | Typed literal object with string `type` and `value`. Conflicts with a default expression. Absent means no literal default. |
 | `field.defaultExpression` | Schema property | Expression object with `kind` and the members supported for that kind. Conflicts with a default value. Absent means no expression default. |
 | `field.physicalTypeContext` | Schema property | Object with `provider` and/or `dialect`, plus optional `server`. Absent uses an unambiguous bound database endpoint. See [spatial declarations]({{ '/reference/dotnet/type-mapping/' | relative_url }}). |
+| `field.unit` | Schema property | Case-sensitive UCUM code. Absent means no declared unit. |
+| `field.unitReference` | Schema property | Absolute unit vocabulary URI. |
+| `field.quantityKind` | Schema property | Absolute quantity-kind vocabulary URI. |
 | `server.delimiter` | Server | Delimited readers use a single character. Absent keeps any native delimiter or the existing reader defaults. |
 | `server.quoteChar` | Server | Delimited readers use a single character. Absent keeps the reader's default. |
 | `server.lineTerminator` | Server | Delimited readers use a line ending string. Absent keeps the reader's default. |
@@ -93,12 +96,15 @@ Server bindings map options for CSV, TSV, PSV, XLS and XLSX. Each reader applies
 
 ## Data Package v2 bindings
 
-Prefix these IDs with `mapping.datapackage.`. Entries are read from each field's `packata:customProperties` list.
+Prefix these IDs with `mapping.datapackage.`. Entries are read from each field's `packata:customProperties` list, except the built-in measurement declarations which use `packata:unit`, `packata:unitReference`, and `packata:quantityKind` directly on the field. Measurement replacement selectors read the custom-properties list.
 
 | Binding ID | Source owner | Built-in property | Payload and behavior when absent |
 | --- | --- | --- | --- |
 | `field.defaultValue` | Field | `defaultValue` | Typed literal object with string `type` and `value`. Conflicts with a default expression. Absent means no literal default. |
 | `field.defaultExpression` | Field | `defaultExpression` | Expression object with `kind` and the members supported for that kind. Conflicts with a default value. Absent means no expression default. |
 | `field.physicalTypeContext` | Field | `physicalTypeContext` | Object with `provider` and/or `dialect`, plus optional `server`. Absent uses an unambiguous database connection. |
+| `field.unit` | Field | `packata:unit` | Case-sensitive UCUM code. |
+| `field.unitReference` | Field | `packata:unitReference` | Absolute unit vocabulary URI. |
+| `field.quantityKind` | Field | `packata:quantityKind` | Absolute quantity-kind vocabulary URI. |
 
 Duplicate defaults are diagnosed. A field with neither kind of default produces no SQL `DEFAULT` clause.

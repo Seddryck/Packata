@@ -27,7 +27,7 @@ internal sealed class LineageExportCommand : AsyncCommand<LineageExportSettings>
             foreach (var diagnostic in mapped.Diagnostics) CommandOutput.Diagnostic(diagnostic);
             if (!mapped.IsSuccessful) return ExitCodes.InvalidDocument;
 
-            var asset = ContractSelection.Asset(mapped.RequireValue(), settings.Asset);
+            var asset = await ResolveAssetAsync(source, mapped.RequireValue(), settings.Asset, cancellationToken).ConfigureAwait(false);
             var result = OpenLineageExporter.Export(asset, new(
                 new(settings.JobNamespace, settings.JobName),
                 new(settings.DatasetNamespace, settings.OutputDataset),
@@ -48,6 +48,16 @@ internal sealed class LineageExportCommand : AsyncCommand<LineageExportSettings>
             CommandOutput.Diagnostic(CommandOutput.Failure(exception));
             return CommandOutput.FailureExitCode(exception);
         }
+    }
+
+    private static async Task<DataAsset> ResolveAssetAsync(ContractSource source, DataContract contract, string assetId, CancellationToken cancellationToken)
+    {
+        var asset = ContractSelection.Asset(contract, assetId);
+        if (!asset.Lineage.Any(lineage => lineage.UnitConversion is not null || FieldLineage.IsUnitConversionLogic(lineage.Logic))) return asset;
+        var external = await Packata.Application.DataPreviewService.SelectExternalRequestAsync(source.ParsedDocument, asset,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var request = external?.Request ?? Packata.Application.DataPreviewService.SelectRequest(contract, asset);
+        return request.DerivedCsv?.Asset ?? asset;
     }
 
     private static bool TryMapSourceDatasets(string[] mappings, out Dictionary<string, string> sources)

@@ -44,6 +44,7 @@ public sealed record DataAsset(
     CategoryTableDefinition? CategoryTable = null)
 {
     public IReadOnlyList<FieldLineage> Lineage { get; init; } = [];
+    public string? StableId { get; init; }
     public IReadOnlyList<EndpointBinding> EndpointBindings { get; init; } = EndpointBindings ?? [];
     public IReadOnlyList<DataQualityRule> QualityRules { get; init; } = QualityRules ?? [];
     public ExtensionMetadata Extensions { get; init; } = Extensions ?? ExtensionMetadata.Empty;
@@ -106,6 +107,8 @@ public sealed record DataField(
     /// <summary>Optional unit of the field's values, independent of their type or representation.</summary>
     /// <value>The original case-sensitive unit token, when declared.</value>
     public string? Unit { get; init; }
+    public MeasurementDescriptor? Measurement { get; init; }
+    public string? StableId { get; init; }
     public PhysicalTypeContext? PhysicalTypeContext { get; init; }
     public ColumnDefaultLiteral? DefaultValue { get; init; }
     public ColumnDefaultExpression? DefaultExpression { get; init; }

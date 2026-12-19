@@ -13,12 +13,14 @@
     <PackageReference Include="NetTopologySuite" Version="2.6.0" />
     <PackageReference Include="NetTopologySuite.IO.GeoJSON4STJ" Version="4.0.0" />
     <ProjectReference Include="..\Packata.Core\Packata.Core.csproj" />
+    <ProjectReference Include="..\Packata.Measurements\Packata.Measurements.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Packata.ResourceReaders.Testing" />
     <InternalsVisibleTo Include="Packata.ExtendedTypes" />
     <InternalsVisibleTo Include="Packata.ResourceReaders.Excel" />
+    <InternalsVisibleTo Include="Packata.ResourceReaders.Avro" />
     <InternalsVisibleTo Include="Packata.ResourceReaders.Parquet" />
     <InternalsVisibleTo Include="packata" />
     <InternalsVisibleTo Include="Packata.LanguageServer.Core" />

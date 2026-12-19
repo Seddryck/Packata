@@ -79,6 +79,7 @@ internal sealed class DataFormatResolver
         "text/x-w3c-log" => "w3c-log",
         "application/vnd.ms-excel" => "xls",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/avro" or "application/vnd.apache.avro" => "avro",
         "application/vnd.apache.parquet" => "parquet",
         _ => null
     };

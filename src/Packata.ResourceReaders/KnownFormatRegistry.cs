@@ -9,6 +9,8 @@ internal static class KnownFormatRegistry
         new("xlsx", ["xlsx", "xls"],
             ["application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
             "Packata.ResourceReaders.Excel", "AddExcel()"),
+        new("avro", ["avro"], ["application/avro", "application/vnd.apache.avro"],
+            "Packata.ResourceReaders.Avro", "AddAvro()"),
         new("parquet", ["parquet", "pqt"], ["application/vnd.apache.parquet"],
             "Packata.ResourceReaders.Parquet", "AddParquet()"),
         new("database", ["database", "db"], [],

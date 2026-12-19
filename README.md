@@ -59,6 +59,7 @@ Use the format-specific models when you need direct access to Data Package or OD
 | `Packata.ResourceReaders.FixedWidth` | Optional fixed-width text reader provider |
 | `Packata.ResourceReaders.KeyValue` | Optional LTSV and logfmt reader provider |
 | `Packata.ResourceReaders.Ndjson` | Optional NDJSON and JSON Lines reader provider |
+| `Packata.ResourceReaders.Avro` | Optional Avro object container reader provider |
 | `Packata.ResourceReaders.Parquet` | Optional Parquet reader provider |
 | `Packata.ResourceReaders.WebLogs` | Optional Common and W3C web-log reader provider |
 | `Packata.ExtendedTypes` | Optional [NetTopologySuite and Chrononuensis reader bindings](docs/extended-types.md) |

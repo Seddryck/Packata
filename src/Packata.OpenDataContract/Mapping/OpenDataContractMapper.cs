@@ -45,7 +45,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         }
 
         var assets = document.Schema
-            .Select(schema => MapAsset(schema, AssetEndpoints(schema, endpoints, directory, canBindEndpoints), diagnostics) with { Lineage = LineageMapper.Map(schema, document.Schema, diagnostics) })
+            .Select(schema => MapAsset(schema, AssetEndpoints(schema, endpoints, directory, canBindEndpoints), diagnostics) with { StableId = schema.Id, Lineage = LineageMapper.Map(schema, document.Schema, diagnostics) })
             .ToArray();
         assets = CategoryTableMapper.Map(document, assets, diagnostics, bindings);
 
@@ -95,7 +95,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         if (directory is null) return document.Servers.Select(MapEndpoint).ToArray();
         foreach (var schema in document.Schema.Where(schema => string.IsNullOrWhiteSpace(schema.PhysicalName)
             && !schema.Properties.Any(property => property.SemanticType != "measure"
-                && FieldLineage.GetExpressifExpression(property.TransformLogic) is not null)))
+                && FieldLineage.IsComputedLogic(property.TransformLogic))))
         {
             diagnostics.Add(new("ODCS006", MappingSeverity.Error, $"schema/{schema.Name}/physicalName",
                 "A local directory server requires an explicit physicalName for each schema object."));
@@ -124,7 +124,10 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         var fields = rowProperties.Select(property => MapField(property, $"schema/{schema.Name}/properties/{property.Name}", diagnostics, schema.Name, [property.Name], sourceContext)).ToArray();
         var measures = schema.Properties.Where(property => property.SemanticType == "measure")
             .Select(property => MeasureMapper.FromProperty(property, GetLogicalTypeName(property.LogicalType),
-                MapUnit(property, $"schema/{schema.Name}/properties/{property.Name}", diagnostics))).ToArray();
+                MapUnit(property, $"schema/{schema.Name}/properties/{property.Name}", diagnostics)) with
+            {
+                Measurement = MapMeasurement(property, $"schema/{schema.Name}/properties/{property.Name}", diagnostics)
+            }).ToArray();
         var primaryKey = rowProperties
             .Where(x => x.PrimaryKey)
             .OrderBy(x => x.PrimaryKeyPosition ?? int.MaxValue)
@@ -262,6 +265,8 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         {
             Spatial = MapSpatial(property, path, diagnostics),
             Unit = MapUnit(property, path, diagnostics),
+            Measurement = MapMeasurement(property, path, diagnostics),
+            StableId = property.Id,
             PartitionKey = property is { Partitioned: null, PartitionKeyPosition: null } ? null
                 : new(property.Partitioned, property.PartitionKeyPosition, path),
             PhysicalTypeContext = MapPhysicalTypeContext(property, sourceContext, path, diagnostics)
@@ -281,6 +286,19 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         return transport is null ? spatial : spatial with { TextTransport = transport.Value as string };
     }
 
+    private MeasurementDescriptor? MapMeasurement(SchemaProperty property, string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        object? Read(Packata.AdapterMapping.BindingSelector? selector)
+        {
+            if (selector is null) return null;
+            var entries = property.CustomProperties.Where(entry => selector.Matches(entry.Property, entry.Vendor)).ToArray();
+            if (entries.Length > 1)
+                diagnostics.Add(new("MEASUREMENT_DUPLICATE", MappingSeverity.Error, path, $"Duplicate measurement property '{selector.BuiltInProperty}'."));
+            return entries.Length == 0 ? null : OdcsBindings.ReadValue(selector, entries[0]) ?? new object();
+        }
+        return Packata.Measurements.MeasurementValidation.Read(GetLogicalTypeName(property.LogicalType),
+            Read(bindings.Unit), Read(bindings.UnitReference), Read(bindings.QuantityKind), path, diagnostics, options.MeasurementVocabulary);
+    }
     private string? MapUnit(SchemaProperty property, string path, ICollection<MappingDiagnostic> diagnostics)
     {
         if (options.EnableUcumUnits || property.Unit is null) return property.Unit;
@@ -504,10 +522,15 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
     };
 
     private static bool HasConnectionMetadata(CustomServer server) => server.Host is not null
-        || server.Database is not null || server.Schema is not null || server.Catalog is not null;
+        || server.Database is not null || server.Schema is not null || server.Catalog is not null
+        || HasDatabaseUrl(server);
+
+    private static bool HasDatabaseUrl(CustomServer server) => Uri.TryCreate(server.EndpointUrl, UriKind.Absolute, out var url)
+        && url.Scheme is not ("http" or "https" or "file") && server.EndpointUrl!.Contains("://", StringComparison.Ordinal);
 
     private static ConnectionLocation MapCustomLocation(CustomServer server) => new(
-        server.Type, server.Host, ConvertPort(server.Port), server.Database, server.Schema,
+        HasDatabaseUrl(server) ? new Uri(server.EndpointUrl!).Scheme : server.Type,
+        server.Host, ConvertPort(server.Port), server.Database, server.Schema,
         server.EndpointUrl, server.Catalog);
 
     private static ConnectionLocation MapHostedLocation(BaseServer server, IHostAware hosted) => new(
@@ -618,6 +641,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
             "s3" or "azure" => EndpointKind.ObjectStorage,
             "kafka" => EndpointKind.Stream,
             "api" => EndpointKind.Api,
+            "custom" when server is CustomServer custom && HasDatabaseUrl(custom) => EndpointKind.Database,
             _ when server is IDatabaseAware || server is IHostAware => EndpointKind.Database,
             _ => EndpointKind.Unknown
         };
