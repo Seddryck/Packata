@@ -13,6 +13,17 @@ public sealed record FieldLineage(
     string? Description = null,
     bool IsIdentity = false)
 {
+    public UnitConversionTransformation? UnitConversion { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsComputed => UnitConversion is not null || IsComputedLogic(Logic);
+
+    public static bool IsUnitConversionLogic(string? logic) => logic?.Trim() is { } text
+        && (text.StartsWith("ucum::", StringComparison.Ordinal) || text.StartsWith("unit::", StringComparison.Ordinal)
+            || text.StartsWith("unit-conversion", StringComparison.Ordinal));
+
+    public static bool IsComputedLogic(string? logic) => IsUnitConversionLogic(logic) || GetExpressifExpression(logic) is not null;
+
     /// <summary>Returns the row expression when the transformation explicitly opts in to Expressif.</summary>
     public static string? GetExpressifExpression(string? logic)
     {
@@ -28,3 +39,6 @@ public sealed record FieldLineage(
 /// <param name="AssetId">Canonical asset ID when the source is declared in the same contract.</param>
 /// <param name="Fields">Resolved input field names, using physical names when available.</param>
 public sealed record LineageSource(string Reference, string? AssetId, IReadOnlyList<string> Fields);
+
+/// <summary>Explicit native conversion of a referenced numeric field to the target measurement unit.</summary>
+public sealed record UnitConversionTransformation(UnitConversionPlan? Plan = null);

@@ -41,6 +41,30 @@ public class ColumnDefaultTests
         Assert.That(second.DefaultValue, Is.EqualTo(first.DefaultValue));
     }
 
+    [TestCase(SerializationFormat.Json)]
+    [TestCase(SerializationFormat.Yaml)]
+    public void MeasurementDeclarationsRoundTrip(SerializationFormat format)
+    {
+        var document = format == SerializationFormat.Json
+            ? """{"resources":[{"name":"sample","data":[],"schema":{"fields":[{"name":"torque","type":"number","packata:unit":"N.m","packata:unitReference":"http://qudt.org/vocab/unit/N-M","packata:quantityKind":"http://qudt.org/vocab/quantitykind/Torque"}]}}]}"""
+            : """
+                resources:
+                  - name: sample
+                    data: []
+                    schema:
+                      fields:
+                        - name: torque
+                          type: number
+                          packata:unit: N.m
+                          packata:unitReference: http://qudt.org/vocab/unit/N-M
+                          packata:quantityKind: http://qudt.org/vocab/quantitykind/Torque
+                """;
+        var package = Load(document, format);
+        var first = package.ToCanonicalContract().RequireValue().Assets.Single().Schema!.Fields.Single().Measurement;
+        var second = Load(Serialize(package, format), format).ToCanonicalContract().RequireValue().Assets.Single().Schema!.Fields.Single().Measurement;
+        Assert.That(first, Is.EqualTo(new MeasurementDescriptor("N.m", "http://qudt.org/vocab/unit/N-M", "http://qudt.org/vocab/quantitykind/Torque")));
+        Assert.That(second, Is.EqualTo(first));
+    }
     private static string Serialize(DataPackage package, SerializationFormat format)
         => format == SerializationFormat.Json
             ? JsonConvert.SerializeObject(package, new JsonSerializerSettings

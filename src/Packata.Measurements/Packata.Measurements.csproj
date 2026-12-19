@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>UCUM and QUDT measurement interpretation for Packata.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Packata.Core\Packata.Core.csproj" />
+    <PackageReference Include="Fhir.Metrics" Version="1.4.0" />
+    <EmbeddedResource Include="Vocabulary\*.tsv" />
+    <None Update="Vocabulary\README.md" Pack="true" PackagePath="Vocabulary/README.md" />
+  </ItemGroup>
+</Project>

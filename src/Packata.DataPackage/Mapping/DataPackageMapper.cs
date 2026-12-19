@@ -13,6 +13,10 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
     private readonly BindingSelector? defaultValue;
     private readonly BindingSelector? defaultExpression;
     private readonly BindingSelector? physicalTypeContext;
+    private readonly BindingSelector? unit;
+    private readonly BindingSelector? unitReference;
+    private readonly BindingSelector? quantityKind;
+    private readonly Packata.Measurements.MeasurementVocabulary? measurementVocabulary;
 
     public DataPackageMapper()
         : this(DataPackageMappingOptions.Default) { }
@@ -23,7 +27,11 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
         defaultValue = Resolve("defaultValue", options.DefaultValue);
         defaultExpression = Resolve("defaultExpression", options.DefaultExpression);
         physicalTypeContext = Resolve("physicalTypeContext", options.PhysicalTypeContext);
-        BindingSelector.CheckCollisions([defaultValue, defaultExpression, physicalTypeContext]);
+        unit = Resolve("unit", options.Unit);
+        unitReference = Resolve("unitReference", options.UnitReference);
+        quantityKind = Resolve("quantityKind", options.QuantityKind);
+        measurementVocabulary = options.MeasurementVocabulary;
+        BindingSelector.CheckCollisions([defaultValue, defaultExpression, physicalTypeContext, unit, unitReference, quantityKind]);
     }
 
     private static BindingSelector? Resolve(string property, DataPackageBindingOverride? replacement)
@@ -191,6 +199,7 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
             ValueDomain: domain, Language: field.Language)
         {
             Spatial = SpatialDeclarations.DataPackage(field.Type, field.Format),
+            Measurement = MapMeasurement(field, $"{sourcePath}.schema.fields[{index}]", diagnostics),
             PhysicalTypeContext = MapPhysicalTypeContext(field, sourceContext, $"{sourcePath}.schema.fields[{index}]", diagnostics)
         };
         SpatialDeclarations.CheckPhysicalContext(mapped, $"{sourcePath}.schema.fields[{index}]", diagnostics);
@@ -200,6 +209,20 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
         return ApplyColumnDefault(mapped, field, index, sourcePath, fieldPath, diagnostics);
     }
 
+    private MeasurementDescriptor? MapMeasurement(Native.Field field, string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        object? Read(BindingSelector? selector, object? native)
+        {
+            if (selector is null) return null;
+            if (selector.Property == selector.BuiltInProperty) return NormalizeInlineValue(native);
+            var matches = (field.CustomProperties ?? []).Where(property => selector.Matches(property.Property)).ToArray();
+            if (matches.Length > 1)
+                diagnostics.Add(new("MEASUREMENT_DUPLICATE", MappingSeverity.Error, path, $"Duplicate measurement property '{selector.Property}'."));
+            return matches.Length == 0 ? null : NormalizeInlineValue(matches[0].Value) ?? new object();
+        }
+        return Packata.Measurements.MeasurementValidation.Read(field.Type, Read(unit, field.Unit),
+            Read(unitReference, field.UnitReference), Read(quantityKind, field.QuantityKind), path, diagnostics, measurementVocabulary);
+    }
     private PhysicalTypeContext? MapPhysicalTypeContext(Native.Field field, PhysicalTypeContext? sourceContext,
         string path, ICollection<MappingDiagnostic> diagnostics)
     {
@@ -328,6 +351,9 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
             ["missingValues"] = field.MissingValues is null ? null : Array.AsReadOnly(field.MissingValues.Select(value => value.Value).ToArray()),
             ["example"] = field.Example,
             ["rdfType"] = field.RdfType,
+            ["packata:unit"] = NormalizeInlineValue(field.Unit),
+            ["packata:unitReference"] = NormalizeInlineValue(field.UnitReference),
+            ["packata:quantityKind"] = NormalizeInlineValue(field.QuantityKind),
             ["categories"] = CopyCategories(field.Categories),
             ["categoriesOrdered"] = field.CategoriesOrdered,
             ["customProperties"] = field.CustomProperties?.Where(property => property is not null).Select(property => new Dictionary<string, object?>

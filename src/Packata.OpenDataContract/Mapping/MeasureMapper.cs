@@ -27,6 +27,7 @@ internal static class MeasureMapper
     {
         var property = new SchemaProperty { Name = measure.Name, Description = measure.Description, SemanticType = "measure", Unit = measure.Unit };
         SetResultType(property, measure.ResultType, path, diagnostics);
+        foreach (var customProperty in measure.Measurement.ToOdcsMeasurementProperties()) property.CustomProperties.Add(customProperty);
 
         var expression = SelectExpression(measure.Expressions, path, diagnostics);
         property.TransformLogic = expression?.Text;
