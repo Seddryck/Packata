@@ -65,7 +65,14 @@ public static class MeasurementValidation
         vocabulary ??= MeasurementVocabulary.Default;
         var descriptor = new MeasurementDescriptor(ReadText(unit, "unit", path, diagnostics),
             ReadText(reference, "unitReference", path, diagnostics), ReadText(kind, "quantityKind", path, diagnostics));
-        if (logicalType is not ("number" or "integer" or "float" or "decimal"))
+        ValidateMeasurement(logicalType, descriptor, vocabulary, path, diagnostics);
+        return descriptor;
+    }
+
+    private static void ValidateMeasurement(string? logicalType, MeasurementDescriptor descriptor, MeasurementVocabulary vocabulary,
+        string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (!IsNumeric(logicalType))
             diagnostics.Add(new("MEASUREMENT_TYPE", MappingSeverity.Error, path, "Measurement declarations require a numeric field."));
         ValidateUcum(descriptor.Unit, path, diagnostics);
         var knownUnit = Resolve(descriptor.UnitReference, vocabulary.FindUnit, vocabulary.Version, path, diagnostics);
@@ -76,8 +83,9 @@ public static class MeasurementValidation
             if (knownKind is not null && descriptor.QuantityKind is { } quantityKind)
                 CheckQuantityKind(quantityKind, knownUnit, knownKind, vocabulary.Version, path, diagnostics);
         }
-        return descriptor;
     }
+
+    private static bool IsNumeric(string? logicalType) => logicalType is "number" or "integer" or "float" or "decimal";
 
     private static string? ReadText(object? value, string name, string path, ICollection<MappingDiagnostic> diagnostics)
     {

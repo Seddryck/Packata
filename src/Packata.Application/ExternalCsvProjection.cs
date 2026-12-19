@@ -81,12 +81,22 @@ internal static class ExternalCsvProjection
 
     private static SourceReference ResolveReference(Uri? baseUri, DataAsset output, FieldLineage transform)
     {
-        if ((transform.UnitConversion is not null || FieldLineage.IsUnitConversionLogic(transform.Logic))) _ = UnitConversionBinding.RequireReference(output, transform);
+        var source = RequireExternalReference(baseUri, output, transform);
+        var (locator, path) = ParseLocalReference(baseUri!, output, transform, source.Reference);
+        return BindReferenceLocator(output, transform, locator, path);
+    }
+
+    private static LineageSource RequireExternalReference(Uri? baseUri, DataAsset output, FieldLineage transform)
+    {
+        if (transform.UnitConversion is not null || FieldLineage.IsUnitConversionLogic(transform.Logic))
+            _ = UnitConversionBinding.RequireReference(output, transform);
         if (baseUri is not { IsFile: true, IsUnc: false } || transform.Sources is not [{ AssetId: null } source])
             throw Failure(output, transform, "Supply one relative local ODCS contract reference per computed property.");
+        return source;
+    }
 
-        var (locator, path) = ParseLocalReference(baseUri, output, transform, source.Reference);
-
+    private static SourceReference BindReferenceLocator(DataAsset output, FieldLineage transform, DefinitionLocator locator, string path)
+    {
         if (transform.UnitConversion is not null)
         {
             var (assetId, fieldId) = UnitConversionBinding.PropertyIds(output, transform, locator.Segments);
