@@ -63,7 +63,8 @@ internal sealed class AvroReaderProvider : IDataEndpointReaderProvider
 
     private static Exception WithSourcePath(Exception error, IReadOnlyList<string> paths)
     {
-        var source = Regex.Match(error.Message, @"^Avro source (\d+) ");
+        var source = Regex.Match(error.Message, @"^Avro source ([0-9]{1,10}) ",
+            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         var index = source.Success && int.TryParse(source.Groups[1].Value, out var ordinal) ? ordinal - 1 : 0;
         var path = index >= 0 && index < paths.Count ? paths[index] : paths[0];
         var message = $"Avro file '{path}': {error.Message}";
