@@ -15,6 +15,7 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     private int? _scopeOrdinal;
     internal Packata.Core.Execution.BoundRuleScope? Scope { get; init; }
     internal CancellationToken ScopeCancellation { get; init; }
+    internal Func<Exception, Exception>? ReadFailure { get; init; }
 
     internal OwnedDataReader(IDataReader inner, params IDisposable[] owned)
         : this(inner, owned, null)
@@ -207,9 +208,10 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
     private bool ReadInner()
     {
         try { return _inner.Read(); }
-        catch when (_inner.IsClosed)
+        catch (Exception error) when (!_disposed && (ReadFailure is not null || _inner.IsClosed))
         {
             ResourceDisposal.Run([Dispose], suppressFailures: true);
+            if (error is not OperationCanceledException && ReadFailure is { } contextualize) throw contextualize(error);
             throw;
         }
     }

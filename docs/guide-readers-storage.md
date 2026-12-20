@@ -229,8 +229,9 @@ The format is selected by the `.avro` extension, explicit `avro` format,
 or `application/avro` and `application/vnd.apache.avro` media types.
 The reader uses the embedded writer schema and exposes column names and types
 before the first record, including for empty containers. Records are decoded
-incrementally in container block order. The supported internal codecs are
-`null` (uncompressed) and `deflate`.
+incrementally through PocketCsvReader.Avro. Its native decoder currently requires
+a Windows x64 process. The supported internal codecs are `null` (uncompressed),
+`deflate`, `snappy`, `zstandard`, `bzip2`, and `xz`.
 
 | Avro field | .NET type |
 | --- | --- |
@@ -249,11 +250,14 @@ Nullable scalar unions may contain null and one supported non-null type in
 either order. Null values are exposed as `DBNull.Value`. Multiple paths
 must have identical field names, physical or logical column shapes and
 nullability (including fixed size and decimal precision/scale). Field order
-may vary; the first container defines the output order. Enum symbols can vary.
+may vary; the first container defines the output order. Enum definitions must match.
 
-Unsupported logical annotations, codecs, nested records, arrays, maps,
+Unsupported logical annotations, nested records, arrays, maps,
 root unions, and unions with multiple non-null branches raise errors
-identifying the container and, for field errors, the field. The reader
+identifying the container and, when available, the field. PocketCsvReader 2.112.0 exposes
+the first container codec for validation. Unsupported codecs in later containers
+are rejected when the decoder reads a block, so an empty later container with
+an unsupported codec may pass header validation. The reader
 supports object container files with embedded schemas. Raw Avro messages,
 schema registries, explicit reader schemas and automatic schema merging
 are outside this subset.
