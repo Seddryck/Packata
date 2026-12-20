@@ -124,15 +124,26 @@ public sealed class CanonicalAvroReaderTests
 
     [TestCase("""{"type":"array","items":"int"}""")]
     [TestCase("""{"type":"map","values":"string"}""")]
-    [TestCase("""{"type":"record","name":"Nested","fields":[]}""")]
+    [TestCase("""{"type":"record","name":"Nested","fields":[{"name":"value","type":"int"}]}""")]
     [TestCase("""["int","string"]""")]
     [TestCase("""{"type":"bytes","logicalType":"decimal","precision":29,"scale":2}""")]
     [TestCase("""{"type":"long","logicalType":"unknown"}""")]
     public async Task Unsupported_field_names_path_and_releases_stream(string type)
     {
+        RequireNativeReader();
         var stream = Container($$"""{"name":"unsupported","type":{{type}}}""", Codec.Type.Null);
         var failure = await Assert.ThrowsAsync<NotSupportedException>(async () => await Open(stream));
         Assert.That(failure!.Message, Does.Contain("0.avro").And.Contain("unsupported"));
+        Assert.That(stream.CanRead, Is.False);
+    }
+
+    [Test]
+    public async Task Empty_nested_record_is_rejected_and_releases_stream()
+    {
+        RequireNativeReader();
+        var stream = Container("""{"name":"unsupported","type":{"type":"record","name":"Nested","fields":[]}}""", Codec.Type.Null);
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(async () => await Open(stream));
+        Assert.That(failure!.Message, Does.Contain("0.avro"));
         Assert.That(stream.CanRead, Is.False);
     }
 
@@ -142,7 +153,7 @@ public sealed class CanonicalAvroReaderTests
         RequireNativeReader();
         var first = Container(Fields, Codec.Type.Null);
         var second = Container("""{"name":"id","type":"long"},{"name":"note","type":["null","string"]}""", Codec.Type.Null);
-        var failure = await Assert.ThrowsAsync<NotSupportedException>(async () => await Open(first, second));
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(async () => await Open(first, second));
         Assert.That(failure!.Message, Does.Contain("1.avro").And.Contain("id"));
         Assert.That(first.CanRead || second.CanRead, Is.False);
     }
@@ -150,6 +161,7 @@ public sealed class CanonicalAvroReaderTests
     [Test]
     public async Task Malformed_container_releases_stream()
     {
+        RequireNativeReader();
         var stream = new MemoryStream([1, 2, 3, 4]);
         var failure = await Assert.ThrowsAsync<InvalidDataException>(async () => await Open(stream));
         Assert.That(failure!.Message, Does.Contain("0.avro"));
@@ -159,11 +171,35 @@ public sealed class CanonicalAvroReaderTests
     [Test]
     public async Task Unsupported_codec_is_reported()
     {
+        RequireNativeReader();
         var stream = Header(Fields, "unknown-codec");
         stream.Position = 0;
         var failure = await Assert.ThrowsAsync<NotSupportedException>(async () => await Open(stream));
         Assert.That(failure!.Message, Does.Contain("0.avro").And.Contain("unknown-codec").IgnoreCase);
         Assert.That(stream.CanRead, Is.False);
+    }
+
+    [Test]
+    public async Task Unsupported_codec_in_later_container_is_reported_when_reading_blocks()
+    {
+        RequireNativeReader();
+        var first = Container(Fields, Codec.Type.Null);
+        var second = Header(Fields, "unknown-codec");
+        using var block = new MemoryStream();
+        var values = new global::Avro.IO.BinaryEncoder(block);
+        values.WriteInt(1);
+        values.WriteUnionIndex(0);
+        var encoder = new global::Avro.IO.BinaryEncoder(second);
+        encoder.WriteLong(1);
+        encoder.WriteLong(block.Length);
+        encoder.WriteFixed(block.ToArray());
+        encoder.WriteFixed(new byte[16]);
+        second.Position = 0;
+        using var reader = await Open(first, second);
+        var failure = Assert.Throws<InvalidDataException>(() => reader.Read());
+        Assert.That(failure!.Message, Does.Contain("1.avro").And.Contain("unknown-codec"));
+        Assert.That(reader.IsClosed, Is.True);
+        Assert.That(first.CanRead || second.CanRead, Is.False);
     }
 
     [TestCase("snappy")]
@@ -180,8 +216,9 @@ public sealed class CanonicalAvroReaderTests
         Assert.That(reader.Read(), Is.False);
     }
 
-    [Test]
-    public async Task Corrupt_block_releases_every_stream_on_read_failure()
+    [TestCase(0)]
+    [TestCase(1)]
+    public async Task Corrupt_block_releases_every_stream_on_read_failure(int corruptIndex)
     {
         RequireNativeReader();
         var original = Container(Fields, Codec.Type.Null, [1, null]);
@@ -190,9 +227,9 @@ public sealed class CanonicalAvroReaderTests
         bytes[^1] ^= 0xff;
         var corrupt = new MemoryStream(bytes);
         var next = Container(Fields, Codec.Type.Null);
-        using var reader = await Open(corrupt, next);
+        using var reader = await Open(corruptIndex == 0 ? [corrupt, next] : [next, corrupt]);
         var failure = Assert.Throws<InvalidDataException>(() => reader.Read());
-        Assert.That(failure!.Message, Does.Contain("0.avro"));
+        Assert.That(failure!.Message, Does.Contain($"{corruptIndex}.avro"));
         Assert.That(reader.IsClosed, Is.True);
         Assert.That(corrupt.CanRead || next.CanRead, Is.False);
     }

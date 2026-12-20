@@ -250,11 +250,14 @@ Nullable scalar unions may contain null and one supported non-null type in
 either order. Null values are exposed as `DBNull.Value`. Multiple paths
 must have identical field names, physical or logical column shapes and
 nullability (including fixed size and decimal precision/scale). Field order
-may vary; the first container defines the output order. Enum symbols can vary.
+may vary; the first container defines the output order. Enum definitions must match.
 
-Unsupported logical annotations, codecs, nested records, arrays, maps,
+Unsupported logical annotations, nested records, arrays, maps,
 root unions, and unions with multiple non-null branches raise errors
-identifying the container and, for field errors, the field. The reader
+identifying the container and, when available, the field. PocketCsvReader 2.112.0 exposes
+the first container codec for validation. Unsupported codecs in later containers
+are rejected when the decoder reads a block, so an empty later container with
+an unsupported codec may pass header validation. The reader
 supports object container files with embedded schemas. Raw Avro messages,
 schema registries, explicit reader schemas and automatic schema merging
 are outside this subset.
