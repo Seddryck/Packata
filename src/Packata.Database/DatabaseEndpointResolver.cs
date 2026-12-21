@@ -12,14 +12,10 @@ public static class DatabaseEndpointResolver
         ArgumentNullException.ThrowIfNull(location);
         var url = string.IsNullOrWhiteSpace(location.ConnectionUrl) ? BuildStructuredUrl(location) : location.ConnectionUrl;
         var uri = ParseConnectionUrl(url);
-        if (runtime is not null && (runtime.Username is null) != (runtime.Password is null))
-            throw new ArgumentException("Runtime credentials require both username and password.", nameof(runtime));
-
         var options = ParseOptions(uri);
-        if (runtime is null || (runtime.SqlServerTokenAuthentication is not null
-            && runtime.Username is null && runtime.Options is null)) return url;
+        if (runtime?.Options is null) return url;
         ApplyRuntimeOptions(options, runtime);
-        return RenderUrl(uri, runtime, options);
+        return RenderUrl(url, options);
     }
 
     private static Uri ParseConnectionUrl(string url)
@@ -79,15 +75,13 @@ public static class DatabaseEndpointResolver
         }
     }
 
-    private static string RenderUrl(Uri uri, DatabaseRuntimeOptions runtime, Dictionary<string, string> options)
+    private static string RenderUrl(string url, Dictionary<string, string> options)
     {
-        var userInfo = runtime.Username is null ? uri.UserInfo :
-            $"{Uri.EscapeDataString(runtime.Username)}:{Uri.EscapeDataString(runtime.Password!)}";
-        var authority = string.IsNullOrEmpty(userInfo) ? "" : userInfo + "@";
-        // Keep URI path segmentation for explicit URLs; structured database names are a single encoded segment.
+        // Preserve the original authority, including explicitly empty username/password components.
         var query = options.Count == 0 ? "" : "?" + string.Join('&', options.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
             .Select(x => $"{Uri.EscapeDataString(x.Key)}={Uri.EscapeDataString(x.Value)}"));
-        return $"{uri.Scheme}://{authority}{uri.Host}{(uri.IsDefaultPort ? "" : $":{uri.Port}")}{(uri.AbsolutePath == "/" ? "" : uri.AbsolutePath)}{query}";
+        var index = url.IndexOf('?');
+        return (index < 0 ? url : url[..index]) + query;
     }
 
     private static void ValidateEncoding(string value)

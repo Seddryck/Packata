@@ -66,9 +66,16 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider, IDat
         }
         catch (Exception error)
         {
-            try { command?.Dispose(); }
-            finally { connection.Dispose(); }
-            if (error is ArgumentException or OperationCanceledException or DatabaseConnectionException) throw;
+            try
+            {
+                try { command?.Dispose(); }
+                finally { connection.Dispose(); }
+            }
+            catch when (session.UsesRuntimeAuthentication) { /* Provider cleanup errors can contain credentials. */ }
+            if (error is OperationCanceledException cancellation && session.UsesRuntimeAuthentication)
+                throw new OperationCanceledException(cancellation.CancellationToken);
+            if (error is OperationCanceledException or DatabaseConnectionException
+                || (error is ArgumentException && !session.UsesRuntimeAuthentication)) throw;
             throw new DatabaseConnectionException("database-query-failed",
                 "The database query failed. Check the bound table, namespace, server permissions and connectivity.") { EndpointId = endpoint.Id };
         }

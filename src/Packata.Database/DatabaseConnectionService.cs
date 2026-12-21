@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Diagnostics;
 using DubUrl;
 using DubUrl.Application;
 using DubUrl.Authentication;
@@ -50,13 +51,37 @@ public sealed record DatabaseConnectionSession(IDbConnection Connection, Func<st
     /// <summary>Indicates whether timestamps use SQLite storage and comparison semantics.</summary>
     /// <value>True for a SQLite connection.</value>
     public bool UsesSqlite { get; init; }
+    /// <summary>Indicates that a host supplied authentication for this connection.</summary>
+    /// <value>True when the connection was opened with runtime authentication.</value>
+    public bool UsesRuntimeAuthentication { get; init; }
 }
 
 /// <summary>Host-owned secrets and provider options, kept outside canonical contracts.</summary>
+[DebuggerDisplay("{ToString(),nq}")]
 public sealed record DatabaseRuntimeOptions(string? Username = null, string? Password = null,
     IReadOnlyDictionary<string, string>? Options = null)
 {
     internal ConnectionAuthentication? SqlServerTokenAuthentication { get; private init; }
+    internal ConnectionAuthentication? Authentication { get; private init; }
+
+    /// <summary>Attaches host-owned authentication without retrieving credentials or altering the location.</summary>
+    public static DatabaseRuntimeOptions ForAuthentication(ConnectionAuthentication authentication)
+        => new() { Authentication = authentication ?? throw new ArgumentNullException(nameof(authentication)) };
+
+    internal ConnectionAuthentication? GetAuthentication()
+    {
+        if (Authentication is not null || SqlServerTokenAuthentication is not null)
+        {
+            if (Username is not null || Password is not null)
+                throw new ConnectionAuthenticationException(AuthenticationDiagnosticCodes.CredentialConflict);
+            return Authentication ?? SqlServerTokenAuthentication;
+        }
+        if (Username is not null && Password is null)
+            throw new ConnectionAuthenticationException(AuthenticationDiagnosticCodes.MissingCredentials);
+        if (Password is null) return null;
+        return Username is null ? ConnectionAuthentication.Password(Password)
+            : ConnectionAuthentication.UsernamePassword(Username, Password);
+    }
 
     public static DatabaseRuntimeOptions ForSqlServerToken(ISqlServerTokenSource source)
         => new() { SqlServerTokenAuthentication = SqlServerAuthentication.TokenCallback(source) };
@@ -93,6 +118,8 @@ public sealed class DatabaseConnectionServiceOptions
     /// Map a scheme to a curated canonical connector ID when several technologies match.
     /// </value>
     public IDictionary<string, string> ConnectorPreferences { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Selects runtime options by endpoint identity and environment. Credential sources resolve when a connection is created.</summary>
+    /// <value>Optional host callback selecting runtime connection settings.</value>
     public Func<DataEndpoint, DatabaseRuntimeOptions?>? RuntimeConfiguration { get; set; }
 }
 
@@ -189,19 +216,27 @@ public sealed class DubUrlConnectionService : IDatabaseConnectionService, IDatab
         if (endpoint.Location is not ConnectionLocation location)
             throw new ArgumentException("A database endpoint requires a connection location.", nameof(endpoint));
 
-        var runtime = _runtime?.Invoke(endpoint);
+        DatabaseRuntimeOptions? runtime;
+        try { runtime = _runtime?.Invoke(endpoint); }
+        catch (OperationCanceledException) { throw new OperationCanceledException(cancellationToken); }
+        catch { throw RuntimeDatabaseAuthentication.Failure(new(AuthenticationDiagnosticCodes.CredentialResolutionFailed), endpoint.Id); }
         var url = DatabaseEndpointResolver.BuildConnectionUrl(location, runtime);
         var scheme = new Uri(url).Scheme;
         var resolvedScheme = await EnsureAvailableAsync(scheme, cancellationToken).ConfigureAwait(false);
         if (!Same(scheme, resolvedScheme)) url = resolvedScheme + url[url.IndexOf("://", StringComparison.Ordinal)..];
-        return (CreateConnectionUrl(url, runtime), runtime?.SqlServerTokenAuthentication is not null);
+        return (CreateConnectionUrl(url, runtime, endpoint.Id), runtime?.SqlServerTokenAuthentication is not null);
     }
 
-    private ConnectionUrl CreateConnectionUrl(string url, DatabaseRuntimeOptions? options)
+    private ConnectionUrl CreateConnectionUrl(string url, DatabaseRuntimeOptions? options, string? endpointId = null)
     {
         var registry = Volatile.Read(ref _snapshot).Registry;
         ConnectionUrl connection = new ResolvedDatabaseConnectionUrl(url, registry);
-        if (options?.SqlServerTokenAuthentication is not { } authentication) return connection;
+        ConnectionAuthentication? authentication;
+        try { authentication = options?.GetAuthentication(); }
+        catch (ConnectionAuthenticationException error) { throw RuntimeDatabaseAuthentication.Failure(error, endpointId); }
+        if (authentication is null) return connection;
+        if (options?.SqlServerTokenAuthentication is null)
+            return RuntimeDatabaseAuthentication.Attach(url, registry, authentication, endpointId);
 
         if (connection.ProviderName != "Microsoft.Data.SqlClient")
         {
@@ -348,11 +383,15 @@ public sealed class DubUrlConnectionService : IDatabaseConnectionService, IDatab
         if (endpoint.Location is not ConnectionLocation)
             throw new ArgumentException("A database endpoint requires a connection location.", nameof(endpoint));
         IDbConnection? connection = null;
+        var tokenAuthentication = false;
         try
         {
-            var (connectionUrl, tokenAuthentication) = await ResolveEndpointAsync(endpoint, cancellationToken).ConfigureAwait(false);
+            var resolved = await ResolveEndpointAsync(endpoint, cancellationToken).ConfigureAwait(false);
+            var connectionUrl = resolved.Url;
+            tokenAuthentication = resolved.TokenAuthentication;
+            var runtimeAuthentication = tokenAuthentication || RuntimeDatabaseAuthentication.For(connectionUrl) is not null;
             var dialect = connectionUrl.Dialect;
-            if (tokenAuthentication)
+            if (runtimeAuthentication)
             {
                 connection = await connectionUrl.OpenAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -369,7 +408,8 @@ public sealed class DubUrlConnectionService : IDatabaseConnectionService, IDatab
             return new(connection, value => DatabaseIdentifierRenderer.Render(dialect, value))
             {
                 CreateParametrizer = () => connectionUrl.Parametrizer,
-                UsesSqlite = DatabaseIdentifierRenderer.IsSqlite(dialect)
+                UsesSqlite = DatabaseIdentifierRenderer.IsSqlite(dialect),
+                UsesRuntimeAuthentication = runtimeAuthentication
             };
         }
         catch (OperationCanceledException) { connection?.Dispose(); throw; }
@@ -377,7 +417,7 @@ public sealed class DubUrlConnectionService : IDatabaseConnectionService, IDatab
         catch (ConnectionAuthenticationException error)
         {
             connection?.Dispose();
-            var failure = TokenAuthenticationFailure(error);
+            var failure = tokenAuthentication ? TokenAuthenticationFailure(error) : RuntimeDatabaseAuthentication.Failure(error, endpoint.Id);
             throw new DatabaseConnectionException(failure.Code, failure.Message) { EndpointId = endpoint.Id };
         }
         catch (DatabaseConnectionException error)

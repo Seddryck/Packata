@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using System.Text;
 using DubUrl;
+using DubUrl.Authentication;
 using DubUrl.Discovery;
 using DubUrl.Schema;
 using DubUrl.Schema.Constraints;
@@ -49,9 +50,14 @@ public sealed class DatabaseDataContractInference
     {
         ArgumentNullException.ThrowIfNull(connection);
         var location = Sanitize(connection.Url);
-        var inspection = await _inspector.InspectAsync(
-            connection, _options.DiscoveryOptions, cancellationToken).ConfigureAwait(false);
-        return Map(inspection, location, SafeSource(location));
+        try
+        {
+            var inspection = await _inspector.InspectAsync(
+                connection, _options.DiscoveryOptions, cancellationToken).ConfigureAwait(false);
+            return Map(inspection, location, SafeSource(location));
+        }
+        catch (ConnectionAuthenticationException error) when (RuntimeDatabaseAuthentication.For(connection) is { } authenticated)
+        { throw authenticated.Failure(error); }
     }
 
     /// <summary>
