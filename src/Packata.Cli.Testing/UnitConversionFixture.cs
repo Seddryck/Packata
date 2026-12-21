@@ -3,10 +3,10 @@ namespace Packata.Cli.Testing;
 internal static class UnitConversionFixture
 {
     internal static string Write(CliWorkspace workspace, string reference = "../source/contract.yaml#/schema/measurements/properties/activePower",
-        string targetUnit = "MW", string operation = "ucum::unit-conversion")
+        string targetUnit = "MW", string operation = "ucum::unit-conversion", string sourceUnit = "kW", bool writeCsv = true)
     {
-        workspace.Write("source/data/readings.csv", "label,actual_power\r\nfirst,1500\r\nsecond,2500\r\n");
-        workspace.Write("source/contract.yaml", """
+        if (writeCsv) workspace.Write("source/data/readings.csv", "label,actual_power\r\nfirst,1500\r\nsecond,2500\r\n");
+        workspace.Write("source/contract.yaml", $$"""
             apiVersion: v3.2.0
             kind: DataContract
             id: input-power
@@ -23,7 +23,7 @@ internal static class UnitConversionFixture
                     id: activePower
                     physicalName: actual_power
                     logicalType: number
-                    customProperties: [{vendor: packata, property: unit, value: kW}]
+                    customProperties: [{vendor: packata, property: unit, value: {{sourceUnit}}}]
             """);
         return workspace.Write("output/converted.odcs.yaml", $$"""
             apiVersion: v3.2.0

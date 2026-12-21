@@ -24,6 +24,11 @@ public sealed class MeasurementTests
     }
 
     [TestCase("kg", "m")]
+    [TestCase("m", "m2")]
+    [TestCase("g.m", "g.s")]
+    public void RejectsIncompatibleDimensions(string source, string target) =>
+        Assert.Throws<IncompatibleUnitException>(() => UcumMeasurementService.Bind(source, target));
+
     [TestCase("KW", "MW")]
     [TestCase("B[W]", "W")]
     [TestCase("m/(s.s)", "m/s2")]
