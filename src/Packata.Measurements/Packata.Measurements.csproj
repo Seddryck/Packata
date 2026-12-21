@@ -4,7 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Packata.Core\Packata.Core.csproj" />
-    <PackageReference Include="Fhir.Metrics" Version="1.4.0" />
+    <PackageReference Include="Fhir.Metrics" Version="1.4.2" />
     <EmbeddedResource Include="Vocabulary\*.tsv" />
     <None Update="Vocabulary\README.md" Pack="true" PackagePath="Vocabulary/README.md" />
   </ItemGroup>
