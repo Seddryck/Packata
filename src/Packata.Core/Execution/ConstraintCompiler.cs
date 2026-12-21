@@ -141,20 +141,31 @@ public sealed class ConstraintCompiler(IEnumerable<ConstraintInput> inputs,
             {
                 token.ThrowIfCancellationRequested();
                 if (scan.Rows[index][ordinal].Raw is not { } raw) continue;
-                var inspection = extent is not null && inspectExtent is not null
-                    ? inspectExtent(raw, spatial, extent) : inspectSpatial(raw, spatial);
-                if (inspection.Subtype is null && inspection.DiagnosticCode is not null)
-                {
-                    diagnostic ??= inspection.DiagnosticCode;
-                    continue;
-                }
-                if (SpatialViolation(inspection, allowed, spatial.AxisLayout) is { } violation)
-                    tally.Record(input.Source, index, [violation.Observed], violation.Code);
-                else
-                    diagnostic ??= inspection.DiagnosticCode ?? (extent is not null && inspectExtent is null ? "SPATIAL_EXTENT_TRANSFORM_UNAVAILABLE" : null);
+                var inspection = InspectSpatialRow(raw, spatial, extent);
+                var rowDiagnostic = RecordSpatialRow(inspection, spatial, tally, input.Source, index);
+                diagnostic ??= rowDiagnostic;
             }
             return WithAllowedSubtypes(tally.Measure(scan.Rows.Count, diagnostic), allowed, context.Limits);
         });
+    }
+
+    private SpatialValueInspection InspectSpatialRow(object raw, SpatialDescriptor spatial, SpatialExtent? extent)
+    {
+        if (extent is not null && inspectExtent is not null) return inspectExtent(raw, spatial, extent);
+        var inspection = inspectSpatial!(raw, spatial);
+        return extent is not null && inspection.Subtype is not null && inspection.DiagnosticCode is null
+            ? inspection with { DiagnosticCode = "SPATIAL_EXTENT_TRANSFORM_UNAVAILABLE" }
+            : inspection;
+    }
+
+    private static string? RecordSpatialRow(SpatialValueInspection inspection, SpatialDescriptor spatial, ConstraintTally tally,
+        string source, int index)
+    {
+        if (inspection.Subtype is null && inspection.DiagnosticCode is not null) return inspection.DiagnosticCode;
+        if (SpatialViolation(inspection, spatial.AllowedSubtypes, spatial.AxisLayout) is not { } violation)
+            return inspection.DiagnosticCode;
+        tally.Record(source, index, [violation.Observed], violation.Code);
+        return null;
     }
 
     private static (string Observed, string Code)? SpatialViolation(SpatialValueInspection inspection,

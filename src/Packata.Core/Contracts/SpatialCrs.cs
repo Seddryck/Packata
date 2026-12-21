@@ -30,26 +30,7 @@ internal static class SpatialCrs
     internal static bool? IsGeographic(string? crs)
     {
         if (crs?.TrimStart().StartsWith('{') == true)
-        {
-            try
-            {
-                using var document = JsonDocument.Parse(crs);
-                if (document.RootElement.TryGetProperty("type", out var type))
-                {
-                    if (type.GetString() is "GeodeticCRS" or "DerivedGeodeticCRS"
-                        && document.RootElement.TryGetProperty("coordinate_system", out var system)
-                        && system.TryGetProperty("subtype", out var subtype))
-                        return subtype.GetString() == "ellipsoidal";
-                    return type.GetString() switch
-                    {
-                        "GeographicCRS" or "DerivedGeographicCRS" => true,
-                        "ProjectedCRS" or "DerivedProjectedCRS" or "EngineeringCRS" or "VerticalCRS" => false,
-                        _ => null
-                    };
-                }
-            }
-            catch (Exception exception) when (exception is JsonException or InvalidOperationException) { }
-        }
+            return ClassifyProjJson(crs);
         var identity = Identity(crs);
         if (identity is not null && identity.StartsWith("EPSG:", StringComparison.Ordinal)
             && int.TryParse(identity.AsSpan(5), out var code)
@@ -61,6 +42,32 @@ internal static class SpatialCrs
             "EPSG:3857" or "EPSG:28992" or "EPSG:27700" or "EPSG:2154" or "EPSG:3035" or "EPSG:4978" => false,
             _ => null
         };
+    }
+
+    private static bool? ClassifyProjJson(string crs)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(crs);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("type", out var type)) return null;
+            return type.GetString() switch
+            {
+                "GeographicCRS" or "DerivedGeographicCRS" => true,
+                "ProjectedCRS" or "DerivedProjectedCRS" or "EngineeringCRS" or "VerticalCRS" => false,
+                "GeodeticCRS" or "DerivedGeodeticCRS" => IsEllipsoidal(root),
+                _ => null
+            };
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException) { }
+        return null;
+    }
+
+    private static bool? IsEllipsoidal(JsonElement root)
+    {
+        if (!root.TryGetProperty("coordinate_system", out var system) || !system.TryGetProperty("subtype", out var subtype))
+            return null;
+        return subtype.GetString() == "ellipsoidal";
     }
 
     internal static bool? Match(string? declared, string? observed)
