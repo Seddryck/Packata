@@ -150,33 +150,43 @@ public class DubUrlProvisioner : IDataContractProvisioner
         RequireOperation(DatabaseOperation.BulkLoading);
         var readerFactory = ReaderFactory ?? throw new InvalidOperationException(
             "A canonical endpoint reader factory is required to load data.");
-        var diagnostics = new List<ProvisioningDiagnostic>();
         var resolver = new RelationalObjectNameResolver(Dialect, contract, options.UseSourceQualifiers);
         var authenticated = RuntimeDatabaseAuthentication.For(ConnectionUrl);
-        IBulkCopyEngine? bulkCopy = _transferStrategy is null && authenticated is null ? BulkCopyEngineFactory.Create(ConnectionUrl) : null;
+        var bulkCopy = authenticated is null ? new Lazy<IBulkCopyEngine>(() => BulkCopyEngineFactory.Create(ConnectionUrl)) : null;
         try
         {
-            foreach (var asset in contract.Assets)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var request = GetReadRequest(contract, asset);
-                if (request is null)
-                {
-                    diagnostics.Add(new("PROV001", asset.Id,
-                        "No resolvable endpoint binding is available; data loading was skipped."));
-                    continue;
-                }
-                loadingAsset?.Invoke(asset);
-                var identity = resolver.Resolve(asset, diagnostics);
-                if (await TryWriteAlternativeAsync(readerFactory, request, identity, asset.Id, cancellationToken).ConfigureAwait(false))
-                    continue;
-                if (authenticated is null) bulkCopy ??= BulkCopyEngineFactory.Create(ConnectionUrl);
-                await WriteRowsAsync(readerFactory, request, identity, bulkCopy, authenticated, cancellationToken).ConfigureAwait(false);
-            }
+            if (_transferStrategy is null && bulkCopy is not null) _ = bulkCopy.Value;
+            return await LoadAssetsAsync(contract, readerFactory, resolver, loadingAsset, bulkCopy, authenticated, cancellationToken).ConfigureAwait(false);
         }
         catch (ConnectionAuthenticationException error) when (authenticated is not null)
         { throw authenticated.Failure(error); }
-        finally { bulkCopy?.Dispose(); }
+        finally
+        {
+            if (bulkCopy?.IsValueCreated == true) bulkCopy.Value.Dispose();
+        }
+    }
+
+    private async Task<IReadOnlyList<ProvisioningDiagnostic>> LoadAssetsAsync(DataContract contract,
+        IDataEndpointReaderFactory readerFactory, RelationalObjectNameResolver resolver, Action<DataAsset>? loadingAsset,
+        Lazy<IBulkCopyEngine>? bulkCopy, RuntimeDatabaseAuthentication? authenticated, CancellationToken cancellationToken)
+    {
+        var diagnostics = new List<ProvisioningDiagnostic>();
+        foreach (var asset in contract.Assets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var request = GetReadRequest(contract, asset);
+            if (request is null)
+            {
+                diagnostics.Add(new("PROV001", asset.Id,
+                    "No resolvable endpoint binding is available; data loading was skipped."));
+                continue;
+            }
+            loadingAsset?.Invoke(asset);
+            var identity = resolver.Resolve(asset, diagnostics);
+            if (await TryWriteAlternativeAsync(readerFactory, request, identity, asset.Id, cancellationToken).ConfigureAwait(false))
+                continue;
+            await WriteRowsAsync(readerFactory, request, identity, bulkCopy?.Value, authenticated, cancellationToken).ConfigureAwait(false);
+        }
         return diagnostics;
     }
 
