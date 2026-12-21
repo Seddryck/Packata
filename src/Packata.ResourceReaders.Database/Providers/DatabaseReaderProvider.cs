@@ -27,8 +27,7 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider, IDat
         where T : class
     {
         if (typeof(T) != typeof(DatabaseQueryEndpoint) || _connections is not IDatabaseEndpointConnectionResolver resolver
-            || request.Scope is not null || request.IndexedRead is not null || request.TimestampWindow is not null
-            || request.DerivedCsv is not null)
+            || !request.IsOrdinaryRead())
             return null;
         var endpoint = await PrepareEndpointAsync(request.Endpoint, cancellationToken).ConfigureAwait(false);
         var table = request.AssetPath ?? OptionString(endpoint.Format, "table");

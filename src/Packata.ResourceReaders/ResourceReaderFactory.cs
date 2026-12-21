@@ -65,8 +65,7 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory, IDataEnd
     {
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
-        if (_categories.Enabled || request.Scope is not null || request.IndexedRead is not null
-            || request.TimestampWindow is not null || request.DerivedCsv is not null)
+        if (_categories.Enabled || !request.IsOrdinaryRead())
             return ValueTask.FromResult<T?>(null);
 
         var format = _formats.Resolve(request.Endpoint);

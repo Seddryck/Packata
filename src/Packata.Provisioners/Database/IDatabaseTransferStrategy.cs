@@ -20,6 +20,6 @@ public sealed record DatabaseTransferPlan(Func<CancellationToken, Task>? WriteAs
 public sealed class DatabaseTransferNotSupportedException(string assetId)
     : NotSupportedException($"No mutually supported transfer path is available for asset '{assetId}'.")
 {
-    public string Code => "database-transfer-unsupported";
+    public string Code { get; } = "database-transfer-unsupported";
     public string AssetId { get; } = assetId;
 }

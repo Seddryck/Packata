@@ -20,7 +20,10 @@ public sealed class ArrowTransferStrategy : IDatabaseTransferStrategy
         _ = typeof(AdbcProviderFactory).Assembly.GetName();
     }
 
-    public bool SupportsDestination(ConnectionUrl connection)
+    bool IDatabaseTransferStrategy.SupportsDestination(ConnectionUrl connection)
+        => HasArrowDestination(connection);
+
+    private static bool HasArrowDestination(ConnectionUrl connection)
         => connection.TryGetCapability<ArrowBulkCopyCapability>(out var capability) && capability is not null;
 
     public async ValueTask<DatabaseTransferPlan?> PrepareAsync(IDataEndpointReaderFactory readers,
@@ -31,23 +34,28 @@ public sealed class ArrowTransferStrategy : IDatabaseTransferStrategy
 
         var source = await capabilities.GetCapabilityAsync<ArrowEndpointRead>(request, cancellationToken).ConfigureAwait(false);
         // The current ingestion contract takes an unqualified table and an optional schema.
-        if (target.Catalog is not null || target.Database is not null || !SupportsDestination(destination))
+        if (target.Catalog is not null || target.Database is not null || !HasArrowDestination(destination))
             return new(null, source?.SupportsRows ?? true);
 
-        if (source is null)
-        {
-            var query = await capabilities.GetCapabilityAsync<DatabaseQueryEndpoint>(request, cancellationToken).ConfigureAwait(false);
-            if (query?.Connection.ProviderFactory is AdbcProviderFactory)
-                source = new(token => OpenArrowAsync(query, token));
-        }
+        source ??= await ResolveDatabaseArrowSourceAsync(capabilities, request, cancellationToken).ConfigureAwait(false);
         if (source is null) return null;
+        return new(token => WriteArrowAsync(source, destination, target, token), source.SupportsRows);
+    }
 
-        return new(async token =>
-        {
-            token.ThrowIfCancellationRequested();
-            using var stream = await source.OpenAsync(token).ConfigureAwait(false);
-            await destination.BulkCopyArrowAsync(target.Name, stream, target.Schema, cancellationToken: token).ConfigureAwait(false);
-        }, source.SupportsRows);
+    private static async ValueTask<ArrowEndpointRead?> ResolveDatabaseArrowSourceAsync(IDataEndpointReadCapabilities capabilities,
+        DataEndpointReadRequest request, CancellationToken cancellationToken)
+    {
+        var query = await capabilities.GetCapabilityAsync<DatabaseQueryEndpoint>(request, cancellationToken).ConfigureAwait(false);
+        return query?.Connection.ProviderFactory is AdbcProviderFactory
+            ? new(token => OpenArrowAsync(query, token)) : null;
+    }
+
+    private static async Task WriteArrowAsync(ArrowEndpointRead source, ConnectionUrl destination,
+        DatabaseObjectName target, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var stream = await source.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await destination.BulkCopyArrowAsync(target.Name, stream, target.Schema, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     private static async ValueTask<IArrowArrayStream> OpenArrowAsync(DatabaseQueryEndpoint query,

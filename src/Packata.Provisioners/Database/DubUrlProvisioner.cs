@@ -28,12 +28,6 @@ public class DubUrlProvisioner : IDataContractProvisioner
         SchemaScriptRenderer? scriptRenderer = null, SchemaScriptDeployer? deployer = null,
         DbTypeMapper? dbTypeMapper = null, BulkCopyEngineFactory? bulkCopyEngineFactory = null,
         IDataEndpointReaderFactory? readerFactory = null, IDatabaseOperationCapabilities? capabilities = null)
-        : this(connectionUrl, scriptRenderer, deployer, dbTypeMapper, bulkCopyEngineFactory, readerFactory, capabilities, null) { }
-
-    protected internal DubUrlProvisioner(ConnectionUrl connectionUrl,
-        SchemaScriptRenderer? scriptRenderer, SchemaScriptDeployer? deployer, DbTypeMapper? dbTypeMapper,
-        BulkCopyEngineFactory? bulkCopyEngineFactory, IDataEndpointReaderFactory? readerFactory,
-        IDatabaseOperationCapabilities? capabilities, IDatabaseTransferStrategy? transferStrategy)
     {
         ConnectionUrl = connectionUrl;
         Dialect = GetDialect(connectionUrl);
@@ -42,8 +36,7 @@ public class DubUrlProvisioner : IDataContractProvisioner
         DbTypeMapper = dbTypeMapper ?? new();
         BulkCopyEngineFactory = bulkCopyEngineFactory ?? new();
         ReaderFactory = readerFactory;
-        _transferStrategy = transferStrategy;
-        Capabilities = capabilities ?? new DubUrlOperationCapabilities(transferStrategy);
+        Capabilities = capabilities ?? new DubUrlOperationCapabilities();
     }
 
     public DubUrlProvisioner(ConnectionUrl connectionUrl)
@@ -55,7 +48,8 @@ public class DubUrlProvisioner : IDataContractProvisioner
 
     public DubUrlProvisioner(ConnectionUrl connectionUrl, IDataEndpointReaderFactory? readerFactory,
         IDatabaseOperationCapabilities? capabilities, IDatabaseTransferStrategy transferStrategy)
-        : this(connectionUrl, null, null, null, null, readerFactory, capabilities, transferStrategy) { }
+        : this(connectionUrl, readerFactory, capabilities ?? new DubUrlOperationCapabilities(transferStrategy))
+        => _transferStrategy = transferStrategy;
 
     public DatabaseOperationSupport GetOperationSupport()
     {
@@ -145,17 +139,8 @@ public class DubUrlProvisioner : IDataContractProvisioner
                 loadingAsset?.Invoke(asset);
                 var request = new DataEndpointReadRequest(endpoint, asset.Schema, binding!.AssetPath);
                 var identity = resolver.Resolve(asset, diagnostics);
-                var transfer = _transferStrategy is null ? null : await _transferStrategy.PrepareAsync(
-                    readerFactory, request, ConnectionUrl, identity, cancellationToken).ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                if (transfer?.WriteAsync is { } write)
-                {
-                    await write(cancellationToken).ConfigureAwait(false);
-                    cancellationToken.ThrowIfCancellationRequested();
+                if (await TryWriteAlternativeAsync(readerFactory, request, identity, asset.Id, cancellationToken).ConfigureAwait(false))
                     continue;
-                }
-                if (transfer?.SupportsRows == false || !Capabilities.SupportsRowBulkCopy(ConnectionUrl))
-                    throw new DatabaseTransferNotSupportedException(asset.Id);
                 bulkCopy ??= BulkCopyEngineFactory.Create(ConnectionUrl);
                 using var reader = await readerFactory.OpenAsync(request, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
@@ -166,6 +151,23 @@ public class DubUrlProvisioner : IDataContractProvisioner
         }
         finally { bulkCopy?.Dispose(); }
         return diagnostics;
+    }
+
+    private async Task<bool> TryWriteAlternativeAsync(IDataEndpointReaderFactory readerFactory, DataEndpointReadRequest request,
+        DatabaseObjectName target, string assetId, CancellationToken cancellationToken)
+    {
+        var transfer = _transferStrategy is null ? null : await _transferStrategy.PrepareAsync(
+            readerFactory, request, ConnectionUrl, target, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (transfer?.WriteAsync is { } write)
+        {
+            await write(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return true;
+        }
+        if (transfer?.SupportsRows == false || !Capabilities.SupportsRowBulkCopy(ConnectionUrl))
+            throw new DatabaseTransferNotSupportedException(assetId);
+        return false;
     }
 
     public async Task<IReadOnlyList<ProvisioningDiagnostic>> ExecuteAsync(DataContract contract,
