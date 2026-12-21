@@ -51,6 +51,7 @@
     <ProjectReference Include="..\Packata.ExtendedTypes\Packata.ExtendedTypes.csproj" />
     <ProjectReference Include="..\Packata.OpenDataContract\Packata.OpenDataContract.csproj" />
     <ProjectReference Include="..\Packata.Provisioners\Packata.Provisioners.csproj" />
+    <ProjectReference Include="..\Packata.Provisioners.Arrow\Packata.Provisioners.Arrow.csproj" />
     <ProjectReference Include="..\Packata.ResourceReaders.Database\Packata.ResourceReaders.Database.csproj" />
     <ProjectReference Include="..\Packata.ResourceReaders.Excel\Packata.ResourceReaders.Excel.csproj" />
     <ProjectReference Include="..\Packata.ResourceReaders.FixedWidth\Packata.ResourceReaders.FixedWidth.csproj" />

@@ -20,6 +20,19 @@ public interface IDatabaseConnectionService
     ValueTask<DatabaseConnectionSession> OpenAsync(DataEndpoint endpoint, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Resolves the configured URL and selected provider before connecting.</summary>
+public interface IDatabaseEndpointConnectionResolver
+{
+    ValueTask<ConnectionUrl> ResolveAsync(DataEndpoint endpoint, CancellationToken cancellationToken = default);
+}
+
+/// <summary>A resolved connection exposing its selected factory without opening a connection.</summary>
+public sealed class ResolvedDatabaseConnectionUrl(string url, ISchemeRegistry registry) : ConnectionUrl(url, registry)
+{
+    public DbProviderFactory ProviderFactory => GetProviderFactory();
+    public string RenderIdentifier(string value) => DatabaseIdentifierRenderer.Render(Dialect, value);
+}
+
 /// <summary>Read-only discovery and opt-in, asynchronous connector acquisition.</summary>
 public interface IConnectorAvailabilityService
 {
@@ -89,7 +102,7 @@ public sealed class DatabaseConnectionServiceOptions
 /// The host owns supplied registries, modules, connector services and HTTP clients. Dispose this service
 /// after its readers to release its installed-module loaders and any internally created HTTP client.
 /// </summary>
-public sealed class DubUrlConnectionService : IDatabaseConnectionService, IConnectorAvailabilityService, IDisposable
+public sealed class DubUrlConnectionService : IDatabaseConnectionService, IDatabaseEndpointConnectionResolver, IConnectorAvailabilityService, IDisposable
 {
     private sealed record Snapshot(ISchemeRegistry Registry, IReadOnlyList<ProviderPackDiagnostic> Diagnostics,
         IReadOnlySet<string> UnloadableConnectors, string StoreSignature);
@@ -187,7 +200,7 @@ public sealed class DubUrlConnectionService : IDatabaseConnectionService, IConne
     private ConnectionUrl CreateConnectionUrl(string url, DatabaseRuntimeOptions? options)
     {
         var registry = Volatile.Read(ref _snapshot).Registry;
-        var connection = new ConnectionUrl(url, registry);
+        ConnectionUrl connection = new ResolvedDatabaseConnectionUrl(url, registry);
         if (options?.SqlServerTokenAuthentication is not { } authentication) return connection;
 
         if (connection.ProviderName != "Microsoft.Data.SqlClient")

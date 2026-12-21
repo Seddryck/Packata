@@ -5,6 +5,7 @@ using Packata.Core.Contracts;
 using Packata.Core.Provisioning;
 using Packata.Core.Reading;
 using Packata.Database;
+using Packata.Provisioners.Arrow;
 using Packata.Provisioners.Database;
 using Spectre.Console.Cli;
 
@@ -17,7 +18,13 @@ internal sealed class ProvisionCommand : AsyncCommand<ProvisionSettings>
     private readonly Func<ConnectionUrl, IDataEndpointReaderFactory?, DubUrlProvisioner> _createProvisioner;
 
     public ProvisionCommand()
-        : this(new(), (connection, readers) => new(connection, readers)) { }
+        : this(new(), CreateProvisionerFactory()) { }
+
+    private static Func<ConnectionUrl, IDataEndpointReaderFactory?, DubUrlProvisioner> CreateProvisionerFactory()
+    {
+        var strategy = new ArrowTransferStrategy();
+        return (connection, readers) => new(connection, readers, capabilities: null, transferStrategy: strategy);
+    }
 
     internal ProvisionCommand(CliConfiguration configuration,
         Func<ConnectionUrl, IDataEndpointReaderFactory?, DubUrlProvisioner> createProvisioner)
@@ -210,6 +217,7 @@ internal sealed class ProvisionCommand : AsyncCommand<ProvisionSettings>
             CliException invalid => progress.Error(invalid.Message, ExitCodes.Invocation),
             DatabaseConnectionException connector when connector.Code.StartsWith("connector-", StringComparison.Ordinal)
                 => progress.Error("A compatible installed connector is required. Check connector configuration and run packata connector list.", ExitCodes.Io),
+            DatabaseTransferNotSupportedException unsupported => progress.Error(unsupported.Message, ExitCodes.Io),
             InvalidSchemaException invalid => progress.Error(invalid.Message, ExitCodes.InvalidDocument),
             _ when progress.Stage == "contract source" => ReportSourceFailure(error),
             _ when cancellationToken.IsCancellationRequested => progress.Error("Provisioning cancelled.", ExitCodes.Cancelled),

@@ -38,5 +38,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Packata.Core\Packata.Core.csproj" />
     <ProjectReference Include="..\Packata.Provisioners\Packata.Provisioners.csproj" />
+    <ProjectReference Include="..\Packata.Provisioners.Arrow\Packata.Provisioners.Arrow.csproj" />
   </ItemGroup>
 </Project>

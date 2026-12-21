@@ -275,6 +275,8 @@ jobs:
             src/Packata.Rules.Sql/obj
             src/Packata.Provisioners/bin/Release
             src/Packata.Provisioners/obj
+            src/Packata.Provisioners.Arrow/bin/Release
+            src/Packata.Provisioners.Arrow/obj
             src/Packata.ResourceReaders/bin/Release
             src/Packata.ResourceReaders/obj
             src/Packata.ResourceReaders.Database/bin/Release
@@ -357,6 +359,7 @@ jobs:
             'Packata.ResourceReaders.Parquet',
             'Packata.ResourceReaders.WebLogs',
             'Packata.Provisioners',
+            'Packata.Provisioners.Arrow',
             'Packata.Storages',
             'Packata.OpenDataContract',
             'Packata.Ossie',

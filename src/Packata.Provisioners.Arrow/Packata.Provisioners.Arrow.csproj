@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Optional Arrow-native database transfer negotiation for Packata provisioning.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Packata.Provisioners\Packata.Provisioners.csproj" />
+    <PackageReference Include="DubUrl.Adbc" Version="$(DubUrlCoreVersion)" />
+  </ItemGroup>
+</Project>

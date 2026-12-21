@@ -25,6 +25,13 @@ public interface IDataEndpointReaderFactory
     }
 }
 
+/// <summary>Optional capability discovery for an endpoint read. Discovery must not open or consume data.</summary>
+public interface IDataEndpointReadCapabilities
+{
+    ValueTask<T?> GetCapabilityAsync<T>(DataEndpointReadRequest request, CancellationToken cancellationToken = default)
+        where T : class;
+}
+
 /// <summary>Describes an endpoint read together with asset-specific context.
 /// Supply Contract when resolving same-package category-table references.</summary>
 public sealed record DataEndpointReadRequest(
@@ -39,6 +46,9 @@ public sealed record DataEndpointReadRequest(
     /// <summary>Describes a CSV projection whose endpoint belongs to the source asset.</summary>
     /// <value>The derived asset and source schema, when requested.</value>
     public DerivedCsvRead? DerivedCsv { get; init; }
+
+    /// <summary>Whether the request needs no specialized filtering or projection.</summary>
+    public bool IsOrdinaryRead() => Scope is null && IndexedRead is null && TimestampWindow is null && DerivedCsv is null;
 }
 
 /// <summary>Identifies the output asset and the schema of its physical CSV source.</summary>
