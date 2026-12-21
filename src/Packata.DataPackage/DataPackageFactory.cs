@@ -51,6 +51,26 @@ public class DataPackageFactory
     internal DataPackage LoadFromJson(JsonDescriptor descriptor, IDocumentContainer container)
         => DataPackageSerializer.Deserialize(descriptor, container, _provider);
 
+    /// <summary>Loads a standalone resource descriptor. A data path is optional.</summary>
+    public Resource LoadResourceFromStream(Stream stream, SerializationFormat format = SerializationFormat.Json)
+        => LoadDescriptorFromStream<Resource>(stream, format);
+
+    /// <summary>Loads a standalone Table Schema descriptor.</summary>
+    public Schema LoadSchemaFromStream(Stream stream, SerializationFormat format = SerializationFormat.Json)
+        => LoadDescriptorFromStream<Schema>(stream, format);
+
+    /// <summary>Loads a standalone Table Dialect descriptor.</summary>
+    public TableDialect LoadDialectFromStream(Stream stream, SerializationFormat format = SerializationFormat.Json)
+        => LoadDescriptorFromStream<TableDialect>(stream, format);
+
+    private T LoadDescriptorFromStream<T>(Stream stream, SerializationFormat format)
+        where T : class
+    {
+        using var reader = new StreamReader(stream);
+        return SerializerFactory.InstantiateDescriptor(format)
+            .DeserializeDescriptor<T>(reader, new LocalDirectoryDocumentContainer(), _provider);
+    }
+
     public DataPackage LoadFromFile(string path)
     {
         if (!File.Exists(path))

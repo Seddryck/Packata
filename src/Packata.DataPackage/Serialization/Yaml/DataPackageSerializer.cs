@@ -12,9 +12,27 @@ using YamlDotNet.Serialization.NodeDeserializers;
 
 namespace Packata.DataPackage.Serialization.Yaml;
 
-internal class DataPackageSerializer : IDataPackageSerializer
+internal class DataPackageSerializer : IDescriptorSerializer
 {
     public DataPackage Deserialize(StreamReader reader, IDocumentContainer container, IStorageProvider provider)
+    {
+        var dataPackage = Deserialize<DataPackage>(reader, container, provider, false);
+        foreach (var resource in dataPackage.Resources)
+            resource.Data = InlineDataNormalizer.Normalize(resource.Data);
+        return dataPackage;
+    }
+
+    public T DeserializeDescriptor<T>(StreamReader reader, IDocumentContainer container, IStorageProvider provider)
+        where T : class
+    {
+        var descriptor = Deserialize<T>(reader, container, provider, true);
+        if (descriptor is Resource resource)
+            resource.Data = InlineDataNormalizer.Normalize(resource.Data);
+        return descriptor;
+    }
+
+    private static T Deserialize<T>(StreamReader reader, IDocumentContainer container, IStorageProvider provider, bool standalone)
+        where T : class
     {
         var deserializer = new DeserializerBuilder()
             .WithNamingConvention(new DataPackageNamingConvention())
@@ -23,7 +41,7 @@ internal class DataPackageSerializer : IDataPackageSerializer
             .WithTypeDiscriminatingNodeDeserializer((o) =>
                 {
                     new FieldTypeDiscriminator().Execute(o);
-                    new TableDialectTypeDiscriminator().Execute(o);
+                    new TableDialectTypeDiscriminator().Execute(o, standalone);
                 })
             .WithObjectFactory(new ResourcesObjectFactory(container.BaseUri.ToString()))
             .WithTypeConverter(new PathConverter(new PathFactory(container, provider)))
@@ -37,10 +55,7 @@ internal class DataPackageSerializer : IDataPackageSerializer
             .IgnoreUnmatchedProperties()
             .Build();
 
-        var dataPackage = deserializer.Deserialize<DataPackage>(reader)
-                          ?? throw new YamlDotNet.Core.YamlException("The YAML data is not valid.");
-        foreach (var resource in dataPackage.Resources)
-            resource.Data = InlineDataNormalizer.Normalize(resource.Data);
-        return dataPackage;
+        return deserializer.Deserialize<T>(reader)
+            ?? throw new YamlDotNet.Core.YamlException("The YAML data is not valid.");
     }
 }

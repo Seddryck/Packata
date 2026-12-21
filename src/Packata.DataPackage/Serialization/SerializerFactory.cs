@@ -19,6 +19,9 @@ internal class SerializerFactory : ISerializerFactory
         });
 
     public IDataPackageSerializer Instantiate(SerializationFormat format)
+        => InstantiateDescriptor(format);
+
+    internal static IDescriptorSerializer InstantiateDescriptor(SerializationFormat format)
         => format switch
         {
             SerializationFormat.Json => new Json.DataPackageSerializer(),
