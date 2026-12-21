@@ -143,16 +143,14 @@ public static class DefinitionResolutionService
             return ReferenceEquals(links, rewritten) ? updated : Replace(updated, "authoritativeDefinitions", rewritten);
         }
 
-        private async Task<YamlMappingNode> FollowAsync(DefinitionDocument from, YamlMappingNode link, HashSet<YamlNode> active)
+        private async Task<YamlMappingNode> FollowAsync(DefinitionDocument from, YamlMappingNode link, HashSet<YamlMappingNode> active)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (++visitedLinks > MaximumLinks || active.Count > MaximumChainDepth)
                 throw new DefinitionResolutionException("RES_LIMIT", "Resolution exceeds the 1024-link work limit or the maximum chain depth of 32.");
-            var locator = DefinitionLocator.Parse(LocalDefinitionSources.Text(link, "url"));
-            var source = await sources.ReadAsync(locator.TargetPath(from.Path)).ConfigureAwait(false);
-            var definition = DefinitionTargets.Select(source, locator);
-            if (!active.Add(definition))
-                throw new DefinitionResolutionException("RES_CYCLE", "The definition chain refers back to a property or definition already being resolved.");
+            var resolver = new DocumentReferenceResolver(sources.ReadAsync);
+            var (source, definition) = await resolver.ResolveAsync(LocalDefinitionSources.Text(link, "url") ?? "",
+                from.Path, SemanticDefinitionDialect.Instance, active).ConfigureAwait(false);
 
             if (ContractDocument.Child(definition, "authoritativeDefinitions") is not YamlSequenceNode links) return definition;
             var targets = TargetLinks(links);

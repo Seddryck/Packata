@@ -5,11 +5,10 @@ namespace Packata.Application.Resolution;
 
 internal static class DefinitionTargets
 {
-    internal static YamlMappingNode Select(DefinitionDocument document, DefinitionLocator locator)
+    internal static YamlMappingNode Select(DefinitionDocument document, IReadOnlyList<string> segments)
     {
         var root = document.Syntax.Root;
-        CheckVersion(root, locator.Version);
-        return locator.Segments.Count == 0 ? SelectStandalone(root) : SelectProperty(root, locator.Segments);
+        return segments.Count == 0 ? SelectStandalone(root) : SelectProperty(root, segments);
     }
 
     private static YamlMappingNode SelectStandalone(YamlMappingNode root)
@@ -21,7 +20,7 @@ internal static class DefinitionTargets
         return root;
     }
 
-    private static YamlMappingNode SelectProperty(YamlMappingNode root, IReadOnlyList<string> path)
+    internal static YamlMappingNode SelectProperty(YamlMappingNode root, IReadOnlyList<string> path, bool stableOnly = false)
     {
         if (LocalDefinitionSources.Text(root, "kind") != "DataContract"
             || LocalDefinitionSources.Text(root, "apiVersion") != "v3.2.0")
@@ -29,17 +28,17 @@ internal static class DefinitionTargets
 
         if (path.Count < 4 || path[0] != "schema" || path[2] != "properties")
             throw TargetError("Use '/schema/<object>/properties/<property>' for an ODCS definition fragment.");
-        var property = Named(Named(root, "schema", path[1]), "properties", path[3]);
-        return Descend(property, path);
+        var property = Named(Named(root, "schema", path[1], stableOnly), "properties", path[3], stableOnly);
+        return Descend(property, path, stableOnly);
     }
 
-    private static YamlMappingNode Descend(YamlMappingNode node, IReadOnlyList<string> path)
+    private static YamlMappingNode Descend(YamlMappingNode node, IReadOnlyList<string> path, bool stableOnly)
     {
         for (var index = 4; index < path.Count; index++)
         {
             node = path[index] switch
             {
-                "properties" when index + 1 < path.Count => Named(node, "properties", path[++index]),
+                "properties" when index + 1 < path.Count => Named(node, "properties", path[++index], stableOnly),
                 "items" when ContractDocument.Child(node, "items") is YamlMappingNode items => items,
                 _ => throw TargetError("The fragment must end at a property and may traverse nested properties or array items.")
             };
@@ -47,7 +46,7 @@ internal static class DefinitionTargets
         return node;
     }
 
-    private static void CheckVersion(YamlMappingNode root, string? version)
+    internal static void CheckVersion(YamlMappingNode root, string? version)
     {
         if (version is null or "latest") return;
         string? actual = null;
@@ -62,15 +61,19 @@ internal static class DefinitionTargets
         }
         if (string.IsNullOrWhiteSpace(actual))
             throw new DefinitionResolutionException("RES_VERSION", "The definition file lacks a string document version. Declare it to verify the @version assertion.");
-        if (DefinitionLocator.WithoutPrefix(actual) != DefinitionLocator.WithoutPrefix(version))
+        if (!MatchesVersion(actual, version))
             throw new DefinitionResolutionException("RES_VERSION", "The definition file does not match the asserted @version. Update the assertion or use the matching file.");
     }
 
-    private static YamlMappingNode Named(YamlMappingNode parent, string section, string name)
+    internal static bool MatchesVersion(string? actual, string? asserted)
+        => asserted is null or "latest" || (actual is not null
+            && DefinitionLocator.WithoutPrefix(actual) == DefinitionLocator.WithoutPrefix(asserted));
+
+    private static YamlMappingNode Named(YamlMappingNode parent, string section, string name, bool stableOnly = false)
     {
         var candidates = (ContractDocument.Child(parent, section) as YamlSequenceNode)?.Children.OfType<YamlMappingNode>().ToArray() ?? [];
         var hits = candidates.Where(candidate => LocalDefinitionSources.Text(candidate, "id") == name).Take(2).ToArray();
-        if (hits.Length == 0)
+        if (hits.Length == 0 && !stableOnly)
             hits = candidates.Where(candidate => LocalDefinitionSources.Text(candidate, "name") == name).Take(2).ToArray();
         return hits.Length switch
         {
@@ -81,4 +84,42 @@ internal static class DefinitionTargets
     }
 
     private static DefinitionResolutionException TargetError(string message) => new("RES_TARGET", message);
+}
+
+internal sealed class SemanticDefinitionDialect : IDocumentReferenceDialect<YamlMappingNode>
+{
+    internal static SemanticDefinitionDialect Instance { get; } = new();
+    public DocumentReference Parse(string reference) => DefinitionLocator.Parse(reference).Reference;
+    public void AssertVersion(DefinitionDocument document, DocumentReference reference)
+        => DefinitionTargets.CheckVersion(document.Syntax.Root, reference.Version);
+    public YamlMappingNode Select(DefinitionDocument document, DocumentReference reference)
+        => DefinitionTargets.Select(document, DefinitionLocator.FragmentSegments(reference.Fragment));
+}
+
+/// <summary>Stable-ID property references for binding cross-contract transformations.</summary>
+internal sealed class OdcsPropertyDialect : IDocumentReferenceDialect<YamlMappingNode>
+{
+    internal static Task<(DefinitionDocument Document, YamlMappingNode Target)> BindAsync(
+        IReadOnlyList<string> transformSourceObjects, string referencingFile, DocumentReferenceResolver resolver)
+    {
+        if (transformSourceObjects is not [var reference])
+            throw new DefinitionResolutionException("RES_TARGET", "Declare exactly one source property reference.");
+        return resolver.ResolveAsync(reference, referencingFile, new OdcsPropertyDialect());
+    }
+
+    public DocumentReference Parse(string reference)
+        {
+        var local = reference.StartsWith("schema/", StringComparison.Ordinal) ? "#/" + reference : reference;
+        return DefinitionLocator.Parse(local).Reference with { Original = reference, Dialect = "odcs-stable-property" };
+    }
+
+    public void AssertVersion(DefinitionDocument document, DocumentReference reference)
+        => DefinitionTargets.CheckVersion(document.Syntax.Root, reference.Version);
+
+    public YamlMappingNode Select(DefinitionDocument document, DocumentReference reference)
+    {
+        if (reference.Fragment is null)
+            throw new DefinitionResolutionException("RES_TARGET", "A source property reference requires a property fragment.");
+        return DefinitionTargets.SelectProperty(document.Syntax.Root, DefinitionLocator.FragmentSegments(reference.Fragment), stableOnly: true);
+    }
 }

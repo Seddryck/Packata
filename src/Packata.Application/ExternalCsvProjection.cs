@@ -39,8 +39,7 @@ internal static class ExternalCsvProjection
     {
         foreach (var reference in references)
         {
-            if (reference.Version is { } version and not "latest"
-                && (actual is null || DefinitionLocator.WithoutPrefix(actual) != DefinitionLocator.WithoutPrefix(version)))
+            if (!DefinitionTargets.MatchesVersion(actual, reference.Version))
                 throw Failure(output, reference.Transform, "The referenced contract does not match the asserted version.");
         }
     }
@@ -114,7 +113,8 @@ internal static class ExternalCsvProjection
         try
         {
             locator = DefinitionLocator.Parse(reference);
-            path = Path.GetFullPath(locator.File, baseUri.LocalPath);
+            if (locator.File.Length == 0) throw new DefinitionResolutionException("RES_LOCATOR", "Supply an external contract file.");
+            path = DocumentReferenceResolver.ResolveRelativeFile(locator.File, baseUri.LocalPath);
         }
         catch (DefinitionResolutionException exception)
         {
@@ -133,9 +133,14 @@ internal static class ExternalCsvProjection
     {
         try
         {
-            var text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+            var retrieved = await new LocalDefinitionSources(cancellationToken).ReadAsync(path).ConfigureAwait(false);
+            var text = retrieved.Syntax.Text;
             var source = ContractDocument.Parse(text, baseUri: baseUri) with { MappingOptions = document.MappingOptions };
             if (source.NativeDocument is OdcsContract { Kind: "DataContract" }) return source;
+        }
+        catch (DefinitionResolutionException exception)
+        {
+            throw Failure(output, transform, $"Could not read the referenced ODCS contract. {exception.Message}");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FormatException or YamlDotNet.Core.YamlException
             or System.Text.Json.JsonException or Newtonsoft.Json.JsonException or NotSupportedException)
