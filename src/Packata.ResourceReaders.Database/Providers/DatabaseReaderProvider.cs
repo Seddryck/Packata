@@ -8,7 +8,7 @@ using Packata.Core.Execution;
 
 namespace Packata.ResourceReaders.Database.Providers;
 
-internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
+internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider, IDataEndpointReadCapabilities
 {
     private readonly IDatabaseConnectionService _connections;
     private readonly IConnectorAvailabilityService? _availability;
@@ -23,6 +23,24 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
     public bool SupportsTimestampWindow => true;
     public bool SupportsRuleScope => true;
 
+    public async ValueTask<T?> GetCapabilityAsync<T>(DataEndpointReadRequest request, CancellationToken cancellationToken = default)
+        where T : class
+    {
+        if (typeof(T) != typeof(DatabaseQueryEndpoint) || _connections is not IDatabaseEndpointConnectionResolver resolver
+            || request.Scope is not null || request.IndexedRead is not null || request.TimestampWindow is not null
+            || request.DerivedCsv is not null)
+            return null;
+        var endpoint = await PrepareEndpointAsync(request.Endpoint, cancellationToken).ConfigureAwait(false);
+        var table = request.AssetPath ?? OptionString(endpoint.Format, "table");
+        if (string.IsNullOrWhiteSpace(table))
+            throw new ArgumentException("A database read requires a nonempty asset path or table format option.");
+        if (await resolver.ResolveAsync(endpoint, cancellationToken).ConfigureAwait(false) is not ResolvedDatabaseConnectionUrl connection)
+            return null;
+        var tableName = RenderTableName(endpoint, table, connection.RenderIdentifier);
+#pragma warning disable S2077 // Every object identifier segment is quoted by the selected provider.
+        return new DatabaseQueryEndpoint(connection, $"SELECT * FROM {tableName}") as T;
+#pragma warning restore S2077
+    }
     public async ValueTask<IDataReader> OpenAsync(ReaderOpenContext context,
         CancellationToken cancellationToken = default)
     {
@@ -73,11 +91,7 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
         DatabaseConnectionSession session, TimestampWindowRead? window, BoundRuleScope? scope)
     {
         var renderIdentifier = session.RenderIdentifier;
-        var ns = ((ConnectionLocation)endpoint.Location).Namespace ?? OptionString(endpoint.Format, "namespace");
-        var identifiers = new[] { OptionString(endpoint.Format, "catalog"),
-            OptionString(endpoint.Format, "databaseQualifier"), ns, table }
-            .Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => renderIdentifier(value!));
-        var tableName = string.Join('.', identifiers);
+        var tableName = RenderTableName(endpoint, table, renderIdentifier);
 #pragma warning disable S2077 // Every object identifier segment is quoted by the provider.
         if (scope is not null)
             return $"SELECT * FROM {tableName} WHERE {DatabaseScopePredicate.Bind(scope, command, session)}";
@@ -121,6 +135,15 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider
             return new OwnedDatabaseReader(reader, command, connection);
         }
         catch { reader.Dispose(); throw; }
+    }
+
+    private static string RenderTableName(DataEndpoint endpoint, string table, Func<string, string> renderIdentifier)
+    {
+        var ns = ((ConnectionLocation)endpoint.Location).Namespace ?? OptionString(endpoint.Format, "namespace");
+        var identifiers = new[] { OptionString(endpoint.Format, "catalog"),
+            OptionString(endpoint.Format, "databaseQualifier"), ns, table }
+            .Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => renderIdentifier(value!));
+        return string.Join('.', identifiers);
     }
 
     private static string? OptionString(DataFormat? format, string name) =>

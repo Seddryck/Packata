@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="..\Packata.Provisioners.Arrow\Packata.Provisioners.Arrow.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Chrononuensis" Version="0.28.0" />
   </ItemGroup>
   <ItemGroup>

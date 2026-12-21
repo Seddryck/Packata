@@ -12,12 +12,23 @@ namespace Packata.Cli;
 
 internal sealed class PreviewReaderFactory(Uri baseUri, IDatabaseConnectionService? connections,
     IEndpointStreamResolver streams, bool decodeCategories, long stagingMaximumBytes,
-    string? decodeCategoriesLanguage = null, string? decodeCategoriesLabel = null) : IDataEndpointReaderFactory
+    string? decodeCategoriesLanguage = null, string? decodeCategoriesLabel = null) : IDataEndpointReaderFactory, IDataEndpointReadCapabilities
 {
     public ValueTask<IDataReader> OpenAsync(DataEndpoint endpoint, DataSchema? schema = null,
         CancellationToken cancellationToken = default) => OpenAsync(new DataEndpointReadRequest(endpoint, schema), cancellationToken);
 
     public ValueTask<IDataReader> OpenAsync(DataEndpointReadRequest request, CancellationToken cancellationToken = default)
+    {
+        return CreateFactory(request).OpenAsync(request, cancellationToken);
+    }
+
+    public ValueTask<T?> GetCapabilityAsync<T>(DataEndpointReadRequest request, CancellationToken cancellationToken = default)
+        where T : class
+        => request.Endpoint.Location is ConnectionLocation
+            ? CreateFactory(request).GetCapabilityAsync<T>(request, cancellationToken)
+            : ValueTask.FromResult<T?>(null);
+
+    private ResourceReaderFactory CreateFactory(DataEndpointReadRequest request)
     {
         var format = new DataFormatResolver().Resolve(request.Endpoint);
         if (format.Name is ("parquet" or "pqt") && request.Endpoint.Location is PathLocation && !ParquetDataReader.IsAvailable)
@@ -36,6 +47,6 @@ internal sealed class PreviewReaderFactory(Uri baseUri, IDatabaseConnectionServi
             if (connections is null) options.AddDatabase(baseUri.IsFile ? baseUri.LocalPath : string.Empty);
             else options.AddDatabase(connections);
         }, acquisition);
-        return factory.OpenAsync(request, cancellationToken);
+        return factory;
     }
 }

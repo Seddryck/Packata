@@ -25,6 +25,13 @@ public interface IDataEndpointReaderFactory
     }
 }
 
+/// <summary>Optional capability discovery for an endpoint read. Discovery must not open or consume data.</summary>
+public interface IDataEndpointReadCapabilities
+{
+    ValueTask<T?> GetCapabilityAsync<T>(DataEndpointReadRequest request, CancellationToken cancellationToken = default)
+        where T : class;
+}
+
 /// <summary>Describes an endpoint read together with asset-specific context.
 /// Supply Contract when resolving same-package category-table references.</summary>
 public sealed record DataEndpointReadRequest(

@@ -14,6 +14,7 @@ internal sealed class ReaderBindingPlan(IDataEndpointReaderProvider reader)
             : new ReadOnlyDictionary<int, ReaderFieldBinding>(_fields.ToDictionary(entry => entry.Key, entry => entry.Value.Binding));
 
     internal bool HasBindings => _fields.Count > 0;
+    internal bool RequiresBindings => HasBindings || _binaryFields.Count > 0;
 
     internal string? GetUnconvertedText(IDataRecord row, int ordinal)
         => reader.GetUnconvertedText(row, ordinal);

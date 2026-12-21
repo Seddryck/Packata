@@ -31,6 +31,7 @@ $packageIds = @(
     'Packata.ResourceReaders.Parquet',
     'Packata.ResourceReaders.WebLogs',
     'Packata.Provisioners',
+    'Packata.Provisioners.Arrow',
     'Packata.Storages',
     'Packata.OpenDataContract',
     'Packata.OpenLineage',

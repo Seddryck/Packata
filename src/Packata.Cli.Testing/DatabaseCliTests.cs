@@ -38,6 +38,57 @@ public sealed class DatabaseCliTests
     public void TearDown() => Directory.Delete(_root, true);
 
     [Test]
+    public async Task Provision_automatically_negotiates_Arrow_with_an_installed_DuckDB_ADBC_connector()
+    {
+        var archivePath = Environment.GetEnvironmentVariable("PACKATA_DUCKDB_ADBC_CONNECTOR_ARCHIVE");
+        var catalogPath = Environment.GetEnvironmentVariable("PACKATA_DUCKDB_ADBC_CONNECTOR_CATALOG");
+        if (string.IsNullOrWhiteSpace(archivePath) || string.IsNullOrWhiteSpace(catalogPath))
+            Assert.Ignore("Supply a compatible DuckDB ADBC connector archive and catalog to exercise the installed-provider boundary.");
+
+        Configuration.Set("connectors.catalog", catalogPath!);
+        Configuration.Set("connectors.store", Path.Combine(_root, "store"));
+        Configuration.Set("connectors.offline", "true");
+        var entry = Configuration.Catalog().Entries.Single(item => item.Provider == "duckdb-adbc");
+        await using (var archive = File.OpenRead(archivePath!))
+            await Configuration.Store.InstallAsync(entry, archive);
+
+        var source = Path.Combine(_root, "datapackage.json");
+        File.WriteAllText(source, """
+            {"name":"sample","resources":[
+              {"name":"destination","connection":"adbc+duckdb://./source.duckdb",
+               "dialect":{"table":"source_table"},"schema":{"fields":[
+                 {"name":"id","type":"integer"},{"name":"label","type":"string"}]}}
+            ]}
+            """);
+        await using (var database = new DuckDB.NET.Data.DuckDBConnection($"DataSource={Path.Combine(_root, "source.duckdb")}"))
+        {
+            await database.OpenAsync();
+            await using var command = database.CreateCommand();
+            command.CommandText = "CREATE TABLE source_table AS SELECT i::BIGINT AS id, CASE WHEN i % 2 = 0 THEN NULL::VARCHAR ELSE 'value' END AS label FROM range(1100000) AS t(i)";
+            await command.ExecuteNonQueryAsync();
+        }
+        var destinationPath = Path.Combine(_root, "destination.duckdb");
+        await using (var database = new DuckDB.NET.Data.DuckDBConnection($"DataSource={destinationPath}"))
+        {
+            await database.OpenAsync();
+            await using var command = database.CreateCommand();
+            command.CommandText = "CREATE TABLE source_table(id BIGINT, label VARCHAR)";
+            await command.ExecuteNonQueryAsync();
+        }
+        var driverDirectory = Path.Combine(AppContext.BaseDirectory, "runtimes",
+            System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, "native");
+        var result = RunInRoot(new() { ["ADBC_DRIVER_PATH"] = driverDirectory }, "contract", "provision", source,
+            "--target", "adbc+duckdb://./destination.duckdb", "--data-only");
+        Assert.That(result.ExitCode, Is.Zero, result.Error);
+        await using var verification = new DuckDB.NET.Data.DuckDBConnection($"DataSource={destinationPath}");
+        await verification.OpenAsync();
+        await using var count = verification.CreateCommand();
+        count.CommandText = "SELECT count(*) FROM source_table";
+        Assert.That(await count.ExecuteScalarAsync(), Is.EqualTo(1100000L));
+        count.CommandText = "SELECT count(*) FROM source_table WHERE label IS NULL";
+        Assert.That(await count.ExecuteScalarAsync(), Is.EqualTo(550000L));
+    }
+    [Test]
     public async Task Provision_schema_only_keeps_existing_data_until_replacement_is_confirmed()
     {
         await InstallProvisioningConnector(standalone: true);

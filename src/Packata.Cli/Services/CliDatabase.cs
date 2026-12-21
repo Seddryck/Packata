@@ -121,9 +121,11 @@ internal sealed class CliDatabase : IDisposable
             options.AddDatabase(new RuntimeConnections(this));
         });
 
-    private sealed class RuntimeConnections(CliDatabase owner) : IDatabaseConnectionService
+    private sealed class RuntimeConnections(CliDatabase owner) : IDatabaseConnectionService, IDatabaseEndpointConnectionResolver
     {
         public ConnectionUrl Resolve(ConnectionLocation location, DatabaseRuntimeOptions? options = null) => owner.Connections.Resolve(location, options);
+        public ValueTask<ConnectionUrl> ResolveAsync(DataEndpoint endpoint, CancellationToken cancellationToken = default)
+            => owner.ResolveAsync(endpoint, cancellationToken);
         public ValueTask<DatabaseConnectionSession> OpenAsync(DataEndpoint endpoint, CancellationToken cancellationToken = default)
             => owner.Connections.OpenAsync(owner.RuntimeEndpoint(endpoint), cancellationToken);
     }

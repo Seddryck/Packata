@@ -22,11 +22,15 @@ public sealed record DatabaseOperationSupport(bool Reading, bool SchemaDeploymen
 public interface IDatabaseOperationCapabilities
 {
     DatabaseOperationSupport GetSupport(ConnectionUrl connection);
+    bool SupportsRowBulkCopy(ConnectionUrl connection) => GetSupport(connection).BulkLoading;
 }
 
 /// <summary>Known Packata DDL support, independent of upstream connector and bulk-copy capabilities.</summary>
-public sealed class DubUrlOperationCapabilities : IDatabaseOperationCapabilities
+public sealed class DubUrlOperationCapabilities(IDatabaseTransferStrategy? transferStrategy) : IDatabaseOperationCapabilities
 {
+    public DubUrlOperationCapabilities()
+        : this(null) { }
+
     private static readonly HashSet<string> SchemaDialects = new(StringComparer.Ordinal)
     {
         "DubUrl.Provider.SqlServer.Sql.TSqlDialect", "DubUrl.Provider.DuckDb.Sql.DuckDbDialect",
@@ -39,9 +43,11 @@ public sealed class DubUrlOperationCapabilities : IDatabaseOperationCapabilities
         // ANSI fallback and arbitrary custom dialects require an explicit host policy.
         var ddl = connection.TryGetCapability<DatabaseSchemaDeploymentSupport>(out var custom)
             ? custom!.Supported : SchemaDialects.Contains(dialect.GetType().FullName ?? "");
-        var bulk = connection.BulkCopyProvider is not null;
+        var bulk = SupportsRowBulkCopy(connection) || transferStrategy?.SupportsDestination(connection) == true;
         return new(true, ddl, bulk);
     }
+
+    public bool SupportsRowBulkCopy(ConnectionUrl connection) => connection.BulkCopyProvider is not null;
 }
 
 /// <summary>Optional explicit Packata schema support declared on a DubUrl provider registration.</summary>

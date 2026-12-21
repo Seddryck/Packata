@@ -11,7 +11,7 @@ namespace Packata.ResourceReaders;
 /// Inline endpoints accept enumerable rows represented by string-keyed dictionaries, or positional
 /// enumerable rows when a schema supplies the column names.
 /// </summary>
-public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
+public sealed class ResourceReaderFactory : IDataEndpointReaderFactory, IDataEndpointReadCapabilities
 {
     private readonly IEndpointStreamResolver _streams;
     private readonly string? _localGlobBaseDirectory;
@@ -60,6 +60,21 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory
         _formats = new DataFormatResolver(formatOptions);
     }
 
+    public ValueTask<T?> GetCapabilityAsync<T>(DataEndpointReadRequest request, CancellationToken cancellationToken = default)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_categories.Enabled || request.Scope is not null || request.IndexedRead is not null
+            || request.TimestampWindow is not null || request.DerivedCsv is not null)
+            return ValueTask.FromResult<T?>(null);
+
+        var format = _formats.Resolve(request.Endpoint);
+        var provider = _providers.FirstOrDefault(candidate => candidate.CanHandle(request, format));
+        if (provider is not IDataEndpointReadCapabilities capabilities || Bind(provider, request.Schema).RequiresBindings)
+            return ValueTask.FromResult<T?>(null);
+        return capabilities.GetCapabilityAsync<T>(request, cancellationToken);
+    }
     public async ValueTask<IDataReader> OpenAsync(DataEndpoint endpoint, DataSchema? schema = null,
         CancellationToken cancellationToken = default)
         => await OpenAsync(new DataEndpointReadRequest(endpoint, schema), cancellationToken).ConfigureAwait(false);

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -23,14 +23,20 @@ public class DubUrlProvisionerBuilder : IDubUrlTypeStep, IDubUrlLocationStep, ID
     private readonly IDatabaseConnectionService _connections;
     private readonly IDataEndpointReaderFactory? _readers;
     private readonly IDatabaseOperationCapabilities? _capabilities;
+    private readonly IDatabaseTransferStrategy? _transferStrategy;
 
     public DubUrlProvisionerBuilder()
         : this(DubUrlConnectionService.Default) { }
 
     public DubUrlProvisionerBuilder(IDatabaseConnectionService connections,
         IDataEndpointReaderFactory? readerFactory = null, IDatabaseOperationCapabilities? capabilities = null)
-        => (_connections, _readers, _capabilities) =
-            (connections ?? throw new ArgumentNullException(nameof(connections)), readerFactory, capabilities);
+        : this(connections, readerFactory, capabilities, null) { }
+
+    public DubUrlProvisionerBuilder(IDatabaseConnectionService connections,
+        IDataEndpointReaderFactory? readerFactory, IDatabaseOperationCapabilities? capabilities,
+        IDatabaseTransferStrategy? transferStrategy)
+        => (_connections, _readers, _capabilities, _transferStrategy) =
+            (connections ?? throw new ArgumentNullException(nameof(connections)), readerFactory, capabilities, transferStrategy);
 
     protected internal DubUrlProvisionerBuilder(SchemeRegistry schemeRegistry)
         : this(new DubUrlConnectionService(schemeRegistry)) { }
@@ -87,7 +93,9 @@ public class DubUrlProvisionerBuilder : IDubUrlTypeStep, IDubUrlLocationStep, ID
         var server = InMemory ? "memory" : Server;
         var url = _connections.Resolve(new ConnectionLocation(DatabaseType, server, Port, Database),
             new DatabaseRuntimeOptions(Username, Password));
-        return new DubUrlProvisioner(url, readerFactory: _readers, capabilities: _capabilities);
+        return _transferStrategy is null
+            ? new DubUrlProvisioner(url, _readers, _capabilities)
+            : new DubUrlProvisioner(url, _readers, _capabilities, _transferStrategy);
     }
 
     IDataContractProvisioner IDataContractProvisionerBuilder.Build()
