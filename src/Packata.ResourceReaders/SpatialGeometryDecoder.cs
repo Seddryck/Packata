@@ -247,18 +247,32 @@ internal static class SpatialGeometryDecoder
     private static SpatialValueInspection InspectReference(Geometry geometry, SpatialDescriptor spatial,
         SpatialExtent? extent, SpatialValueInspection inspection, string? inheritedCrs)
     {
-        var observed = spatial.Encoding == SpatialEncoding.GeoJson ? "OGC:CRS84"
-            : geometry.SRID > 0 ? $"EPSG:{geometry.SRID}" : inheritedCrs;
-        var match = observed is not null && spatial.Crs is not null ? SpatialCrs.Match(spatial.Crs, observed) : true;
+        var observed = ObservedCrs(geometry, spatial.Encoding, inheritedCrs);
+        var match = MatchDeclaredCrs(spatial.Crs, observed);
         if (match == false) return inspection with { ViolationCode = "SPATIAL_CRS_MISMATCH" };
         var crs = spatial.Crs ?? observed;
-        if (spatial.Model == SpatialModel.Geography
-            && (SpatialCrs.IsGeographic(crs) == false || SpatialCrs.IsGeographic(observed) == false))
+        if (IsProjectedGeography(spatial, crs, observed))
             return inspection with { ViolationCode = "SPATIAL_CRS_PROJECTED" };
         if (match is null) return inspection with { DiagnosticCode = "SPATIAL_CRS_UNRESOLVED" };
         if (geometry is GeometryCollection { NumGeometries: > 0 } collection)
             return InspectCollection(collection, spatial, extent, inspection, observed);
+        return InspectLeafBounds(geometry, spatial, extent, inspection, crs);
+    }
 
+    private static string? ObservedCrs(Geometry geometry, SpatialEncoding? encoding, string? inheritedCrs)
+        => encoding == SpatialEncoding.GeoJson ? "OGC:CRS84"
+            : geometry.SRID > 0 ? $"EPSG:{geometry.SRID}" : inheritedCrs;
+
+    private static bool? MatchDeclaredCrs(string? declared, string? observed)
+        => observed is not null && declared is not null ? SpatialCrs.Match(declared, observed) : true;
+
+    private static bool IsProjectedGeography(SpatialDescriptor spatial, string? crs, string? observed)
+        => spatial.Model == SpatialModel.Geography
+            && (SpatialCrs.IsGeographic(crs) == false || SpatialCrs.IsGeographic(observed) == false);
+
+    private static SpatialValueInspection InspectLeafBounds(Geometry geometry, SpatialDescriptor spatial,
+        SpatialExtent? extent, SpatialValueInspection inspection, string? crs)
+    {
         if (spatial.Model == SpatialModel.Geography && SpatialCrs.IsGeographic(crs) is null)
             inspection = inspection with { DiagnosticCode = "SPATIAL_CRS_UNRESOLVED" };
         inspection = InspectColumnBounds(geometry, spatial, inspection);
