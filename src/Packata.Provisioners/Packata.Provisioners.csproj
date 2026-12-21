@@ -24,6 +24,7 @@
     <PackageReference Include="DubUrl.Provider.Drill" Version="$(DubUrlProviderVersion)" />
     <PackageReference Include="DubUrl.BulkCopy" Version="$(DubUrlCoreVersion)" />
     <PackageReference Include="DubUrl.Schema" Version="$(DubUrlSchemaVersion)" />
+    <PackageReference Include="PocketCsvReader" Version="2.112.0" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 

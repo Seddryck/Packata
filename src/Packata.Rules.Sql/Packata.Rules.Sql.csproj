@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><Description>Provider-neutral SQL scalar quality measurement adapter for Packata.</Description></PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="PocketCsvReader" Version="2.112.0" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" /><ProjectReference Include="..\Packata.Core\Packata.Core.csproj" /><ProjectReference Include="..\Packata.Database\Packata.Database.csproj" /></ItemGroup>
 </Project>
