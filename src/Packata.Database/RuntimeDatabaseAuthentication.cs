@@ -19,7 +19,7 @@ public sealed class RuntimeDatabaseAuthentication
     private readonly ISchemeRegistry _registry;
     private readonly string? _endpointId;
 
-    private RuntimeDatabaseAuthentication(ConnectionUrl connection, ISchemeRegistry registry, string? endpointId)
+    internal RuntimeDatabaseAuthentication(ConnectionUrl connection, ISchemeRegistry registry, string? endpointId)
         => (_connection, _registry, _endpointId) = (connection, registry, endpointId);
 
     internal static ConnectionUrl Attach(string url, ISchemeRegistry registry, ConnectionAuthentication authentication, string? endpointId)
