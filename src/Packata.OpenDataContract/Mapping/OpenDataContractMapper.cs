@@ -543,6 +543,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
 
     private static string? GetFormatName(BaseServer server) => server switch
     {
+        ApiServer api when api.CustomProperties.Where(property => property.Vendor == "packata" && property.Property == "format").ToArray() is [{ Value: string format }] => format,
         IFormatAware formatted => formatted.Format,
         CustomServer custom => custom.Format,
         _ => null

@@ -8,7 +8,10 @@ namespace Packata.Application;
 public sealed record DataPreviewOptions(int Limit = 20, IReadOnlyList<string>? Columns = null,
     bool RequireUniqueColumnNames = true, bool StructureOnly = false);
 public sealed record DataPreviewColumn(string Name, string Type);
-public sealed record DataPreviewSample(IReadOnlyList<DataPreviewColumn> Columns, IReadOnlyList<object?[]> Rows);
+public sealed record DataPreviewSample(IReadOnlyList<DataPreviewColumn> Columns, IReadOnlyList<object?[]> Rows)
+{
+    public bool IsPartial { get; init; }
+}
 public enum DataPreviewSelectionFailure { Binding,
     Endpoint,
     Column }
@@ -23,8 +26,16 @@ public sealed class DataPreviewSelectionException(DataPreviewSelectionFailure fa
 /// Coordinates explicit, bounded data preview. Hosts supply reader capabilities and access policy;
 /// the service owns each opened reader for the duration of the operation.
 /// </summary>
-public sealed class DataPreviewService(IDataEndpointReaderFactory readers)
+public sealed class DataPreviewService(IDataEndpointReaderFactory readers, HttpApiPreview? api = null)
 {
+    public static DataEndpointReadRequest SelectApiRequest(DataContract contract, DataAsset asset, string server, string? format = null)
+    {
+        if (contract.Endpoints.Where(endpoint => endpoint.Id == server).ToArray() is not [DataEndpoint { Kind: EndpointKind.Api } endpoint])
+            throw new DataPreviewSelectionException(DataPreviewSelectionFailure.Endpoint, "Select a unique API endpoint by server name.");
+        if (format is not null) endpoint = endpoint with { Format = new DataFormat(format) };
+        return new(endpoint, asset.Schema, Contract: contract);
+    }
+
     /// <summary>Resolves a binding without acquiring credentials, connectors or resource data.</summary>
     public static DataEndpointReadRequest SelectRequest(DataContract contract, DataAsset asset, int? bindingIndex = null)
     {
@@ -95,6 +106,8 @@ public sealed class DataPreviewService(IDataEndpointReaderFactory readers)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.Limit);
         cancellationToken.ThrowIfCancellationRequested();
+        if (request.Endpoint.Kind == EndpointKind.Api && api is not null)
+            return await api.ReadAsync(request, options, cancellationToken).ConfigureAwait(false);
         using var reader = await readers.OpenAsync(request, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         // Streaming readers can discover headers/schema on their first read.
@@ -119,7 +132,7 @@ public sealed class DataPreviewService(IDataEndpointReaderFactory readers)
         return new(columns, rows);
     }
 
-    private static int[] SelectColumns(string[] names, DataPreviewOptions options)
+    internal static int[] SelectColumns(string[] names, DataPreviewOptions options)
     {
         // Positional viewers can retain repeated headers; named projection must always be unique.
         if (options.Columns is null && !options.RequireUniqueColumnNames)
@@ -132,7 +145,7 @@ public sealed class DataPreviewService(IDataEndpointReaderFactory readers)
         }).ToArray();
     }
 
-    private static string? DeclaredType(DataSchema? schema, string name)
+    internal static string? DeclaredType(DataSchema? schema, string name)
     {
         var field = schema?.Fields.FirstOrDefault(value => value.Name == name);
         return field?.LogicalType ?? field?.PhysicalType;

@@ -960,6 +960,9 @@ packata data pull https://example.org/dataset/datapackage.yaml --output-dir ./da
 | --- | --- | --- |
 | `--input-format <FORMAT>` | `auto`, `odcs`, `datapackage`; `auto` | Source standard; locations remain command-specific |
 | `--asset <ID>` | Required | Exact Data Package resource or ODCS schema object name |
+| `--server <ID>` | Unset | Select a declared API server for remote preview |
+| `--api-format <FORMAT>` | `ndjson`, `arrow`; declared format by default | Override API response representation |
+| `--api-token-env <VARIABLE>` | Unset | Read a bearer token from the named environment variable |
 | `--limit <COUNT>` | Positive 32-bit integer; `20` | Maximum data rows, excluding headers |
 | `--staging-maximum-bytes <COUNT>` | Positive integer; `268435456` (256 MiB) | Maximum bytes copied for each non-seekable Excel/Parquet resource; ignored for CSV/inline/database reads |
 | `--columns <NAMES>` | All fields | Unique exact names, comma-separated, in output order |
@@ -979,6 +982,27 @@ packata data preview contract.yaml --asset customers --limit 20
 packata data preview datapackage.json --asset customers --limit 5 --columns id,name
 packata data preview contract.yaml --asset customers --output-format json > customers.json
 ```
+
+For a contract exposing data through an API server, select the server explicitly:
+
+```console
+packata data preview output.odcs.yaml --asset temperature_points --server temperature_api --limit 5
+```
+
+The server must declare an absolute HTTP(S) location. The response format is selected
+from its Packata `format` custom property or `--api-format`. The client sends the
+corresponding Accept header and verifies Content-Type. NDJSON and Arrow IPC stream
+are supported. The declared output fields determine column names and types, and
+the preview retrieves the endpoint directly without opening upstream data sources.
+
+Use `--api-token-env` to name an environment variable holding a bearer token.
+Library callers can supply an HttpClient with redirects disabled and a request
+configuration callback to HttpApiPreview in Packata.Application. The default client
+rejects redirects. API reads have a 100-second timeout and a 64 MiB response limit.
+If the row limit is reached, a diagnostic identifies the result as a partial sample.
+When the entire response is read, Packata transfer headers trigger verification of
+the completion record, byte count and SHA-256 digest. Ordinary API endpoints are
+read to the response end when the row limit is not reached.
 
 Preview reads an asset from an ODCS YAML or Data Package v2 JSON/YAML descriptor,
 or a local/HTTP(S) ZIP, TAR, TAR.GZ or TAR.BR containing exactly one supported descriptor.

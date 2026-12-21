@@ -93,8 +93,9 @@ public class ServeCommandTests
         }, "--publish-server", "temperature_api");
     }
 
-    [Test]
-    public async Task PublishesProjectionFromAnExternalOdcsContract()
+    [TestCase("ndjson")]
+    [TestCase("arrow")]
+    public async Task PublishesProjectionFromAnExternalOdcsContract(string format)
     {
         using var workspace = new CliWorkspace();
         workspace.Write("source/readings.csv", "id\r\n1\r\n");
@@ -130,11 +131,20 @@ public class ServeCommandTests
                     logicalType: integer
                     transformSourceObjects: ['./source/contract.yaml#/schema/sensor_readings']
                     transformLogic: 'expressif:: .id'
-            """);
+            """.Replace("value: ndjson", $"value: {format}"));
 
         await WithServedAsset(path, "temperature_points", async (http, asset) =>
         {
-            Assert.That(await ReadNdjson(http, asset.GetProperty("dataUrl").GetString()), Is.EqualTo(new[] { """{"reading_id":"1"}""" }));
+            if (format == "ndjson")
+                Assert.That(await ReadNdjson(http, asset.GetProperty("dataUrl").GetString()), Is.EqualTo(new[] { """{"reading_id":"1"}""" }));
+            using var consumer = new CliWorkspace();
+            var consumerPath = consumer.Write("output.odcs.yaml", (await File.ReadAllTextAsync(path))
+                .Replace("http://localhost:58012/points", new Uri(http.BaseAddress!, asset.GetProperty("dataUrl").GetString()!).AbsoluteUri));
+            var preview = await CliWorkspace.Run("data", "preview", consumerPath, "--asset", "temperature_points",
+                "--server", "temperature_api", "--limit", "2", "--output-format", "json");
+            Assert.That(preview.ExitCode, Is.Zero, preview.Error);
+            using var json = JsonDocument.Parse(preview.Output);
+            Assert.That(json.RootElement.GetProperty("rows")[0][0].GetInt64(), Is.EqualTo(1));
         }, "--publish-server", "temperature_api", "--port", "0");
     }
 
