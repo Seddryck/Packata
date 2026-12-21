@@ -1,9 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <ProjectReference Include="..\Packata.Provisioners.Arrow\Packata.Provisioners.Arrow.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="Chrononuensis" Version="0.28.0" />
+    <PackageReference Include="Chrononuensis" Version="0.32.5" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
@@ -41,5 +38,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Packata.Core\Packata.Core.csproj" />
     <ProjectReference Include="..\Packata.Provisioners\Packata.Provisioners.csproj" />
+    <ProjectReference Include="..\Packata.Provisioners.Arrow\Packata.Provisioners.Arrow.csproj" />
   </ItemGroup>
 </Project>

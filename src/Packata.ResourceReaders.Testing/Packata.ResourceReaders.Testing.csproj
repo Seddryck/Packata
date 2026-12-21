@@ -10,7 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Apache.Avro" Version="1.12.2" />
-    <PackageReference Include="Chrononuensis" Version="0.32.1" />
+    <PackageReference Include="Chrononuensis" Version="0.32.5" />
     <PackageReference Include="DubUrl.Provider.DuckDb" Version="$(DubUrlProviderVersion)" />
     <PackageReference Include="DubUrl.Provider.Sqlite" Version="$(DubUrlProviderVersion)" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
