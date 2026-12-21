@@ -20,7 +20,7 @@ public sealed class ArrowRepresentation : IAssetRepresentation
     {
         try
         {
-            await new ArrowIpcExporter(readers).WriteAsync(asset.Contract, asset.Asset.Id, asset.BindingIndex, destination,
+            await new ArrowIpcExporter(readers).WriteAsync(asset.Request, destination,
                 new() { BatchSize = options.BatchSize, MaxBufferedBytes = options.MaxBufferedBytes, LeaveOpen = true }, cancellationToken)
                 .ConfigureAwait(false);
         }

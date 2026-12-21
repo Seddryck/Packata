@@ -26,6 +26,14 @@ public sealed class ArrowIpcExporter(IDataEndpointReaderFactory readers)
     public async Task WriteAsync(DataContract contract, string assetId, int bindingIndex, Stream destination,
         ArrowIpcExportOptions? options = null, CancellationToken cancellationToken = default)
     {
+        await WriteAsync(SelectRequest(contract, assetId, bindingIndex), destination, options, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Exports a previously resolved endpoint read, including derived assets.</summary>
+    public async Task WriteAsync(DataEndpointReadRequest request, Stream destination,
+        ArrowIpcExportOptions? options = null, CancellationToken cancellationToken = default)
+    {
         ArgumentNullException.ThrowIfNull(destination);
         if (!destination.CanWrite) throw new ArgumentException("Destination must be writable.", nameof(destination));
         options ??= new();
@@ -34,7 +42,6 @@ public sealed class ArrowIpcExporter(IDataEndpointReaderFactory readers)
             BatchSize = options.BatchSize, MaxBufferedBytes = options.MaxBufferedBytes, LeaveOpen = true
         };
         batches.Validate();
-        var request = SelectRequest(contract, assetId, bindingIndex);
         var contractSchema = request.Schema ?? throw new InvalidOperationException("The selected asset must declare a schema.");
         var schema = ArrowSchemaMapper.Map(contractSchema);
         try

@@ -24,12 +24,13 @@ internal static class PreviewService
     }
 
     public static async Task<PreviewSample> ReadAsync(IDataEndpointReaderFactory factory, DataEndpointReadRequest request,
-        int limit, string? columns, CancellationToken cancellationToken)
+        int limit, string? columns, CancellationToken cancellationToken, HttpApiPreview? api = null)
     {
         try
         {
-            var sample = await new DataPreviewService(factory).ReadAsync(request,
+            var sample = await new DataPreviewService(factory, api).ReadAsync(request,
                 new(limit, columns?.Split(',', StringSplitOptions.TrimEntries)), cancellationToken).ConfigureAwait(false);
+            if (sample.IsPartial) CommandOutput.Diagnostic(new MappingDiagnostic("CLI035", MappingSeverity.Warning, "$.endpoints", "Partial API sample; full transfer completion was not verified."));
             return new(sample.Columns.Select(column => column.Name).ToArray(), sample.Rows);
         }
         catch (DataPreviewSelectionException error) { throw SelectionFailure(error); }

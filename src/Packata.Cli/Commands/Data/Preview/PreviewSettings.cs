@@ -18,6 +18,18 @@ internal sealed class PreviewSettings : RequiredStagingCommandSettings
     [Description("Decode using an exact declared category-table label field; enables decoding.")]
     public string? DecodeCategoriesLabel { get; init; }
 
+    [CommandOption("--server <ID>")]
+    [Description("Select a declared HTTP API server for remote preview.")]
+    public string? Server { get; init; }
+
+    [CommandOption("--api-format <FORMAT>")]
+    [Description("Select the API representation: ndjson or arrow.")]
+    public string? ApiFormat { get; init; }
+
+    [CommandOption("--api-token-env <VARIABLE>")]
+    [Description("Read an API bearer token from the named environment variable.")]
+    public string? ApiTokenEnvironment { get; init; }
+
     [CommandOption("--asset <ID>")]
     [Description(OptionValidation.AssetDescription)]
     public required string Asset { get; init; }
@@ -45,6 +57,8 @@ internal sealed class PreviewSettings : RequiredStagingCommandSettings
     {
         var source = base.Validate();
         if (!source.Successful) return source;
+        if (ApiFormat is not null && (Server is null || ApiFormat is not ("ndjson" or "arrow"))) return ValidationResult.Error("--api-format requires --server and ndjson or arrow.");
+        if (ApiTokenEnvironment is not null && Server is null) return ValidationResult.Error("--api-token-env requires --server.");
         var decoding = ValidateDecoding();
         if (!decoding.Successful) return decoding;
         if (string.IsNullOrWhiteSpace(Asset)) return ValidationResult.Error("--asset is required.");
