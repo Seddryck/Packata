@@ -202,18 +202,22 @@ public class DataValidateCommandTests
             Is.EqualTo(new[] { "SPATIAL_SUBTYPE_MISMATCH", "SPATIAL_VALUE_INVALID" }));
     }
 
-    [Test]
-    public async Task Spatial_extent_is_declaration_metadata_during_dataset_validation()
+    [TestCase("POINT (4 50)", 0, "Passed")]
+    [TestCase("POINT (100 40)", 1, "Failed")]
+    public async Task Spatial_extent_is_checked_during_dataset_validation(string point, int exit, string outcome)
     {
         using var workspace = new CliWorkspace();
         var (source, environment) = SpatialContract(workspace, "wkt", nullable: null);
         var contract = File.ReadAllText(source).Replace("    properties:",
             "    spatialExtent: {bbox: [2.5, 49.5, 6.4, 51.6]}\n    properties:", StringComparison.Ordinal);
         workspace.Write("contract.yaml", contract);
-        workspace.Write("orders.csv", "id,name\n1,POINT (100 40)\n");
+        workspace.Write("orders.csv", $"id,name\n1,{point}\n");
         var result = await CliWorkspace.RunWithEnvironment(environment, "data", "validate", source, "--output-format", "json");
-        Assert.That(result.ExitCode, Is.Zero, result.Error + result.Output);
-        Assert.That((string?)Check(JObject.Parse(result.Output), ":name:spatial-subtype")["outcome"], Is.EqualTo("Passed"));
+        Assert.That(result.ExitCode, Is.EqualTo(exit), result.Error + result.Output);
+        var check = Check(JObject.Parse(result.Output), ":name:spatial-subtype");
+        Assert.That((string?)check["outcome"], Is.EqualTo(outcome));
+        if (exit != 0)
+            Assert.That((string?)check.SelectToken("measurement.evidence[0].value.value.code.value.value"), Is.EqualTo("SPATIAL_EXTENT_VIOLATION"));
     }
 
     private static string CsvCell(string value) => "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";

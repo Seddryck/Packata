@@ -52,7 +52,7 @@ public sealed class DatasetValidationService(IDataEndpointReaderFactory readers,
         if (evaluateValues)
         {
             var prerequisites = selected.SelectMany(asset => structureCompiler.RelationshipPrerequisites(asset, contract));
-            var constraints = new ConstraintCompiler(rawInputs, prerequisites, SpatialGeometryDecoder.Inspect);
+            var constraints = new ConstraintCompiler(rawInputs, prerequisites, SpatialGeometryDecoder.Inspect, SpatialGeometryDecoder.InspectExtent);
             compilations.AddRange(selected.Select(asset => constraints.Compile(asset, context)));
         }
 

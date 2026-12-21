@@ -11,7 +11,7 @@ public sealed class SpatialProfileValidationTests
     private static readonly ContractMappingOptions SpatialOptions = ContractMappingOptions.Default with
     { Odcs = new() { EnableSpatialRfc0048 = true } };
 
-    [TestCase("geometry", "{\"crs\":\"EPSG:4326\",\"subType\":\"Point\",\"encoding\":\"geojson\"}")]
+    [TestCase("geometry", "{\"crs\":\"OGC:CRS84\",\"subType\":\"Point\",\"encoding\":\"geojson\"}")]
     [TestCase("geography", "{\"crs\":\"OGC:CRS84\"}")]
     [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"dimensions\":\"XYZ\",\"bbox\":[0,0,0,1,1,1],\"epoch\":2024.5,\"algorithm\":\"karney\",\"orientation\":\"counterclockwise\"}")]
     public void ProposedSpatialProfile_IsExplicitAndDoesNotWeakenStandardSchema(string type, string options)
@@ -50,7 +50,6 @@ public sealed class SpatialProfileValidationTests
         Assert.That(customType.Valid, Is.EqualTo(revision == "v3.2.0-20261117"), string.Join("; ", customType.Diagnostics));
     }
 
-    [TestCase("geometry", "{}")]
     [TestCase("geometry", "{\"crs\":\"EPSG:4326\",\"algorithm\":\"karney\"}")]
     [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"dimensions\":5}")]
     [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"dimensions\":\"3\"}")]
@@ -59,8 +58,12 @@ public sealed class SpatialProfileValidationTests
     [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"subType\":[\"Polygon\",\"Polygon\"]}")]
     [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"subType\":[\"Polygon\",\"Feature\"]}")]
     [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"encoding\":\"topojson\"}")]
+    [TestCase("geometry", "{\"encoding\":\"WKT\"}")]
+    [TestCase("geometry", "{\"bbox\":[4,4,0,0]}")]
     [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"bbox\":[0,0,1]}")]
-    [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"dimensions\":\"XYZM\",\"bbox\":[0,0,1,1]}")]
+    [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"dimensions\":\"XYM\",\"bbox\":[0,0,0,1,1,1]}")]
+    [TestCase("geography", "{\"crs\":\"EPSG:3857\"}")]
+    [TestCase("geometry", "{\"crs\":\"EPSG:4326\",\"encoding\":\"geojson\"}")]
     [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"epoch\":\"2024.5\"}")]
     [TestCase("geography", "{\"crs\":\"OGC:CRS84\",\"unknownOption\":true}")]
     [TestCase("integer", "{\"encoding\":\"geojson\"}")]
@@ -97,7 +100,6 @@ public sealed class SpatialProfileValidationTests
         Assert.That(Validate(root.ToJsonString()).Valid, Is.True);
     }
 
-    [TestCase(null, "SPATIAL_CRS_REQUIRED")]
     [TestCase("EPSG:", "SPATIAL_CRS_MALFORMED")]
     [TestCase("{bad}", "SPATIAL_CRS_MALFORMED")]
     [TestCase("srid:4326", "SPATIAL_CRS_UNSUPPORTED")]
@@ -132,10 +134,77 @@ public sealed class SpatialProfileValidationTests
     {
         var text = Document("geometry", "{}");
         var result = Validate(text, ValidationLayers.Semantic);
-        Assert.That(result.Valid, Is.False);
-        Assert.That(result.Diagnostics.Any(d => d.Code == "SPATIAL_CRS_REQUIRED"), Is.True);
+        Assert.That(result.Valid, Is.True);
+        Assert.That(result.Diagnostics.Any(d => d.Code == "SPATIAL_CRS_UNSPECIFIED"), Is.True);
         var standard = DescriptorValidation.Validate(Document("geography", "{}"), "odcs", ValidationLayers.Semantic);
         Assert.That(standard.Valid, Is.False);
+    }
+
+    [TestCase("XY", 4, true)]
+    [TestCase("XY", 6, false)]
+    [TestCase("XY", 8, false)]
+    [TestCase("XYZ", 4, true)]
+    [TestCase("XYZ", 6, true)]
+    [TestCase("XYZ", 8, false)]
+    [TestCase("XYM", 4, true)]
+    [TestCase("XYM", 6, false)]
+    [TestCase("XYM", 8, false)]
+    [TestCase("XYZM", 4, true)]
+    [TestCase("XYZM", 6, true)]
+    [TestCase("XYZM", 8, true)]
+    [TestCase(null, 4, true)]
+    [TestCase(null, 6, true)]
+    [TestCase(null, 8, true)]
+    [TestCase(null, 5, false)]
+    public void ColumnBoundingBoxFollowsDeclaredAxes(string? layout, int length, bool valid)
+    {
+        var options = new JsonObject { ["crs"] = "OGC:CRS84",
+            ["bbox"] = new JsonArray(Enumerable.Range(0, length).Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()) };
+        if (layout is not null) options["dimensions"] = layout;
+        var text = Document("geometry", options.ToJsonString());
+        Assert.That(Validate(text).Valid, Is.EqualTo(valid));
+        var mapped = (ContractDocument.Parse(text) with { MappingOptions = SpatialOptions }).Map();
+        Assert.That(mapped.Diagnostics.Any(d => d.Severity == MappingSeverity.Error), Is.EqualTo(!valid));
+    }
+
+    [TestCase("geometry", false)]
+    [TestCase("geography", false)]
+    [TestCase("geometry", true)]
+    [TestCase("geography", true)]
+    public void OptionalSpatialOptionsReportWarning(string type, bool emptyOptions)
+    {
+        var root = JsonNode.Parse(Document(type, "{}"))!;
+        if (!emptyOptions) root["schema"]![0]!["properties"]![0]!.AsObject().Remove("logicalTypeOptions");
+        var text = root.ToJsonString();
+        Assert.That(Validate(text).Valid, Is.True);
+        Assert.That(Validate(text).Diagnostics.Select(x => x.Code), Does.Contain("SPATIAL_CRS_UNSPECIFIED"));
+        var result = (ContractDocument.Parse(text) with { MappingOptions = SpatialOptions }).Map();
+        var spatial = result.RequireValue().Assets[0].Schema!.Fields[0].Spatial!;
+        Assert.That(spatial.Crs, Is.Null);
+        Assert.That(spatial.AxisLayout, Is.Null);
+        Assert.That(spatial.Algorithm, Is.Null);
+    }
+
+    [TestCase("ewkt")]
+    [TestCase("ewkb")]
+    public void EmbeddedCrsEncodingSuppressesMissingCrsWarning(string encoding)
+    {
+        var report = Validate(Document("geometry", $$"""{"encoding":"{{encoding}}"}"""));
+        Assert.That(report.Valid, Is.True);
+        Assert.That(report.Diagnostics.Select(x => x.Code), Does.Not.Contain("SPATIAL_CRS_UNSPECIFIED"));
+    }
+
+    [TestCase("STRING", true)]
+    [TestCase("BINARY", true)]
+    [TestCase("JSON", true)]
+    [TestCase("GEOMETRY", false)]
+    public void EncodingWarningDependsOnPhysicalStorage(string physical, bool warn)
+    {
+        var root = JsonNode.Parse(Document("geometry", """{"crs":"OGC:CRS84"}"""))!;
+        root["schema"]![0]!["properties"]![0]!["physicalType"] = physical;
+        var report = Validate(root.ToJsonString(), ValidationLayers.Schema);
+        Assert.That(report.Valid, Is.True);
+        Assert.That(report.Diagnostics.Any(d => d.Code == "SPATIAL_ENCODING_HINT"), Is.EqualTo(warn));
     }
 
     private static DescriptorValidationReport Validate(string text, ValidationLayers layers = DescriptorValidation.DefaultLayers)

@@ -51,6 +51,8 @@ internal static partial class SpatialRfc0048Mapper
             subtype, crs, Encoding: encoding, Algorithm: algorithm, Orientation: orientation, Epoch: epoch)
         { AxisLayout = layout, SubTypes = subtypes, BoundingBox = bbox };
         CheckCoordinates(spatial, path, diagnostics);
+        if (encoding == SpatialEncoding.GeoJson && crs is not null && SpatialCrs.Identity(crs) != "OGC:CRS84")
+            Error("GeoJSON requires OGC:CRS84.", path, diagnostics);
         CheckInterpretation(spatial, path, diagnostics);
         CheckEncodingHint(options, physicalType, path, diagnostics);
         return spatial;
@@ -61,6 +63,8 @@ internal static partial class SpatialRfc0048Mapper
     {
         var hasCrs = options.TryGetValue("crs", out var crsValue);
         var crs = crsValue as string;
+        if (!hasCrs && options.GetValueOrDefault("encoding") is not ("ewkt" or "ewkb"))
+            diagnostics.Add(new("SPATIAL_CRS_UNSPECIFIED", MappingSeverity.Warning, path + "/logicalTypeOptions/crs", "Spatial CRS is unspecified."));
         if (CheckCrs(type, hasCrs, crs) is { } issue)
             diagnostics.Add(new(issue.Code, MappingSeverity.Error, path + "/logicalTypeOptions/crs", issue.Message));
         return crs;
@@ -69,21 +73,26 @@ internal static partial class SpatialRfc0048Mapper
     private static void CheckEncodingHint(IReadOnlyDictionary<string, object> options, string? physicalType, string path,
         ICollection<MappingDiagnostic> diagnostics)
     {
-        if (options.ContainsKey("encoding") || physicalType?.Trim().ToUpperInvariant() is not ("STRING" or "BINARY" or "JSON"))
-            return;
+        if (!RequiresEncodingHint(options.ContainsKey("encoding"), physicalType)) return;
 
         diagnostics.Add(new("SPATIAL_ENCODING_HINT", MappingSeverity.Warning, path + "/logicalTypeOptions/encoding",
             "Declare the serialization encoding for spatial values stored in a generic physical type."));
     }
 
+    internal static bool RequiresEncodingHint(bool encodingDeclared, string? physicalType)
+        => !encodingDeclared && physicalType?.Trim().ToUpperInvariant() is "STRING" or "BINARY" or "JSON";
+
     internal static (string Code, string Message)? CheckCrs(string type, bool declared, string? crs)
     {
         if (!declared)
-            return ("SPATIAL_CRS_REQUIRED", $"Declare logicalTypeOptions.crs explicitly for {type}, for example OGC:CRS84 or EPSG:4326.");
+            return null;
         if (string.IsNullOrWhiteSpace(crs))
             return ("SPATIAL_CRS_MALFORMED", "Spatial CRS must be a non-empty string.");
         if (crs.TrimStart().StartsWith('{'))
-            return IsProjJson(crs) ? null : ("SPATIAL_CRS_MALFORMED", "Inline PROJJSON must contain a valid CRS JSON object.");
+        {
+            if (!IsProjJson(crs)) return ("SPATIAL_CRS_MALFORMED", "Inline PROJJSON must contain a valid CRS JSON object.");
+            return GeographicCrsIssue(type, crs);
+        }
         if (crs.StartsWith("srid:", StringComparison.OrdinalIgnoreCase)
             || crs.StartsWith("projjson:", StringComparison.OrdinalIgnoreCase)
             || crs.Contains("://", StringComparison.Ordinal)
@@ -92,9 +101,13 @@ internal static partial class SpatialRfc0048Mapper
         {
             return ("SPATIAL_CRS_UNSUPPORTED", "Use an authority code, OGC CRS URN, or inline PROJJSON for the spatial CRS.");
         }
-        if (CrsLocator().IsMatch(crs) && !char.IsWhiteSpace(crs[^1])) return null;
+        if (CrsLocator().IsMatch(crs) && !char.IsWhiteSpace(crs[^1])) return GeographicCrsIssue(type, crs);
         return ("SPATIAL_CRS_MALFORMED", "Use a valid authority code, OGC CRS URN, or inline PROJJSON for the spatial CRS.");
     }
+
+    private static (string Code, string Message)? GeographicCrsIssue(string type, string crs)
+        => type == "geography" && SpatialCrs.IsGeographic(crs) == false
+            ? ("SPATIAL_CRS_PROJECTED", "Geography requires a geographic CRS.") : null;
 
     private static bool IsProjJson(string crs)
     {
@@ -121,8 +134,13 @@ internal static partial class SpatialRfc0048Mapper
 
     private static void CheckCoordinates(SpatialDescriptor spatial, string path, ICollection<MappingDiagnostic> diagnostics)
     {
-        if (spatial.BoundingBox is { } bbox && bbox.Count != 2 * (spatial.CoordinateCount ?? 2))
-            Error("Spatial bbox must contain two bounds per coordinate dimension.", path, diagnostics);
+        if (spatial.BoundingBox is not { } bbox) return;
+        if (!SpatialBounds.Accepts(spatial.AxisLayout, bbox.Count))
+            Error("Spatial bbox must have 4, 6 or 8 bounds compatible with the declared axes.", path, diagnostics);
+        else if (!SpatialBounds.Ordered(bbox))
+            Error("Spatial bbox lower bounds must not exceed upper bounds.", path, diagnostics);
+        else if (!SpatialBounds.GeographicRange(bbox, spatial.Crs ?? (spatial.Encoding == SpatialEncoding.GeoJson ? "OGC:CRS84" : null)))
+            Error("Spatial bbox longitude and latitude must be within the CRS axis ranges.", path, diagnostics);
     }
 
     private static void CheckInterpretation(SpatialDescriptor spatial, string path, ICollection<MappingDiagnostic> diagnostics)
@@ -148,7 +166,7 @@ internal static partial class SpatialRfc0048Mapper
         var text = Text(options, key, path, diagnostics);
         if (text is null) return null;
         if (Enum.TryParse<T>(text, true, out var parsed) && Enum.IsDefined(parsed)
-            && !char.IsDigit(text[0]) && text[0] != '-') return parsed;
+            && text == parsed.ToString().ToLowerInvariant()) return parsed;
         Error($"Spatial option '{key}' has an unsupported value.", path, diagnostics);
         return null;
     }

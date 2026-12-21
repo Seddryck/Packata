@@ -112,13 +112,15 @@ public class SpatialDescriptorTests
         Assert.That(result.Diagnostics.Any(d => d.Code == "ConflictingSemantics"), Is.True);
     }
 
-    [Test]
-    public void Resolve_PlanarGeometryWithoutCrs_RejectsSource()
+    [TestCase("geometry", SpatialModel.Geometry)]
+    [TestCase("geography", SpatialModel.Geography)]
+    public void Resolve_SpatialValueWithoutCrs_PreservesUnspecifiedCrs(string type, SpatialModel model)
     {
-        var field = new DataField("location", "geometry") { Spatial = new(SpatialModel.Geometry, Encoding: SpatialEncoding.Wkt) };
+        var field = new DataField("location", type) { Spatial = new(model, Encoding: SpatialEncoding.Wkt) };
         var result = FieldTypeResolver.Resolve(field, TypeMappingOptions.Strict);
-        Assert.That(result.RuntimeType, Is.Null);
-        Assert.That(result.Diagnostics.Any(d => d.Code == "InvalidParameter" && d.Message.Contains("CRS")), Is.True);
+        Assert.That(result.RuntimeType, Is.EqualTo(typeof(string)));
+        Assert.That(result.Diagnostics.Any(d => d.Target == TypeMappingTarget.Source), Is.False);
+        Assert.That(result.Field.Spatial!.Crs, Is.Null);
     }
 
     [TestCase(SpatialSubtype.Polygon, 2, false)]

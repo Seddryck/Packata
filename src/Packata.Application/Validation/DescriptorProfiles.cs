@@ -215,7 +215,7 @@ public static class DescriptorProfiles
         var spatialRule = JsonNode.Parse("""
             {
               "if": { "required": ["logicalType"], "properties": { "logicalType": { "enum": ["geometry", "geography"] } } },
-              "then": { "required": ["logicalTypeOptions"], "properties": { "logicalTypeOptions": {} } }
+              "then": { "properties": { "logicalTypeOptions": {} } }
             }
             """) ?? throw new InvalidOperationException("The spatial rule must be an object.");
         var options = JsonNode.Parse(ReadResource("odcs-spatial-rfc0048-options.json"))!;

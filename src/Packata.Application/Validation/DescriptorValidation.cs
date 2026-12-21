@@ -301,10 +301,50 @@ public static class DescriptorValidation
         if (type is not ("geometry" or "geography"))
             return;
 
-        var crs = SpatialMember(SpatialMember(field, "logicalTypeOptions"), "crs");
+        var options = SpatialMember(field, "logicalTypeOptions");
+        var crs = SpatialMember(options, "crs");
         var text = crs.ValueKind == JsonValueKind.String ? crs.GetString() : null;
+        var encoding = SpatialMember(options, "encoding");
+        var hint = encoding.ValueKind == JsonValueKind.String ? encoding.GetString() : null;
+        CheckSpatialWarnings(field, crs, encoding, hint, path, findings);
         if (SpatialRfc0048Mapper.CheckCrs(type, crs.ValueKind != JsonValueKind.Undefined, text) is { } issue)
             findings.Add(new(ValidationLayers.Schema, issue.Code, MappingSeverity.Error, path + "/logicalTypeOptions/crs", issue.Message));
+        if (hint == "geojson" && text is not null && SpatialCrs.Identity(text) != "OGC:CRS84")
+        {
+            findings.Add(new(ValidationLayers.Schema, "SPATIAL_OPTIONS", MappingSeverity.Error,
+                path + "/logicalTypeOptions/crs", "GeoJSON requires OGC:CRS84."));
+        }
+        CheckSpatialBounds(SpatialMember(options, "bbox"), text ?? (hint == "geojson" ? "OGC:CRS84" : null), path, findings);
+    }
+
+    private static void CheckSpatialWarnings(JsonElement field, JsonElement crs, JsonElement encoding, string? hint,
+        string path, List<ValidationFinding> findings)
+    {
+        if (crs.ValueKind == JsonValueKind.Undefined && hint is not ("ewkt" or "ewkb"))
+        {
+            findings.Add(new(ValidationLayers.Schema, "SPATIAL_CRS_UNSPECIFIED", MappingSeverity.Warning,
+                path + "/logicalTypeOptions/crs", "Spatial CRS is unspecified."));
+        }
+        var physical = SpatialMember(field, "physicalType");
+        if (SpatialRfc0048Mapper.RequiresEncodingHint(encoding.ValueKind != JsonValueKind.Undefined,
+            physical.ValueKind == JsonValueKind.String ? physical.GetString() : null))
+        {
+            findings.Add(new(ValidationLayers.Schema, "SPATIAL_ENCODING_HINT", MappingSeverity.Warning,
+                path + "/logicalTypeOptions/encoding", "Declare the serialization encoding for spatial values stored in a generic physical type."));
+        }
+    }
+
+    private static void CheckSpatialBounds(JsonElement bbox, string? crs, string path, List<ValidationFinding> findings)
+    {
+        if (bbox.ValueKind != JsonValueKind.Array || bbox.GetArrayLength() is not (4 or 6 or 8)
+            || !bbox.EnumerateArray().All(item => item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out _))) return;
+
+        var bounds = bbox.EnumerateArray().Select(item => item.GetDouble()).ToArray();
+        if (!SpatialBounds.GeographicRange(bounds, crs))
+        {
+            findings.Add(new(ValidationLayers.Schema, "SPATIAL_OPTIONS", MappingSeverity.Error,
+                path + "/logicalTypeOptions/bbox", "Spatial bbox bounds must be finite, ordered and within known CRS axis ranges."));
+        }
     }
 
     private static JsonElement SpatialMember(JsonElement element, string key)
