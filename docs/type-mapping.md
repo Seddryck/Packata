@@ -107,7 +107,7 @@ particular geometry subtype or spatial model.
 
 ### Proposed ODCS RFC-0048 profile
 
-[Bitol RFC-0048](https://github.com/bitol-io/tsc/blob/8a4be1b6c52bd8f8b47ef71ef2aa53bc3aa6796d/rfcs/0048-geometry-geography.md)
+[Bitol RFC-0048](https://github.com/bitol-io/tsc/blob/2417fd05fce3a59f6c58402d26aa6f162bd1f528/rfcs/0048-geometry-geography.md)
 is a proposal, outside official ODCS v3.2.0. Mapping `logicalType: geometry` or
 `geography` requires `new OdcsMappingOptions { EnableSpatialRfc0048 = true }`.
 The existing ODCS mapper maps `logicalTypeOptions` into the spatial descriptor and
@@ -118,11 +118,22 @@ An omitted layout stays unspecified. To migrate numeric declarations, replace
 `2` with `XY` and `4` with `XYZM` when appropriate. For `3`, choose `XYZ` for
 elevation or `XYM` for a measure.
 
-Both `geometry` and `geography` require explicit `logicalTypeOptions.crs`, including
-native spatial columns. Use an authority code such as `EPSG:28992` or `OGC:CRS84`,
-an OGC CRS URN, or inline PROJJSON in a string. Replace legacy `srid:` and
-`projjson:` locators with one of those forms. Packata validates the declaration
-locally without resolving a CRS or assigning a default.
+Both `geometry` and `geography` accept an omitted `logicalTypeOptions` or CRS.
+Missing column CRS produces a warning except for EWKT/EWKB; no CRS is assumed.
+Use an authority code such as `EPSG:28992` or `OGC:CRS84`, an OGC CRS URN, or
+inline PROJJSON in a string. Replace legacy `srid:` and `projjson:` locators with
+one of those forms. Geography requires a geographic CRS when the CRS is known.
+GeoJSON uses CRS84. CRS classification recognizes common EPSG identifiers,
+their corresponding OGC URNs, and inline PROJJSON CRS types. Unresolved
+coordinate reference systems produce incomplete runtime checks when the missing
+information is needed.
+
+The December 14 revision replaces mandatory column CRS and dimension-sized
+bounding boxes. Four bounds (XY) are valid for every layout; six (XYZ) are valid
+for XYZ and XYZM, and eight (XYZM) for XYZM. Omitted dimensions allow any of these
+lengths without inferring the layout. Replace prior six-value XYM bounds with
+four XY bounds. Dataset-level spatialExtent remains a two-dimensional box with
+CRS84 as its default CRS.
 
 | Canonical geometry/geography encoding | Default CLR type |
 | --- | --- |

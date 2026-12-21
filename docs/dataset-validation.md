@@ -126,7 +126,13 @@ packata data validate areas.odcs.yaml --asset areas
 ```
 
 A spatial violation has a stable record-level code for a malformed payload, a
-subtype mismatch, or an axis-layout mismatch. Constraint evaluation continues
+subtype mismatch, axis-layout mismatch, declared versus embedded CRS conflict,
+projected geography CRS, or coordinates outside the contractual bounds.
+Dataset extents are checked in their own CRS. Packata supports CRS84/EPSG:4326/EPSG:4979
+horizontal axis-order conversion and Web Mercator (EPSG:3857) transformations locally.
+Other unsupported transformations or insufficient CRS evidence produce
+incomplete measurements. Check evidence for any confirmed row violations.
+Constraint evaluation continues
 after a malformed geometry. Null and missing values use the independent
 nullability check. Supported encodings include WKT/EWKT, WKB/EWKB, and GeoJSON
 geometry with XY or XYZ ordinates. WKB validation accepts binary values and uses

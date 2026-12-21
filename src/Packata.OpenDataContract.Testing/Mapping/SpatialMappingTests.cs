@@ -15,20 +15,20 @@ public sealed class SpatialMappingTests
     [TestCase("geography", SpatialModel.Geography)]
     public void Map_SameCoordinates_PreservesDeclaredSpatialModel(string type, SpatialModel expected)
     {
-        var native = Load(Field(type, "{subType: Point, crs: 'EPSG:4326', dimensions: XY, encoding: geojson}"));
+        var native = Load(Field(type, "{subType: Point, crs: 'OGC:CRS84', dimensions: XY, encoding: geojson}"));
         var result = native.ToCanonicalContract(SpatialOptions);
         var field = result.RequireValue().Assets.Single().Schema!.Fields.Single();
         Assert.That(result.Diagnostics, Is.Empty);
         Assert.That(field.Spatial!.Model, Is.EqualTo(expected));
         Assert.That(field.Spatial.SubType, Is.EqualTo(SpatialSubtype.Point));
-        Assert.That(field.Spatial.Crs, Is.EqualTo("EPSG:4326"));
+        Assert.That(field.Spatial.Crs, Is.EqualTo("OGC:CRS84"));
         Assert.That(FieldTypeResolver.Resolve(field, TypeMappingOptions.Strict).RuntimeType, Is.EqualTo(typeof(System.Text.Json.JsonElement)));
         Assert.That(native.Schema[0].Properties[0].Examples!.Single(), Does.Contain("[4.35,50.85]"));
     }
 
     [TestCase(SpatialAxisLayout.XY, 2, "[-180, -90, 180, 90]")]
     [TestCase(SpatialAxisLayout.XYZ, 3, "[-180, -90, 0, 180, 90, 100]")]
-    [TestCase(SpatialAxisLayout.XYM, 3, "[-180, -90, 0, 180, 90, 100]")]
+    [TestCase(SpatialAxisLayout.XYM, 3, "[-180, -90, 180, 90]")]
     [TestCase(SpatialAxisLayout.XYZM, 4, "[-180, -90, 0, 0, 180, 90, 100, 10]")]
     public void NativeRoundTrip_PreservesSpatialOptionsAndScalarKinds(SpatialAxisLayout layout, int dimensions, string bbox)
     {
@@ -49,7 +49,7 @@ public sealed class SpatialMappingTests
             Assert.That(spatial.Algorithm, Is.EqualTo("karney"));
             Assert.That(spatial.Orientation, Is.EqualTo("counterclockwise"));
             Assert.That(spatial.Epoch, Is.EqualTo(2024.5));
-            Assert.That(spatial.BoundingBox, Has.Count.EqualTo(dimensions * 2));
+            Assert.That(spatial.BoundingBox, Has.Count.EqualTo(layout == SpatialAxisLayout.XYM ? 4 : dimensions * 2));
             Assert.That(spatial.BoundingBox!.First(), Is.EqualTo(-180));
             Assert.That(field.Extensions["odcs"]["logicalTypeOptions"], Is.Not.Null);
         }
@@ -101,7 +101,6 @@ public sealed class SpatialMappingTests
         Assert.That(FieldTypeResolver.Resolve(field, TypeMappingOptions.Strict).RuntimeType, Is.Null);
     }
 
-    [TestCase("geometry", "{}")]
     [TestCase("geometry", "{crs: 'EPSG:4326', algorithm: karney}")]
     [TestCase("geography", "{dimensions: 5}")]
     [TestCase("geography", "{dimensions: two}")]
@@ -111,6 +110,8 @@ public sealed class SpatialMappingTests
     [TestCase("geography", "{subType: FeatureCollection}")]
     [TestCase("geography", "{encoding: topojson}")]
     [TestCase("geography", "{encoding: unknown}")]
+    [TestCase("geometry", "{encoding: WKT}")]
+    [TestCase("geography", "{crs: 'EPSG:3857'}")]
     [TestCase("geography", "{encoding: '0'}")]
     [TestCase("geography", "{encoding: ''}")]
     [TestCase("geography", "{algorithm: unknown}")]
@@ -196,16 +197,28 @@ public sealed class SpatialMappingTests
     }
 
     [Test]
-    public void Map_AbsentSpatialOptions_RequiresCrsEvenForNativeStorage()
+    public void Map_AbsentSpatialOptions_WarnsAboutUnspecifiedCrs()
     {
         var native = Load("schema: [{name: places, properties: [{name: location, logicalType: geography, physicalType: GEOGRAPHY}]}]");
         var result = native.ToCanonicalContract(SpatialOptions);
-        Assert.That(result.Diagnostics.Select(d => d.Code), Does.Contain("SPATIAL_CRS_REQUIRED"));
+        Assert.That(result.Diagnostics.Select(d => d.Code), Does.Contain("SPATIAL_CRS_UNSPECIFIED"));
         var field = result.Value!.Assets[0].Schema!.Fields[0];
         Assert.That(field.Spatial!.Model, Is.EqualTo(SpatialModel.Geography));
         Assert.That(field.Spatial.Crs, Is.Null);
         Assert.That(field.Spatial.Encoding, Is.Null);
         Assert.That(FieldTypeResolver.Resolve(field, TypeMappingOptions.Strict).RuntimeType, Is.Null);
+    }
+
+    [TestCase("{}", null, null)]
+    [TestCase("{dimensions: XY, algorithm: spherical}", SpatialAxisLayout.XY, "spherical")]
+    public void NativeRoundTrip_PreservesAbsentAndExplicitSpatialOptions(string options, SpatialAxisLayout? axes, string? algorithm)
+    {
+        var native = Load(Field("geography", options));
+        var reloaded = Load(new DataContractSerializer().Serialize(native));
+        var spatial = reloaded.ToCanonicalContract(SpatialOptions).RequireValue().Assets[0].Schema!.Fields[0].Spatial!;
+        Assert.That(spatial.Crs, Is.Null);
+        Assert.That(spatial.AxisLayout, Is.EqualTo(axes));
+        Assert.That(spatial.Algorithm, Is.EqualTo(algorithm));
     }
 
     [Test]

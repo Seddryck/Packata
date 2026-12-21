@@ -19,11 +19,16 @@ internal static class SpatialGeometryDecoder
     internal static bool Supports(SpatialEncoding? encoding)
         => encoding is SpatialEncoding.Wkt or SpatialEncoding.Ewkt or SpatialEncoding.Wkb
             or SpatialEncoding.Ewkb or SpatialEncoding.GeoJson;
-    internal static SpatialValueInspection Inspect(object value, SpatialDescriptor spatial)
+    internal static SpatialValueInspection Inspect(object value, SpatialDescriptor spatial) => InspectValue(value, spatial, null);
+
+    internal static SpatialValueInspection InspectExtent(object value, SpatialDescriptor spatial, SpatialExtent extent)
+        => InspectValue(value, spatial, extent);
+
+    private static SpatialValueInspection InspectValue(object value, SpatialDescriptor spatial, SpatialExtent? extent)
     {
         try
         {
-            return InspectGeometry(Decode(value, spatial), spatial);
+            return InspectGeometry(Decode(value, spatial), spatial, extent);
         }
         catch (NotSupportedException)
         {
@@ -229,11 +234,104 @@ internal static class SpatialGeometryDecoder
         }
     }
 
-    internal static SpatialValueInspection InspectGeometry(Geometry geometry, SpatialDescriptor spatial)
+    internal static SpatialValueInspection InspectGeometry(Geometry geometry, SpatialDescriptor spatial, SpatialExtent? extent = null)
     {
         if (!Enum.TryParse<SpatialSubtype>(geometry.GeometryType, out var subtype))
             return default;
-        return new(subtype, spatial.AxisLayout is { } layout ? MatchesLayout(geometry, layout) : null);
+        var inspection = new SpatialValueInspection(subtype, spatial.AxisLayout is { } layout ? MatchesLayout(geometry, layout) : null);
+        return InspectReference(geometry, spatial, extent, inspection, null);
+    }
+
+    private static SpatialValueInspection InspectReference(Geometry geometry, SpatialDescriptor spatial,
+        SpatialExtent? extent, SpatialValueInspection inspection, string? inheritedCrs)
+    {
+        var observed = spatial.Encoding == SpatialEncoding.GeoJson ? "OGC:CRS84"
+            : geometry.SRID > 0 ? $"EPSG:{geometry.SRID}" : inheritedCrs;
+        var match = observed is not null && spatial.Crs is not null ? SpatialCrs.Match(spatial.Crs, observed) : true;
+        if (match == false) return inspection with { ViolationCode = "SPATIAL_CRS_MISMATCH" };
+        var crs = spatial.Crs ?? observed;
+        if (spatial.Model == SpatialModel.Geography
+            && (SpatialCrs.IsGeographic(crs) == false || SpatialCrs.IsGeographic(observed) == false))
+            return inspection with { ViolationCode = "SPATIAL_CRS_PROJECTED" };
+        if (match is null) return inspection with { DiagnosticCode = "SPATIAL_CRS_UNRESOLVED" };
+        if (geometry is GeometryCollection { NumGeometries: > 0 } collection)
+        {
+            for (var index = 0; index < collection.NumGeometries; index++)
+            {
+                var member = InspectReference(collection.GetGeometryN(index), spatial, extent, inspection, observed);
+                if (member.ViolationCode is not null) return member;
+                inspection = inspection with { DiagnosticCode = inspection.DiagnosticCode ?? member.DiagnosticCode };
+            }
+            return inspection;
+        }
+        if (spatial.Model == SpatialModel.Geography && SpatialCrs.IsGeographic(crs) is null)
+            inspection = inspection with { DiagnosticCode = "SPATIAL_CRS_UNRESOLVED" };
+        if (spatial.BoundingBox is { } bounds)
+        {
+            if (spatial.Crs is null && spatial.Encoding != SpatialEncoding.GeoJson)
+                inspection = inspection with { DiagnosticCode = "SPATIAL_CRS_UNRESOLVED" };
+            else if (!SpatialBounds.Ordered(bounds) || !geometry.Coordinates.All(coordinate => Within(coordinate, bounds)))
+                return inspection with { ViolationCode = "SPATIAL_BBOX_VIOLATION" };
+        }
+        if (extent is not null)
+        {
+            foreach (var coordinate in geometry.Coordinates)
+            {
+                if (!TryTransform(coordinate, crs, extent.Crs, spatial.Encoding, out var transformed))
+                    return inspection with { DiagnosticCode = "SPATIAL_EXTENT_TRANSFORM_UNAVAILABLE" };
+                if (!Within(transformed, extent.BoundingBox))
+                    return inspection with { ViolationCode = "SPATIAL_EXTENT_VIOLATION" };
+            }
+        }
+        return inspection;
+    }
+
+    private static bool Within(Coordinate coordinate, IReadOnlyList<double> bounds)
+    {
+        if (!SpatialBounds.Ordered(bounds)) return false;
+        var values = new[] { coordinate.X, coordinate.Y, coordinate.Z, coordinate.M };
+        var axes = bounds.Count / 2;
+        return Enumerable.Range(0, axes).All(axis => double.IsFinite(values[axis])
+            && values[axis] >= bounds[axis] && values[axis] <= bounds[axis + axes]);
+    }
+
+    private static bool TryTransform(Coordinate coordinate, string? source, string target, SpatialEncoding? encoding,
+        out Coordinate transformed)
+    {
+        transformed = coordinate;
+        if (source is not null && source == target) return true;
+        var from = SpatialCrs.Identity(source);
+        var to = SpatialCrs.Identity(target);
+        if (from is null || to is null) return false;
+        if (from == to) return true;
+        if (from is not ("OGC:CRS84" or "EPSG:4326" or "EPSG:4979" or "EPSG:3857")
+            || to is not ("OGC:CRS84" or "EPSG:4326" or "EPSG:4979" or "EPSG:3857")) return false;
+        var (longitude, latitude) = (coordinate.X, coordinate.Y);
+        const double radius = 6378137;
+        if ((from is "EPSG:4326" or "EPSG:4979") && encoding != SpatialEncoding.GeoJson)
+        {
+            (longitude, latitude) = (latitude, longitude);
+        }
+        else if (from == "EPSG:3857")
+        {
+            longitude = longitude / radius * 180 / Math.PI;
+            latitude = ((2 * Math.Atan(Math.Exp(latitude / radius))) - (Math.PI / 2)) * 180 / Math.PI;
+        }
+        if (to is "EPSG:4326" or "EPSG:4979")
+        {
+            transformed = new Coordinate(latitude, longitude);
+        }
+        else if (to == "OGC:CRS84")
+        {
+            transformed = new Coordinate(longitude, latitude);
+        }
+        else
+        {
+            if (Math.Abs(latitude) >= 90) return false;
+            transformed = new Coordinate(radius * longitude * Math.PI / 180,
+                radius * Math.Log(Math.Tan((Math.PI / 4) + (latitude * Math.PI / 360))));
+        }
+        return true;
     }
 
     private static bool MatchesLayout(Geometry geometry, SpatialAxisLayout layout) => geometry switch

@@ -11,19 +11,27 @@
     "dimensions": { "enum": ["XY", "XYZ", "XYM", "XYZM"] },
     "encoding": { "enum": ["wkt", "wkb", "geojson", "ewkt", "ewkb"] },
     "algorithm": { "enum": ["spherical", "vincenty", "thomas", "andoyer", "karney"] },
-    "bbox": { "type": "array", "items": { "type": "number" } },
+    "bbox": {
+      "type": "array",
+      "items": { "type": "number" },
+      "oneOf": [
+        { "minItems": 4, "maxItems": 4 },
+        { "minItems": 6, "maxItems": 6 },
+        { "minItems": 8, "maxItems": 8 }
+      ]
+    },
     "orientation": { "const": "counterclockwise" },
     "epoch": { "type": "number" }
   },
-  "required": ["crs"],
   "additionalProperties": false,
-  "allOf": [{
-    "if": { "required": ["dimensions"], "properties": { "dimensions": { "enum": ["XYZ", "XYM"] } } },
-    "then": { "properties": { "bbox": { "minItems": 6, "maxItems": 6 } } },
-    "else": {
-      "if": { "required": ["dimensions"], "properties": { "dimensions": { "const": "XYZM" } } },
-      "then": { "properties": { "bbox": { "minItems": 8, "maxItems": 8 } } },
-      "else": { "properties": { "bbox": { "minItems": 4, "maxItems": 4 } } }
+  "allOf": [
+    {
+      "if": { "required": ["dimensions"], "properties": { "dimensions": { "enum": ["XY", "XYM"] } } },
+      "then": { "properties": { "bbox": { "maxItems": 4 } } }
+    },
+    {
+      "if": { "required": ["dimensions"], "properties": { "dimensions": { "const": "XYZ" } } },
+      "then": { "properties": { "bbox": { "maxItems": 6 } } }
     }
-  }]
+  ]
 }
