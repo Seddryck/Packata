@@ -70,15 +70,21 @@ public sealed record DatabaseRuntimeOptions(string? Username = null, string? Pas
 
     internal ConnectionAuthentication? GetAuthentication()
     {
-        if (Authentication is not null || SqlServerTokenAuthentication is not null)
+        var authentication = Authentication ?? SqlServerTokenAuthentication;
+        if (authentication is null) return GetFixedAuthentication();
+        if (Username is not null || Password is not null)
+            throw new ConnectionAuthenticationException(AuthenticationDiagnosticCodes.CredentialConflict);
+        return authentication;
+    }
+
+    private ConnectionAuthentication? GetFixedAuthentication()
+    {
+        if (Password is null)
         {
-            if (Username is not null || Password is not null)
-                throw new ConnectionAuthenticationException(AuthenticationDiagnosticCodes.CredentialConflict);
-            return Authentication ?? SqlServerTokenAuthentication;
+            if (Username is not null)
+                throw new ConnectionAuthenticationException(AuthenticationDiagnosticCodes.MissingCredentials);
+            return null;
         }
-        if (Username is not null && Password is null)
-            throw new ConnectionAuthenticationException(AuthenticationDiagnosticCodes.MissingCredentials);
-        if (Password is null) return null;
         return Username is null ? ConnectionAuthentication.Password(Password)
             : ConnectionAuthentication.UsernamePassword(Username, Password);
     }
@@ -231,11 +237,12 @@ public sealed class DubUrlConnectionService : IDatabaseConnectionService, IDatab
     {
         var registry = Volatile.Read(ref _snapshot).Registry;
         ConnectionUrl connection = new ResolvedDatabaseConnectionUrl(url, registry);
+        if (options is null) return connection;
         ConnectionAuthentication? authentication;
-        try { authentication = options?.GetAuthentication(); }
+        try { authentication = options.GetAuthentication(); }
         catch (ConnectionAuthenticationException error) { throw RuntimeDatabaseAuthentication.Failure(error, endpointId); }
         if (authentication is null) return connection;
-        if (options?.SqlServerTokenAuthentication is null)
+        if (options.SqlServerTokenAuthentication is null)
             return RuntimeDatabaseAuthentication.Attach(url, registry, authentication, endpointId);
 
         if (connection.ProviderName != "Microsoft.Data.SqlClient")

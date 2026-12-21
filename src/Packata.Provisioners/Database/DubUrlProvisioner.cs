@@ -159,43 +159,56 @@ public class DubUrlProvisioner : IDataContractProvisioner
             foreach (var asset in contract.Assets)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var binding = asset.EndpointBindings.FirstOrDefault();
-                var endpoint = binding is null ? null : contract.Endpoints.FirstOrDefault(x => x.Id == binding.EndpointId);
-                if (endpoint is null)
+                var request = GetReadRequest(contract, asset);
+                if (request is null)
                 {
                     diagnostics.Add(new("PROV001", asset.Id,
                         "No resolvable endpoint binding is available; data loading was skipped."));
                     continue;
                 }
                 loadingAsset?.Invoke(asset);
-                var request = new DataEndpointReadRequest(endpoint, asset.Schema, binding!.AssetPath);
                 var identity = resolver.Resolve(asset, diagnostics);
                 if (await TryWriteAlternativeAsync(readerFactory, request, identity, asset.Id, cancellationToken).ConfigureAwait(false))
                     continue;
                 if (authenticated is null) bulkCopy ??= BulkCopyEngineFactory.Create(ConnectionUrl);
-                using var reader = await readerFactory.OpenAsync(request, cancellationToken).ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                var name = Dialect.SchemaSqlRenderer.RenderObjectName(
-                    Dialect, identity.Catalog, identity.Database, identity.Schema, identity.Name);
-                if (authenticated is not null)
-                {
-                    await authenticated.UseOpenedConnectionAsync(connection =>
-                    {
-                        using var engine = BulkCopyEngineFactory.Create(connection);
-                        engine.Write(name, reader);
-                    }, cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    bulkCopy!.Write(name, reader);
-                }
-                cancellationToken.ThrowIfCancellationRequested();
+                await WriteRowsAsync(readerFactory, request, identity, bulkCopy, authenticated, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (ConnectionAuthenticationException error) when (authenticated is not null)
         { throw authenticated.Failure(error); }
         finally { bulkCopy?.Dispose(); }
         return diagnostics;
+    }
+
+    private static DataEndpointReadRequest? GetReadRequest(DataContract contract, DataAsset asset)
+    {
+        var binding = asset.EndpointBindings.FirstOrDefault();
+        if (binding is null) return null;
+        var endpoint = contract.Endpoints.FirstOrDefault(x => x.Id == binding.EndpointId);
+        return endpoint is null ? null : new DataEndpointReadRequest(endpoint, asset.Schema, binding.AssetPath);
+    }
+
+    private async Task WriteRowsAsync(IDataEndpointReaderFactory readerFactory, DataEndpointReadRequest request,
+        DatabaseObjectName identity, IBulkCopyEngine? bulkCopy, RuntimeDatabaseAuthentication? authenticated,
+        CancellationToken cancellationToken)
+    {
+        using var reader = await readerFactory.OpenAsync(request, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var name = Dialect.SchemaSqlRenderer.RenderObjectName(
+            Dialect, identity.Catalog, identity.Database, identity.Schema, identity.Name);
+        if (authenticated is not null)
+        {
+            await authenticated.UseOpenedConnectionAsync(connection =>
+            {
+                using var engine = BulkCopyEngineFactory.Create(connection);
+                engine.Write(name, reader);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            bulkCopy!.Write(name, reader);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private async Task<bool> TryWriteAlternativeAsync(IDataEndpointReaderFactory readerFactory, DataEndpointReadRequest request,

@@ -30,7 +30,7 @@ public sealed class RuntimeDatabaseAuthentication
         try { connection.ValidateAuthentication(); }
         catch (ConnectionAuthenticationException error) { throw Failure(error, endpointId); }
         catch { throw Failure(new(AuthenticationDiagnosticCodes.AuthenticationFailed), endpointId); }
-        Contexts.Add(connection, new(connection, registry, endpointId));
+        Contexts.Add(connection, new RuntimeDatabaseAuthentication(connection, registry, endpointId));
         return connection;
     }
 
