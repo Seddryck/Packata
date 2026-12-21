@@ -3,6 +3,7 @@
     <Description>Optional NetTopologySuite and Chrononuensis CLR representations and reader bindings for Packata.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Chrononuensis" Version="0.32.5" />
     <ProjectReference Include="..\Packata.ResourceReaders\Packata.ResourceReaders.csproj" />
     <PackageReference Include="PocketCsvReader.Chrononuensis" Version="2.111.0" />
     <PackageReference Include="PocketCsvReader.NetTopologySuite" Version="2.111.0" />
