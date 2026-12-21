@@ -15,15 +15,21 @@ internal sealed class ResourcesConverter(string rootPath, IReadOnlyList<Deferred
         var list = new List<Resource>();
         foreach (var resource in resources)
         {
-            var obj = new Resource(rootPath);
             using var metadata = resource.CreateReader();
-            serializer.Populate(metadata, obj);
-            // The descriptor scan replaced each non-null resource data value with its payload index.
-            if (obj.Data is long index)
-                obj.SetInlineJson(payloads[checked((int)index)]);
-            list.Add(obj);
+            list.Add(ReadResource(metadata, serializer, rootPath, payloads));
         }
         return list;
+    }
+
+    internal static Resource ReadResource(JsonReader reader, JsonSerializer serializer, string rootPath,
+        IReadOnlyList<DeferredInlineJson> payloads)
+    {
+        var resource = new Resource(rootPath);
+        serializer.Populate(reader, resource);
+        // The descriptor scan replaced each non-null resource data value with its payload index.
+        if (resource.Data is long index)
+            resource.SetInlineJson(payloads[checked((int)index)]);
+        return resource;
     }
 
     public override void WriteJson(JsonWriter writer, object? value, JsonSerializer serializer)

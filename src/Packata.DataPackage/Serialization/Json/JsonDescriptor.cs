@@ -9,7 +9,7 @@ namespace Packata.DataPackage.Serialization.Json;
 
 internal sealed record JsonDescriptor(string Metadata, IReadOnlyList<DeferredInlineJson> Payloads)
 {
-    internal static JsonDescriptor Parse(string text)
+    internal static JsonDescriptor Parse(string text, bool standaloneResource = false)
     {
         var source = Encoding.UTF8.GetBytes(text);
         // Match the descriptor loader's existing support for comments and trailing commas.
@@ -21,7 +21,17 @@ internal sealed record JsonDescriptor(string Metadata, IReadOnlyList<DeferredInl
         var payloadRanges = new List<Range>();
         try
         {
-            ReadDescriptor(ref reader, payloadRanges);
+            if (standaloneResource)
+            {
+                reader.Read();
+                if (reader.TokenType != JsonTokenType.StartObject)
+                    throw new JsonSerializationException("The JSON descriptor must be an object.");
+                ReadResource(ref reader, payloadRanges);
+            }
+            else
+            {
+                ReadDescriptor(ref reader, payloadRanges);
+            }
             // Force validation of trailing input as well as all of the skipped values.
             reader.Read();
         }
