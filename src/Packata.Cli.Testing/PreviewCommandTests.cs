@@ -113,6 +113,19 @@ public sealed class PreviewCommandTests
         Assert.That(result.ExitCode, Is.Not.Zero);
         Assert.That(result.Error, Does.Contain(diagnostic));
     }
+    [TestCase("m", "m2")]
+    [TestCase("g.m", "g.s")]
+    public async Task Preview_RejectsIncompatibleDimensionsBeforeOpeningCsv(string source, string target)
+    {
+        using var workspace = new CliWorkspace();
+        var path = UnitConversionFixture.Write(workspace, targetUnit: target, operation: "unit::conversion",
+            sourceUnit: source, writeCsv: false);
+
+        var result = await CliWorkspace.Run("data", "preview", path, "--asset", "converted", "--output-format", "json");
+        Assert.That(result.ExitCode, Is.EqualTo(1));
+        Assert.That(result.Output, Is.Empty);
+        Assert.That(result.Error, Does.Contain($"UCUM units '{source}' and '{target}' have incompatible dimensions."));
+    }
     private static void WriteExternalCsvSource(CliWorkspace workspace, bool ambiguous = false)
         => workspace.Write("source/contract.yaml", $$"""
             apiVersion: v3.2.0
