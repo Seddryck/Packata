@@ -9,19 +9,28 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, ValidateSettings settings, CancellationToken cancellationToken)
     {
-        IReadOnlyList<ValidationFinding> diagnostics;
-        IReadOnlyList<LayerValidation> layers;
-        DescriptorValidationReport? report = null;
         var selected = ValidationLayers.None;
         if (settings.Schema) selected |= ValidationLayers.Schema;
         if (settings.Semantic) selected |= ValidationLayers.Semantic;
         if (selected == ValidationLayers.None) selected = DescriptorValidation.DefaultLayers;
-        int exitCode;
-        try
+        return await RunValidationAsync(settings.Source, settings.OutputFormat, settings.Output, selected, async () =>
         {
             using var document = await ContractSource.LoadAsync(settings.Source, settings.InputFormat, cancellationToken, rawOnly: true).ConfigureAwait(false);
             var mappingOptions = new CliConfiguration().MappingOptions();
-            report = DescriptorValidation.Validate(document.OriginalText, settings.InputFormat, selected, document.BaseUri, cancellationToken, mappingOptions, settings.SchemaRevision);
+            return DescriptorValidation.Validate(document.OriginalText, settings.InputFormat, selected, document.BaseUri, cancellationToken, mappingOptions, settings.SchemaRevision);
+        }).ConfigureAwait(false);
+    }
+
+    internal static async Task<int> RunValidationAsync(string source, string outputFormat, string? outputPath,
+        ValidationLayers selected, Func<Task<DescriptorValidationReport>> validate, string documentLabel = "Contract")
+    {
+        IReadOnlyList<ValidationFinding> diagnostics;
+        IReadOnlyList<LayerValidation> layers;
+        DescriptorValidationReport? report = null;
+        int exitCode;
+        try
+        {
+            report = await validate().ConfigureAwait(false);
             diagnostics = report.Diagnostics;
             layers = report.Layers;
             exitCode = report.Valid ? ExitCodes.Success : ExitCodes.InvalidDocument;
@@ -37,7 +46,7 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
 
         try
         {
-            Write(settings, exitCode == ExitCodes.Success, diagnostics, layers, report);
+            Write(source, outputFormat, outputPath, exitCode == ExitCodes.Success, diagnostics, layers, report, documentLabel);
             return exitCode;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -47,14 +56,14 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
         }
     }
 
-    private static void Write(ContractSettings settings, bool valid, IReadOnlyList<ValidationFinding> diagnostics,
-        IReadOnlyList<LayerValidation> layers, DescriptorValidationReport? report)
+    private static void Write(string source, string outputFormat, string? outputPath, bool valid, IReadOnlyList<ValidationFinding> diagnostics,
+        IReadOnlyList<LayerValidation> layers, DescriptorValidationReport? report, string documentLabel)
     {
-        using var output = new OutputDestination(settings.Output);
-        if (settings.OutputFormat == "json")
-            WriteJson(output.Writer, settings.Source, valid, diagnostics, layers, report);
+        using var output = new OutputDestination(outputPath);
+        if (outputFormat == "json")
+            WriteJson(output.Writer, source, valid, diagnostics, layers, report);
         else
-            WriteText(output.Writer, valid, diagnostics, layers, report);
+            WriteText(output.Writer, valid, diagnostics, layers, report, documentLabel);
         output.Commit();
     }
 
@@ -70,9 +79,9 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
     }
 
     private static void WriteText(TextWriter writer, bool valid, IReadOnlyList<ValidationFinding> diagnostics,
-        IReadOnlyList<LayerValidation> layers, DescriptorValidationReport? report)
+        IReadOnlyList<LayerValidation> layers, DescriptorValidationReport? report, string documentLabel)
     {
-        writer.WriteLine(valid ? "Contract is valid." : "Contract is invalid.");
+        writer.WriteLine($"{documentLabel} is {(valid ? "valid" : "invalid")}.");
         if (report is not null) WriteProfile(writer, report);
         foreach (var layer in layers)
             writer.WriteLine($"{layer.Layer}: {layer.State}{(layer.Reason is null ? "" : " — " + layer.Reason)}");
@@ -96,7 +105,7 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
 
         if (report.SchemaRevision is { } revision)
             writer.WriteLine($"Schema revision: {revision.Id} (SHA-256 {revision.Sha256})");
-        if (report.OfficialSchemaValid is { } official) writer.WriteLine($"Official ODCS schema: {(official ? "Passed" : "Failed")}");
+        if (report.OfficialSchemaValid is { } official) writer.WriteLine($"Official {(report.Format == "odps" ? "ODPS" : "ODCS")} schema: {(official ? "Passed" : "Failed")}");
         if (report.AllowLegacySlaUnits is { } legacy) writer.WriteLine($"SLA duration units: {(legacy ? "Allow unambiguous legacy aliases" : "Strict")}");
     }
 }

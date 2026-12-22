@@ -23,6 +23,8 @@ public static partial class OdcsVariableResolver
         });
     }
 
+    internal static bool ContainsReference(string value) => VariableExpression().IsMatch(value);
+
     [GeneratedRegex(@"\$\{(?<name>[A-Za-z_][A-Za-z0-9_]*)(?::-((?<default>[^}]*)))?\}")]
     private static partial Regex VariableExpression();
 }

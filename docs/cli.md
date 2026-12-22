@@ -1238,6 +1238,10 @@ always return 2. Ignoring Unknown changes only the gate: `isSatisfied` remains f
 Unknown findings remain in the report. A valid empty consumer schema is vacuous structurally;
 metadata, source coverage, and unsupported semantics are still reported.
 
+<!-- cli:product validate -->
+<!-- cli:product inspect -->
+<!-- cli:product resolve -->
+
 ## Work with data products
 
 Packata supports Open Data Product Standard (ODPS) v1.1.0 documents in YAML and JSON.
@@ -1261,7 +1265,7 @@ when several versions of an ID coexist or `ID=PATH` for a single location.
 Paths are relative to the product document's directory, independent of the current
 working directory. Move the product and its referenced files together to preserve
 those bindings. Paths inside referenced contracts retain those contracts' own bases.
-Select one port with `--direction input|output` and `--port NAME` or `--port-id ID`;
+Select one port with `--direction input|output` and `--port NAME` or `--port-id ID`.
 Use `--port-version VERSION` to disambiguate a versioned name.
 
 The resolver validates the referenced ODCS document and checks its declared ID and
@@ -1272,6 +1276,11 @@ product interfaces. Library callers can supply a trusted URI retrieval delegate;
 the CLI resolves local files only. Unresolved variable expressions are preserved
 during ODPS serialization.
 
-The three commands accept `--output-format json` for machine-readable findings
-and `--output PATH` to write the report. An invalid document or failed contract
-resolution returns exit code 1.
+The three commands accept a local `<SOURCE>`, `--output-format json` for machine-readable findings,
+and `--output PATH` (or `-o PATH`) to write the report. An invalid document or failed contract
+resolution returns exit code 1. Validation and inspection report source I/O failures
+with exit code 3, using the same diagnostics as contract commands. Output I/O
+failures also return exit code 3. Unresolved
+variables in URI and date fields defer format validation until their values are known.
+
+<!-- end-cli -->

@@ -10,15 +10,18 @@ internal sealed class SchemaDiagnostics(JsonElement schema, DescriptorProfile pr
 {
     private static readonly HashSet<string> Applicators = ["properties", "items", "allOf", "$ref", "then", "else", "dependentSchemas"];
     private static readonly HashSet<string> Unions = ["anyOf", "oneOf"];
-    private readonly List<ValidationFinding> findings = [];
+    private readonly List<(ValidationFinding Finding, bool IsFormat)> findings = [];
 
-    internal static IReadOnlyList<ValidationFinding> Project(JsonSchema schema, EvaluationResults result, JsonElement instance, DescriptorProfile profile)
+    internal static IReadOnlyList<ValidationFinding> Project(JsonSchema schema, EvaluationResults result, JsonElement instance, DescriptorProfile profile,
+        Func<JsonElement, bool>? deferFormat = null)
     {
         var projection = new SchemaDiagnostics(schema.Root.Source, profile);
         projection.Visit(result, instance);
         if (!result.IsValid && projection.findings.Count == 0)
             projection.Add(result, "The descriptor does not satisfy the selected schema.");
-        return projection.findings.Distinct().ToArray();
+        return projection.findings
+            .Where(item => !item.IsFormat || deferFormat is null || !deferFormat(Pointer(instance, item.Finding.SourcePath[1..])))
+            .Select(item => item.Finding).Distinct().ToArray();
     }
 
     private void Visit(EvaluationResults result, JsonElement instance)
@@ -47,7 +50,7 @@ internal sealed class SchemaDiagnostics(JsonElement schema, DescriptorProfile pr
         {
             if (Unions.Contains(keyword) && children.Any(child => Keyword(result, child) == keyword)) continue;
             if (Applicators.Contains(keyword) && hasCause) continue;
-            Add(result, Assertion(result, keyword));
+            Add(result, Assertion(result, keyword), keyword == "format");
         }
     }
 
@@ -154,9 +157,9 @@ internal sealed class SchemaDiagnostics(JsonElement schema, DescriptorProfile pr
         return type.ValueKind == JsonValueKind.String ? type.GetString() : null;
     }
 
-    private void Add(EvaluationResults result, string message)
-        => findings.Add(new(ValidationLayers.Schema, "VAL_SCHEMA", MappingSeverity.Error,
-            "$" + result.InstanceLocation, $"{profile.Label}: {message}"));
+    private void Add(EvaluationResults result, string message, bool isFormat = false)
+        => findings.Add((new(ValidationLayers.Schema, "VAL_SCHEMA", MappingSeverity.Error,
+            "$" + result.InstanceLocation, $"{profile.Label}: {message}"), isFormat));
 
     private static string[] Segments(string pointer) => pointer.Split('/').Skip(1)
         .Select(segment => segment.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal)).ToArray();

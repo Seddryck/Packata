@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Packata.Application.Products;
+using Packata.Application.Validation;
 using Packata.Core.Products;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -61,41 +62,40 @@ internal sealed class ProductResolveSettings : ProductSettings
 
 internal sealed class ProductValidateCommand : AsyncCommand<ProductSettings>
 {
-    public override async Task<int> ExecuteAsync(CommandContext context, ProductSettings settings, CancellationToken cancellationToken)
-    {
-        var result = ProductDocumentService.Inspect(await File.ReadAllTextAsync(settings.Source, cancellationToken), cancellationToken);
-        using var output = new OutputDestination(settings.Output);
-        if (settings.Json)
-        {
-            output.Writer.WriteLine(CommandOutput.RedactedJson(new { result.Valid, result.Diagnostics }));
-        }
-        else
-        {
-            foreach (var diagnostic in result.Diagnostics) CommandOutput.Diagnostic(diagnostic);
-            output.Writer.WriteLine(result.Valid ? "Valid ODPS data product." : "Invalid ODPS data product.");
-        }
-        output.Commit();
-        return result.Valid ? ExitCodes.Success : ExitCodes.InvalidDocument;
-    }
+    public override Task<int> ExecuteAsync(CommandContext context, ProductSettings settings, CancellationToken cancellationToken)
+        => ValidateCommand.RunValidationAsync(settings.Source, settings.OutputFormat, settings.Output,
+            DescriptorValidation.DefaultLayers, async () =>
+            {
+                var text = await File.ReadAllTextAsync(settings.Source, cancellationToken).ConfigureAwait(false);
+                return DescriptorValidation.Validate(text, "odps", cancellationToken: cancellationToken);
+            }, "Data product");
 }
 
 internal sealed class ProductInspectCommand : AsyncCommand<ProductSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, ProductSettings settings, CancellationToken cancellationToken)
     {
-        var result = ProductDocumentService.Inspect(await File.ReadAllTextAsync(settings.Source, cancellationToken), cancellationToken);
-        using var output = new OutputDestination(settings.Output);
-        if (settings.Json)
+        try
         {
-            output.Writer.WriteLine(CommandOutput.RedactedJson(new { result.Valid, Product = Summary(result.Product), result.Diagnostics }));
+            var result = ProductDocumentService.Inspect(await File.ReadAllTextAsync(settings.Source, cancellationToken), cancellationToken);
+            using var output = new OutputDestination(settings.Output);
+            if (settings.Json)
+            {
+                output.Writer.WriteLine(CommandOutput.RedactedJson(new { result.Valid, Product = Summary(result.Product), result.Diagnostics }));
+            }
+            else
+            {
+                foreach (var diagnostic in result.Diagnostics) CommandOutput.Diagnostic(diagnostic);
+                if (result.Product is not null) WriteProduct(output.Writer, result.Product);
+            }
+            output.Commit();
+            return result.Valid ? ExitCodes.Success : ExitCodes.InvalidDocument;
         }
-        else
+        catch (Exception exception)
         {
-            foreach (var diagnostic in result.Diagnostics) CommandOutput.Diagnostic(diagnostic);
-            if (result.Product is not null) WriteProduct(output.Writer, result.Product);
+            CommandOutput.Diagnostic(CommandOutput.Failure(exception));
+            return CommandOutput.FailureExitCode(exception);
         }
-        output.Commit();
-        return result.Valid ? ExitCodes.Success : ExitCodes.InvalidDocument;
     }
 
     internal static void WriteProduct(TextWriter writer, DataProduct product)
@@ -135,38 +135,46 @@ internal sealed class ProductResolveCommand : AsyncCommand<ProductResolveSetting
         var selection = settings.Direction is null ? null : new ProductPortSelection(
             settings.Direction == "input" ? PortDirection.Input : PortDirection.Output,
             settings.PortId, settings.Port, settings.PortVersion);
-        var result = await ProductResolutionService.ResolveAsync(settings.Source, locations,
-            selection: selection, cancellationToken: cancellationToken);
-        var summary = new
+        try
         {
-            result.Complete,
-            Product = ProductInspectCommand.Summary(result.Product),
-            Ports = result.Ports.Select(port => new
+            var result = await ProductResolutionService.ResolveAsync(settings.Source, locations,
+                selection: selection, cancellationToken: cancellationToken);
+            var summary = new
             {
-                port.Port.Name, port.Port.Direction, port.Port.Version,
-                Contract = port.Contract?.Contract.Identity,
-                Assets = port.Contract?.Contract.Assets.Select(asset => new { asset.Id, asset.Name }),
-                Dependencies = port.Dependencies.Select(dependency => dependency.Contract.Identity)
-            }),
-            result.Diagnostics
-        };
-        using var output = new OutputDestination(settings.Output);
-        if (settings.Json)
-        {
-            output.Writer.WriteLine(CommandOutput.RedactedJson(summary));
-        }
-        else
-        {
-            foreach (var diagnostic in result.Diagnostics) CommandOutput.Diagnostic(diagnostic);
-            foreach (var port in result.Ports)
+                result.Complete,
+                Product = ProductInspectCommand.Summary(result.Product),
+                Ports = result.Ports.Select(port => new
+                {
+                    port.Port.Name, port.Port.Direction, port.Port.Version,
+                    Contract = port.Contract?.Contract.Identity,
+                    Assets = port.Contract?.Contract.Assets.Select(asset => new { asset.Id, asset.Name }),
+                    Dependencies = port.Dependencies.Select(dependency => dependency.Contract.Identity)
+                }),
+                result.Diagnostics
+            };
+            using var output = new OutputDestination(settings.Output);
+            if (settings.Json)
             {
-                var state = port.Contract is not null ? $"resolved {port.Contract.Contract.Assets.Count} assets" :
-                    port.Port.Contract is null ? "no contract reference" : "unresolved";
-                output.Writer.WriteLine(CommandOutput.Redact($"{port.Port.Direction}: {port.Port.Name} [{port.Port.Version ?? "unversioned"}] - {state}"));
+                output.Writer.WriteLine(CommandOutput.RedactedJson(summary));
             }
-            output.Writer.WriteLine(result.Complete ? "Product resolution complete." : "Product resolution incomplete.");
+            else
+            {
+                foreach (var diagnostic in result.Diagnostics) CommandOutput.Diagnostic(diagnostic);
+                foreach (var port in result.Ports)
+                {
+                    var state = port.Contract is not null ? $"resolved {port.Contract.Contract.Assets.Count} assets" :
+                        port.Port.Contract is null ? "no contract reference" : "unresolved";
+                    output.Writer.WriteLine(CommandOutput.Redact($"{port.Port.Direction}: {port.Port.Name} [{port.Port.Version ?? "unversioned"}] - {state}"));
+                }
+                output.Writer.WriteLine(result.Complete ? "Product resolution complete." : "Product resolution incomplete.");
+            }
+            output.Commit();
+            return result.Complete ? ExitCodes.Success : ExitCodes.InvalidDocument;
         }
-        output.Commit();
-        return result.Complete ? ExitCodes.Success : ExitCodes.InvalidDocument;
+        catch (Exception exception)
+        {
+            CommandOutput.Diagnostic(CommandOutput.Failure(exception));
+            return CommandOutput.FailureExitCode(exception);
+        }
     }
 }

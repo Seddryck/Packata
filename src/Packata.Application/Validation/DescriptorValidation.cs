@@ -73,6 +73,13 @@ public static class DescriptorValidation
         if (schemaRevision is not null && !layers.HasFlag(ValidationLayers.Schema))
             return RevisionFailure(ValidationLayers.Semantic, "A schema revision requires schema validation.");
 
+        if (format == "odps" && System.Text.Encoding.UTF8.GetByteCount(text) > 4 * 1024 * 1024)
+        {
+            return new(selected.Select(layer => new LayerValidation(layer, ValidationState.Skipped, "Source size prerequisite failed.")).ToArray(),
+                [new(ValidationLayers.None, "VAL_SIZE", MappingSeverity.Error, "$", "The ODPS document exceeds the 4 MiB size limit.")])
+            { Format = "odps" };
+        }
+
         var syntaxCheck = DescriptorSyntaxValidation.Validate(text, cancellationToken);
         var root = Project(syntaxCheck);
         cancellationToken.ThrowIfCancellationRequested();

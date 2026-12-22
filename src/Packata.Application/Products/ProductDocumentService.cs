@@ -7,6 +7,7 @@ using Json.Schema;
 using Packata.Application.Validation;
 using Packata.Core.Contracts;
 using Packata.Core.Products;
+using Packata.OpenDataContract;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
 
@@ -78,9 +79,13 @@ public static class ProductDocumentService
         var instance = JsonSerializer.SerializeToElement(root);
         var evaluation = Schema.Value.Evaluate(instance,
             new EvaluationOptions { OutputFormat = OutputFormat.Hierarchical, RequireFormatValidation = true });
-        var findings = SchemaDiagnostics.Project(Schema.Value, evaluation, instance, SchemaProfile)
+        // A URI or date containing an unresolved variable cannot be format-checked yet.
+        // Keep all other assertions and preserve the original document values.
+        var findings = SchemaDiagnostics.Project(Schema.Value, evaluation, instance, SchemaProfile,
+            deferFormat: value => value.ValueKind == JsonValueKind.String &&
+                OdcsVariableResolver.ContainsReference(value.GetString()!))
             .Select(item => new MappingDiagnostic(item.Code, item.Severity, item.SourcePath, item.Message)).ToList();
-        if (!evaluation.IsValid) return new(null, null, findings);
+        if (findings.Any(item => item.Severity == MappingSeverity.Error)) return new(null, null, findings);
         var native = root.Deserialize<OdpsDocument>(SerializerOptions)!;
         ValidatePorts(native, findings);
         return new(native, native.ToCanonicalProduct(), findings);

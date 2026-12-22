@@ -37,6 +37,22 @@ public sealed class ProductDocumentTests
     public void MapsPortsDependenciesAndManagementInterfaces()
     {
         var product = ProductDocumentService.Inspect(Product).Product!;
+        Assert.That(product.Identity.Id, Is.EqualTo("weather"));
+        Assert.That(product.Identity.Name, Is.EqualTo("Weather analytics"));
+        Assert.That(product.Identity.Version, Is.EqualTo("3.0.0"));
+        Assert.That(product.Identity.Status, Is.EqualTo("active"));
+        Assert.That(product.Identity.Deprecated, Is.True);
+        Assert.That(product.Metadata.Domain, Is.EqualTo("weather"));
+        Assert.That(product.Metadata.Purpose, Is.EqualTo("Daily forecasts"));
+        Assert.That(product.Metadata.Tags, Is.EqualTo(new[] { "weather" }));
+        Assert.That(product.Ports[0].Deprecated, Is.True);
+        Assert.That(product.Ports[2].Deprecated, Is.True);
+        Assert.That(product.Ports[3].Deprecated, Is.False);
+        Assert.That(product.ManagementPorts.Single().Deprecated, Is.True);
+        var sbom = product.Ports[2].Software.Single();
+        Assert.That(sbom.Id, Is.EqualTo("build"));
+        Assert.That(sbom.Type, Is.EqualTo("external"));
+        Assert.That(sbom.Url, Is.EqualTo("https://example.invalid/sbom.json"));
         Assert.That(product.Ports.Select(port => port.Direction), Is.EqualTo(new[] { PortDirection.Input, PortDirection.Input, PortDirection.Output, PortDirection.Output }));
         Assert.That(product.Ports[0].Version, Is.EqualTo(product.Ports[0].Contract!.Version));
         Assert.That(product.Ports[2].Dependencies.Single().Id, Is.EqualTo("readings"));
@@ -68,6 +84,65 @@ public sealed class ProductDocumentTests
     {
         var result = ProductDocumentService.Inspect("apiVersion: v1.1.0\nkind: DataProduct\nid: p\noutputPorts: [{name: out}, {name: out, version: '2'}]");
         Assert.That(result.Valid, Is.True, string.Join("\n", result.Diagnostics));
+    }
+
+    [Test]
+    public void FormattedUnresolvedVariablesRoundTripWithoutChangingOtherAssertions()
+    {
+        const string text = """
+            apiVersion: v1.1.0
+            kind: DataProduct
+            id: p
+            productCreatedTs: '${CREATED_AT}'
+            outputPorts:
+            - name: output
+              sbom:
+              - url: '${SBOM_URL:-https://example.invalid/sbom.json}'
+            managementPorts:
+            - name: health
+              content: observability
+              url: 'https://${API_HOST}/health'
+            - name: metrics
+              content: observability
+              url: '${MGMT_URL}'
+            team:
+              members:
+              - username: owner
+                dateIn: '${START_DATE}'
+            """;
+        var inspection = ProductDocumentService.Inspect(text);
+        Assert.That(inspection.Valid, Is.True, string.Join("\n", inspection.Diagnostics));
+        Assert.That(inspection.Product!.ManagementPorts.Single(port => port.Name == "health").Url, Is.EqualTo("https://${API_HOST}/health"));
+        Assert.That(inspection.Product!.ManagementPorts.Single(port => port.Name == "metrics").Url, Is.EqualTo("${MGMT_URL}"));
+        Assert.That(inspection.Product.Ports.Single().Software.Single().Url, Is.EqualTo("${SBOM_URL:-https://example.invalid/sbom.json}"));
+        Assert.That(DescriptorValidation.Validate(text, "odps").Valid, Is.True);
+        var json = ProductDocumentService.Write(inspection.Document!, json: true);
+        var fromJson = ProductDocumentService.Inspect(json);
+        var fromYaml = ProductDocumentService.Inspect(ProductDocumentService.Write(fromJson.Document!));
+        Assert.That(fromJson.Valid, Is.True, string.Join("\n", fromJson.Diagnostics));
+        Assert.That(fromYaml.Valid, Is.True, string.Join("\n", fromYaml.Diagnostics));
+        Assert.That(JsonNode.DeepEquals(JsonNode.Parse(json), DescriptorValidation.ProjectYaml(ContractSyntax.Parse(text).Root)), Is.True);
+        Assert.That(JsonNode.DeepEquals(JsonNode.Parse(json), JsonNode.Parse(ProductDocumentService.Write(fromYaml.Document!, json: true))), Is.True);
+
+        var invalidUri = ProductDocumentService.Inspect(text.Replace("https://${API_HOST}/health", "not a URI"));
+        Assert.That(invalidUri.Valid, Is.False);
+        Assert.That(invalidUri.Diagnostics.Any(item => item.SourcePath == "$/managementPorts/0/url"), Is.True);
+        var invalidBoolean = ProductDocumentService.Inspect(text.Replace("id: p", "id: p\ndeprecated: '${DEPRECATED}'"));
+        Assert.That(invalidBoolean.Valid, Is.False);
+        Assert.That(invalidBoolean.Diagnostics.Any(item => item.SourcePath == "$/deprecated"), Is.True);
+        var malformedVariable = ProductDocumentService.Inspect(text.Replace("https://${API_HOST}/health", "${INVALID-NAME}"));
+        Assert.That(malformedVariable.Valid, Is.False);
+    }
+
+    [TestCase("outputPorts: [{}]", "VAL_SCHEMA")]
+    [TestCase("outputPorts: [{name: out}]\ninputPorts: [{}]", "VAL_SCHEMA")]
+    [TestCase("outputPorts: [{name: out}]\nmanagementPorts: [{content: observability}]", "VAL_SCHEMA")]
+    [TestCase("inputPorts: [{name: in}]", "ODPS_OUTPUT")]
+    public void RejectsMissingPortNamesAndOutputPorts(string ports, string expected)
+    {
+        var result = ProductDocumentService.Inspect("apiVersion: v1.1.0\nkind: DataProduct\nid: p\n" + ports);
+        Assert.That(result.Valid, Is.False);
+        Assert.That(result.Diagnostics.Select(item => item.Code), Does.Contain(expected));
     }
 
     [Test]
@@ -142,11 +217,13 @@ public sealed class ProductDocumentTests
     }
 
     [Test]
-    public async Task RejectsAmbiguousVersionedPortSelection()
+    public async Task ResolvesDifferentVersionsOfTheSameNamedPort()
     {
-        var path = Path.GetTempFileName();
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
         try
         {
+            var path = Path.Combine(root, "product.yaml");
             await File.WriteAllTextAsync(path, """
                 apiVersion: v1.1.0
                 kind: DataProduct
@@ -154,12 +231,26 @@ public sealed class ProductDocumentTests
                 outputPorts:
                 - name: versioned
                   id: first
-                  version: "1"
+                  contractId: dataset
+                  version: 1.0.0
                 - name: versioned
                   id: second
-                  version: "2"
+                  contractId: dataset
+                  version: 2.0.0
                 """);
-            var bindings = new Dictionary<string, string>();
+            await File.WriteAllTextAsync(Path.Combine(root, "first.yaml"), Contract("dataset", "1.0.0"));
+            await File.WriteAllTextAsync(Path.Combine(root, "second.yaml"), Contract("dataset", "2.0.0"));
+            var bindings = new Dictionary<string, string>
+            {
+                ["dataset@1.0.0"] = "first.yaml",
+                ["dataset@2.0.0"] = "second.yaml"
+            };
+            var all = await ProductResolutionService.ResolveAsync(path, bindings);
+            Assert.That(all.Complete, Is.True, string.Join("\n", all.Diagnostics));
+            Assert.That(all.Ports.Select(port => port.Contract!.Contract.Identity.Version),
+                Is.EqualTo(new[] { "1.0.0", "2.0.0" }));
+            Assert.That(all.Ports.Select(port => port.Contract!.Contract.Identity.Id), Is.All.EqualTo("dataset"));
+
             var ambiguous = await ProductResolutionService.ResolveAsync(path, bindings,
                 selection: new(PortDirection.Output, Name: "versioned"));
             Assert.That(ambiguous.Complete, Is.False);
@@ -167,13 +258,18 @@ public sealed class ProductDocumentTests
             var byId = await ProductResolutionService.ResolveAsync(path, bindings,
                 selection: new(PortDirection.Output, Id: "second"));
             Assert.That(byId.Complete, Is.True);
-            Assert.That(byId.Ports.Single().Port.Version, Is.EqualTo("2"));
+            Assert.That(byId.Ports.Single().Contract!.Contract.Identity.Version, Is.EqualTo("2.0.0"));
+            var byVersion = await ProductResolutionService.ResolveAsync(path, bindings,
+                selection: new(PortDirection.Output, Name: "versioned", Version: "1.0.0"));
+            Assert.That(byVersion.Complete, Is.True);
+            Assert.That(byVersion.Ports.Single().Contract!.Contract.Identity.Version, Is.EqualTo("1.0.0"));
         }
         finally
         {
-            File.Delete(path);
+            Directory.Delete(root, true);
         }
     }
+
     private static string Contract(string id, string version) => $$"""
         apiVersion: v3.2.0
         kind: DataContract
@@ -196,25 +292,38 @@ public sealed class ProductDocumentTests
         kind: DataProduct
         apiVersion: v1.1.0
         id: weather
+        name: Weather analytics
+        version: 3.0.0
+        status: active
+        deprecated: true
+        domain: weather
+        description:
+          purpose: Daily forecasts
+        tags: [weather]
         inputPorts:
         - name: readings
           contractId: readings
           version: 1.0.0
+          deprecated: true
         - name: locations
           contractId: locations
         outputPorts:
         - name: derived
           contractId: derived
           version: 1.0.0
+          deprecated: true
           inputContracts:
           - id: readings
             version: 1.0.0
           sbom:
-          - url: https://example.invalid/sbom.json
+          - id: build
+            type: external
+            url: https://example.invalid/sbom.json
         - name: future
         managementPorts:
         - name: health
           content: observability
+          deprecated: true
           url: https://example.invalid/health
         """;
 }
