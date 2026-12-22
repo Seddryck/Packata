@@ -92,6 +92,15 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
     private static void WriteProfile(TextWriter writer, DescriptorValidationReport report)
     {
         if (report.Profile is { } profile) writer.WriteLine($"Profile: {profile.Label} ({profile.Uri})");
+        WriteExtensions(writer, report);
+        if (report.SchemaRevision is { } revision)
+            writer.WriteLine($"Schema revision: {revision.Id} (SHA-256 {revision.Sha256})");
+        if (report.OfficialSchemaValid is { } official) writer.WriteLine($"Official {(report.Format == "odps" ? "ODPS" : "ODCS")} schema: {(official ? "Passed" : "Failed")}");
+        if (report.AllowLegacySlaUnits is { } legacy) writer.WriteLine($"SLA duration units: {(legacy ? "Allow unambiguous legacy aliases" : "Strict")}");
+    }
+
+    private static void WriteExtensions(TextWriter writer, DescriptorValidationReport report)
+    {
         if (report is { Extensions.Count: > 0, BaseProfile: { } baseProfile })
         {
             writer.WriteLine($"Base profile: {baseProfile.Uri}");
@@ -102,10 +111,5 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
                     writer.WriteLine($"  {extension.Status}, upstream revision {upstreamRevision} ({extension.UpstreamUrl})");
             }
         }
-
-        if (report.SchemaRevision is { } revision)
-            writer.WriteLine($"Schema revision: {revision.Id} (SHA-256 {revision.Sha256})");
-        if (report.OfficialSchemaValid is { } official) writer.WriteLine($"Official {(report.Format == "odps" ? "ODPS" : "ODCS")} schema: {(official ? "Passed" : "Failed")}");
-        if (report.AllowLegacySlaUnits is { } legacy) writer.WriteLine($"SLA duration units: {(legacy ? "Allow unambiguous legacy aliases" : "Strict")}");
     }
 }

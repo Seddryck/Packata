@@ -25,63 +25,92 @@ public static class ProductResolutionService
     public static async Task<ProductResolutionResult> ResolveAsync(string productPath,
         IReadOnlyDictionary<string, string> locations, TrustedProductContractSource? trustedSource = null,
         ProductPortSelection? selection = null, CancellationToken cancellationToken = default)
+        => await new Operation(Path.GetFullPath(productPath), locations, trustedSource, selection, cancellationToken)
+            .RunAsync().ConfigureAwait(false);
+
+    private sealed class Operation(string path, IReadOnlyDictionary<string, string> locations,
+        TrustedProductContractSource? trustedSource, ProductPortSelection? selection, CancellationToken cancellationToken)
     {
-        var sources = new LocalDefinitionSources(cancellationToken);
-        var path = Path.GetFullPath(productPath);
-        var diagnostics = new List<MappingDiagnostic>();
-        ProductInspection inspection;
-        try
+        private readonly LocalDefinitionSources sources = new(cancellationToken);
+        private readonly List<MappingDiagnostic> diagnostics = [];
+        private readonly Dictionary<string, DefinitionDocument> remoteDocuments = new(StringComparer.Ordinal);
+        private long remoteBytes;
+
+        internal async Task<ProductResolutionResult> RunAsync()
         {
-            var source = await sources.ReadAsync(path).ConfigureAwait(false);
-            inspection = ProductDocumentService.Inspect(source.Syntax.Text, cancellationToken);
-        }
-        catch (DefinitionResolutionException exception)
-        {
-            return new(null, [], [new(exception.Code, MappingSeverity.Error, "$", exception.Message)]);
+            ProductInspection inspection;
+            try
+            {
+                var source = await sources.ReadAsync(path).ConfigureAwait(false);
+                inspection = ProductDocumentService.Inspect(source.Syntax.Text, cancellationToken);
+            }
+            catch (DefinitionResolutionException exception)
+            {
+                return new(null, [], [new(exception.Code, MappingSeverity.Error, "$", exception.Message)]);
+            }
+
+            diagnostics.AddRange(inspection.Diagnostics);
+            if (!inspection.Valid) return new(inspection.Product, [], diagnostics);
+
+            var product = inspection.Product!;
+            var (selected, error) = SelectPorts(product, selection);
+            if (error is not null)
+                return new(product, [], [new("ODPS_PORT_SELECTION", MappingSeverity.Error, "$", error)]);
+
+            var resolver = new DocumentReferenceResolver(RetrieveAsync, Locate);
+            var results = await ResolvePortsAsync(product, selected, resolver).ConfigureAwait(false);
+            return new(product, results, diagnostics);
         }
 
-        diagnostics.AddRange(inspection.Diagnostics);
-        if (!inspection.Valid) return new(inspection.Product, [], diagnostics);
-        var product = inspection.Product!;
-        var selected = product.Ports;
-        if (selection is not null)
+        private static (IReadOnlyList<DataPort> Ports, string? Error) SelectPorts(DataProduct product, ProductPortSelection? selection)
         {
-            if (string.IsNullOrWhiteSpace(selection.Id) == string.IsNullOrWhiteSpace(selection.Name))
-                return new(product, [], [new("ODPS_PORT_SELECTION", MappingSeverity.Error, "$", "Select a port by ID or name, with its direction.")]);
-            selected = product.Ports.Where(port => port.Direction == selection.Direction &&
-                (!string.IsNullOrWhiteSpace(selection.Id) ? port.Id == selection.Id : port.Name == selection.Name) &&
+            if (selection is null) return (product.Ports, null);
+            var hasId = !string.IsNullOrWhiteSpace(selection.Id);
+            var hasName = !string.IsNullOrWhiteSpace(selection.Name);
+            if (hasId == hasName)
+                return ([], "Select a port by ID or name, with its direction.");
+
+            var selected = product.Ports.Where(port => port.Direction == selection.Direction &&
+                (hasId ? port.Id == selection.Id : port.Name == selection.Name) &&
                 (selection.Version is null || port.Version == selection.Version)).ToArray();
-            if (selected.Count != 1)
+            return selected.Length switch
             {
-                return new(product, [], [new("ODPS_PORT_SELECTION", MappingSeverity.Error, "$", selected.Count == 0
-                    ? "The selected port was not found."
-                    : "The port selection is ambiguous; use a stable port ID or name and version.")]);
-            }
+                1 => (selected, null),
+                0 => ([], "The selected port was not found."),
+                _ => ([], "The port selection is ambiguous; use a stable port ID or name and version.")
+            };
         }
-        var remoteDocuments = new Dictionary<string, DefinitionDocument>(StringComparer.Ordinal);
-        long remoteBytes = 0;
-        var resolver = new DocumentReferenceResolver(RetrieveAsync, Locate);
-        var results = new List<ResolvedProductPort>();
-        var indices = new Dictionary<PortDirection, int>();
-        foreach (var port in product.Ports)
+
+        private async Task<IReadOnlyList<ResolvedProductPort>> ResolvePortsAsync(DataProduct product,
+            IReadOnlyList<DataPort> selected, DocumentReferenceResolver resolver)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var index = indices.GetValueOrDefault(port.Direction);
-            indices[port.Direction] = index + 1;
-            if (!selected.Contains(port)) continue;
-            var portPath = $"$/{(port.Direction == PortDirection.Input ? "inputPorts" : "outputPorts")}/{index}";
-            var contract = port.Contract is null ? null : await ResolveAsync(port.Contract, portPath + "/contractId").ConfigureAwait(false);
-            var dependencies = new List<ResolvedProductContract>();
-            for (var dependencyIndex = 0; dependencyIndex < port.Dependencies.Count; dependencyIndex++)
+            var results = new List<ResolvedProductPort>();
+            var indices = new Dictionary<PortDirection, int>();
+            foreach (var port in product.Ports)
             {
-                var dependency = await ResolveAsync(port.Dependencies[dependencyIndex], $"{portPath}/inputContracts/{dependencyIndex}").ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                var index = indices.GetValueOrDefault(port.Direction);
+                indices[port.Direction] = index + 1;
+                if (!selected.Contains(port)) continue;
+                var portPath = $"$/{(port.Direction == PortDirection.Input ? "inputPorts" : "outputPorts")}/{index}";
+                results.Add(await ResolvePortAsync(port, portPath, resolver).ConfigureAwait(false));
+            }
+            return results;
+        }
+
+        private async Task<ResolvedProductPort> ResolvePortAsync(DataPort port, string portPath, DocumentReferenceResolver resolver)
+        {
+            var contract = port.Contract is null ? null : await ResolveReferenceAsync(port.Contract, portPath + "/contractId", resolver).ConfigureAwait(false);
+            var dependencies = new List<ResolvedProductContract>();
+            for (var index = 0; index < port.Dependencies.Count; index++)
+            {
+                var dependency = await ResolveReferenceAsync(port.Dependencies[index], $"{portPath}/inputContracts/{index}", resolver).ConfigureAwait(false);
                 if (dependency is not null) dependencies.Add(dependency);
             }
-            results.Add(new(port, contract, dependencies));
+            return new(port, contract, dependencies);
         }
-        return new(product, results, diagnostics);
 
-        string Locate(DocumentReference reference, string referencingFile)
+        private string Locate(DocumentReference reference, string referencingFile)
         {
             var key = reference.Version is null ? reference.Locator : $"{reference.Locator}@{reference.Version}";
             if (!locations.TryGetValue(key, out var locator) && !locations.TryGetValue(reference.Locator, out locator))
@@ -95,18 +124,24 @@ public static class ProductResolutionService
             return DocumentReferenceResolver.ResolveRelativeFile(locator, Path.GetDirectoryName(referencingFile)!);
         }
 
-        async Task<DefinitionDocument> RetrieveAsync(string location)
+        private Task<DefinitionDocument> RetrieveAsync(string location)
         {
             if (!Uri.TryCreate(location, UriKind.Absolute, out var uri) || uri.IsFile)
-                return await sources.ReadAsync(location).ConfigureAwait(false);
-            if (remoteDocuments.TryGetValue(location, out var cached)) return cached;
+                return sources.ReadAsync(location);
+            if (remoteDocuments.TryGetValue(location, out var cached)) return Task.FromResult(cached);
             if (remoteDocuments.Count >= 64)
                 throw new DefinitionResolutionException("RES_LIMIT", "Resolution is limited to 64 trusted source documents.");
+            return ReadRemoteAsync(uri, location);
+        }
+
+        private async Task<DefinitionDocument> ReadRemoteAsync(Uri uri, string location)
+        {
             try
             {
                 var text = await trustedSource!(uri, cancellationToken).ConfigureAwait(false);
-                remoteBytes += System.Text.Encoding.UTF8.GetByteCount(text);
-                if (System.Text.Encoding.UTF8.GetByteCount(text) > 4 * 1024 * 1024 || remoteBytes > 16 * 1024 * 1024)
+                var documentBytes = System.Text.Encoding.UTF8.GetByteCount(text);
+                remoteBytes += documentBytes;
+                if (documentBytes > 4 * 1024 * 1024 || remoteBytes > 16 * 1024 * 1024)
                     throw new DefinitionResolutionException("RES_LIMIT", "The trusted contract exceeds the source size limit.");
                 var syntax = DescriptorSyntaxValidation.Validate(text, cancellationToken);
                 if (!syntax.Valid) throw new DefinitionResolutionException("RES_PARSE", "The referenced contract has invalid document syntax.");
@@ -120,7 +155,8 @@ public static class ProductResolutionService
             }
         }
 
-        async Task<ResolvedProductContract?> ResolveAsync(ContractReference reference, string sourcePath)
+        private async Task<ResolvedProductContract?> ResolveReferenceAsync(ContractReference reference, string sourcePath,
+            DocumentReferenceResolver resolver)
         {
             try
             {

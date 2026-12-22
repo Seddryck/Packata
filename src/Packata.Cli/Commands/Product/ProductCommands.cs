@@ -125,13 +125,7 @@ internal sealed class ProductResolveCommand : AsyncCommand<ProductResolveSetting
 {
     public override async Task<int> ExecuteAsync(CommandContext context, ProductResolveSettings settings, CancellationToken cancellationToken)
     {
-        var locations = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var binding in settings.Contracts)
-        {
-            var parts = binding.Split('=', 2);
-            if (parts.Length != 2 || parts.Any(string.IsNullOrWhiteSpace) || !locations.TryAdd(parts[0], parts[1]))
-                throw new ArgumentException("Supply each contract binding once as ID=PATH or ID@version=PATH.");
-        }
+        var locations = ParseLocations(settings.Contracts);
         var selection = settings.Direction is null ? null : new ProductPortSelection(
             settings.Direction == "input" ? PortDirection.Input : PortDirection.Output,
             settings.PortId, settings.Port, settings.PortVersion);
@@ -139,36 +133,7 @@ internal sealed class ProductResolveCommand : AsyncCommand<ProductResolveSetting
         {
             var result = await ProductResolutionService.ResolveAsync(settings.Source, locations,
                 selection: selection, cancellationToken: cancellationToken);
-            var summary = new
-            {
-                result.Complete,
-                Product = ProductInspectCommand.Summary(result.Product),
-                Ports = result.Ports.Select(port => new
-                {
-                    port.Port.Name, port.Port.Direction, port.Port.Version,
-                    Contract = port.Contract?.Contract.Identity,
-                    Assets = port.Contract?.Contract.Assets.Select(asset => new { asset.Id, asset.Name }),
-                    Dependencies = port.Dependencies.Select(dependency => dependency.Contract.Identity)
-                }),
-                result.Diagnostics
-            };
-            using var output = new OutputDestination(settings.Output);
-            if (settings.Json)
-            {
-                output.Writer.WriteLine(CommandOutput.RedactedJson(summary));
-            }
-            else
-            {
-                foreach (var diagnostic in result.Diagnostics) CommandOutput.Diagnostic(diagnostic);
-                foreach (var port in result.Ports)
-                {
-                    var state = port.Contract is not null ? $"resolved {port.Contract.Contract.Assets.Count} assets" :
-                        port.Port.Contract is null ? "no contract reference" : "unresolved";
-                    output.Writer.WriteLine(CommandOutput.Redact($"{port.Port.Direction}: {port.Port.Name} [{port.Port.Version ?? "unversioned"}] - {state}"));
-                }
-                output.Writer.WriteLine(result.Complete ? "Product resolution complete." : "Product resolution incomplete.");
-            }
-            output.Commit();
+            WriteResult(settings, result);
             return result.Complete ? ExitCodes.Success : ExitCodes.InvalidDocument;
         }
         catch (Exception exception)
@@ -176,5 +141,57 @@ internal sealed class ProductResolveCommand : AsyncCommand<ProductResolveSetting
             CommandOutput.Diagnostic(CommandOutput.Failure(exception));
             return CommandOutput.FailureExitCode(exception);
         }
+    }
+
+    private static IReadOnlyDictionary<string, string> ParseLocations(IEnumerable<string> bindings)
+    {
+        var locations = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var binding in bindings)
+        {
+            var parts = binding.Split('=', 2);
+            if (parts.Length != 2 || parts.Any(string.IsNullOrWhiteSpace) || !locations.TryAdd(parts[0], parts[1]))
+                throw new ArgumentException("Supply each contract binding once as ID=PATH or ID@version=PATH.");
+        }
+        return locations;
+    }
+
+    private static void WriteResult(ProductResolveSettings settings, ProductResolutionResult result)
+    {
+        using var output = new OutputDestination(settings.Output);
+        if (settings.Json)
+            WriteJson(output.Writer, result);
+        else
+            WriteText(output.Writer, result);
+        output.Commit();
+    }
+
+    private static void WriteJson(TextWriter writer, ProductResolutionResult result)
+    {
+        var summary = new
+        {
+            result.Complete,
+            Product = ProductInspectCommand.Summary(result.Product),
+            Ports = result.Ports.Select(port => new
+            {
+                port.Port.Name, port.Port.Direction, port.Port.Version,
+                Contract = port.Contract?.Contract.Identity,
+                Assets = port.Contract?.Contract.Assets.Select(asset => new { asset.Id, asset.Name }),
+                Dependencies = port.Dependencies.Select(dependency => dependency.Contract.Identity)
+            }),
+            result.Diagnostics
+        };
+        writer.WriteLine(CommandOutput.RedactedJson(summary));
+    }
+
+    private static void WriteText(TextWriter writer, ProductResolutionResult result)
+    {
+        foreach (var diagnostic in result.Diagnostics) CommandOutput.Diagnostic(diagnostic);
+        foreach (var port in result.Ports)
+        {
+            var state = port.Contract is not null ? $"resolved {port.Contract.Contract.Assets.Count} assets" :
+                port.Port.Contract is null ? "no contract reference" : "unresolved";
+            writer.WriteLine(CommandOutput.Redact($"{port.Port.Direction}: {port.Port.Name} [{port.Port.Version ?? "unversioned"}] - {state}"));
+        }
+        writer.WriteLine(result.Complete ? "Product resolution complete." : "Product resolution incomplete.");
     }
 }

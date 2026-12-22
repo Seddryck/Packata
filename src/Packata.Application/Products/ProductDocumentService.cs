@@ -115,10 +115,15 @@ public static class ProductDocumentService
             findings.Add(new("ODPS_OUTPUT", MappingSeverity.Error, "$/outputPorts", "At least one output port is required."));
         Check(document.InputPorts ?? [], "$/inputPorts", findings);
         Check(document.OutputPorts ?? [], "$/outputPorts", findings);
+        CheckManagementPorts(document.ManagementPorts ?? [], findings);
+    }
+
+    private static void CheckManagementPorts(IEnumerable<OdpsManagementPort> ports, List<MappingDiagnostic> findings)
+    {
         var managementNames = new HashSet<string>(StringComparer.Ordinal);
         var managementIds = new HashSet<string>(StringComparer.Ordinal);
         var index = 0;
-        foreach (var port in document.ManagementPorts ?? [])
+        foreach (var port in ports)
         {
             var path = $"$/managementPorts/{index++}";
             if (string.IsNullOrWhiteSpace(port.Name) || !managementNames.Add(port.Name))

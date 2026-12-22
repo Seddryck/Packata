@@ -87,32 +87,38 @@ public static class DescriptorValidation
 
         var syntax = syntaxCheck.Syntax!;
         if (DescriptorFormat.Identify(syntax.Root, format) == "odps")
-        {
-            if (schemaRevision is not null)
-                return RevisionFailure(ValidationLayers.Schema, "ODCS revision selection is unavailable for ODPS.", selected);
-            var product = Products.ProductDocumentService.Inspect(syntaxCheck, root, cancellationToken);
-            var findings = product.Diagnostics.Select(item => new ValidationFinding(
-                item.Code is "ODPS_OUTPUT" or "ODPS_PORT_NAME" or "ODPS_PORT_KEY" or "ODPS_PORT_ID"
-                    ? ValidationLayers.Semantic : ValidationLayers.Schema,
-                item.Code, item.Severity, item.SourcePath, item.Message)).ToArray();
-            var schemaFailed = findings.Any(item => item.Layer == ValidationLayers.Schema && item.Severity == MappingSeverity.Error);
-            var results = selected.Select(layer => layer == ValidationLayers.Semantic && schemaFailed
-                ? new LayerValidation(layer, ValidationState.Skipped, "ODPS semantic validation requires a schema-valid document.")
-                : Outcome(layer, findings.Where(item => item.Layer == layer).ToArray())).ToArray();
-            var reported = findings.Where(item => selected.Contains(item.Layer)
-                || (schemaFailed && item.Layer == ValidationLayers.Schema)).ToArray();
-            return new(results, reported, Products.ProductDocumentService.SchemaProfile)
-            {
-                Syntax = syntax,
-                Format = "odps",
-                BaseProfile = Products.ProductDocumentService.SchemaProfile,
-                OfficialSchemaValid = product.Document is not null
-            };
-        }
+            return ValidateProduct(syntaxCheck, root, selected, schemaRevision, cancellationToken);
         var report = Execute(root, syntax, format, selected, baseUri, cancellationToken, mappingOptions, schemaRevision);
         cancellationToken.ThrowIfCancellationRequested();
         return report with { Syntax = syntax, Format = DescriptorFormat.Identify(syntax.Root, format) };
     }
+
+    private static DescriptorValidationReport ValidateProduct(SyntaxValidationResult syntaxCheck, JsonObject root,
+        ValidationLayers[] selected, string? schemaRevision, CancellationToken cancellationToken)
+    {
+        if (schemaRevision is not null)
+            return RevisionFailure(ValidationLayers.Schema, "ODCS revision selection is unavailable for ODPS.", selected);
+        var product = Products.ProductDocumentService.Inspect(syntaxCheck, root, cancellationToken);
+        var findings = product.Diagnostics.Select(ProductFinding).ToArray();
+        var schemaFailed = findings.Any(item => item.Layer == ValidationLayers.Schema && item.Severity == MappingSeverity.Error);
+        var results = selected.Select(layer => layer == ValidationLayers.Semantic && schemaFailed
+            ? new LayerValidation(layer, ValidationState.Skipped, "ODPS semantic validation requires a schema-valid document.")
+            : Outcome(layer, findings.Where(item => item.Layer == layer).ToArray())).ToArray();
+        var reported = findings.Where(item => selected.Contains(item.Layer)
+            || (schemaFailed && item.Layer == ValidationLayers.Schema)).ToArray();
+        return new(results, reported, Products.ProductDocumentService.SchemaProfile)
+        {
+            Syntax = syntaxCheck.Syntax,
+            Format = "odps",
+            BaseProfile = Products.ProductDocumentService.SchemaProfile,
+            OfficialSchemaValid = product.Document is not null
+        };
+    }
+
+    private static ValidationFinding ProductFinding(MappingDiagnostic item)
+        => new(item.Code is "ODPS_OUTPUT" or "ODPS_PORT_NAME" or "ODPS_PORT_KEY" or "ODPS_PORT_ID"
+                ? ValidationLayers.Semantic : ValidationLayers.Schema,
+            item.Code, item.Severity, item.SourcePath, item.Message);
 
     private static ValidationLayers[] SelectLayers(string format, ValidationLayers layers)
     {
