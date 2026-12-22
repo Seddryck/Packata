@@ -8,7 +8,8 @@ public static class DescriptorFormat
 {
     public static string Identify(YamlMappingNode root, string requested = "auto") => requested switch
     {
-        "odcs" or "datapackage" => requested,
+        "odcs" or "datapackage" or "odps" => requested,
+        "auto" when Products.ProductDocumentService.Recognizes(root) => "odps",
         "auto" => ContractDocument.Child(root, "kind") is not null || ContractDocument.Child(root, "apiVersion") is not null
             ? "odcs" : "datapackage",
         _ => throw new ArgumentException("Unknown input format.", nameof(requested))
@@ -26,6 +27,7 @@ public static class DescriptorFormat
     {
         var path = string.Empty;
         if (source is not null) path = source.IsFile ? source.LocalPath : source.AbsolutePath;
+        if (path.Contains(".odps.", StringComparison.OrdinalIgnoreCase)) return "odps";
         return path.Contains("odcs", StringComparison.OrdinalIgnoreCase)
             || Path.GetFileName(path).StartsWith("contract", StringComparison.OrdinalIgnoreCase)
             || text.Contains("apiVersion", StringComparison.Ordinal) ? "odcs" : "datapackage";

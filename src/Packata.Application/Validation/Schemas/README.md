@@ -33,3 +33,10 @@ to regenerate `docs/odcs-schema-assertions.tsv` for the latest bundled revision 
 definitions and applicator branches, excluding examples and defaults). It records
 every assertion, reference and applicator occurrence. Update the version policy, hashes, discrepancy matrix and
 regressions together; do not silently replace the schema with a newer `latest`.
+
+ODPS v1.1.0 is bundled as `odps-json-schema-v1.1.0.json` from
+[upstream commit 04995037](https://github.com/bitol-io/open-data-product-standard/blob/04995037fc003ead1da27f65a40a09eb0664b591/schema/odps-json-schema-v1.1.0.json).
+SHA-256: `b7eae1af15b3c6b18e5dffaa2119212acb38ec73286933c76d16c8712e0d90d1`.
+The Bitol Contributors, Apache-2.0 ([license](https://github.com/bitol-io/open-data-product-standard/blob/04995037fc003ead1da27f65a40a09eb0664b591/LICENSE)).
+The product validator supports v1.1.0 explicitly and applies its port presence and
+identity semantics in addition to the pinned schema assertions.

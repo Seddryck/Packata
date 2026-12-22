@@ -17,6 +17,7 @@ The existing `packata infer` command remains available.
 
 | Command | Reference |
 | --- | --- |
+| `product validate`, `product inspect`, `product resolve` | [ODPS data products](#work-with-data-products) |
 | `contract validate` | [Validate](#validate-a-contract) |
 | `contract list` | [List ODCS schema revisions](#list-odcs-schema-revisions) |
 | `contract schema-revisions` | [Show ODCS schema provenance](#show-odcs-schema-provenance) |
@@ -1236,3 +1237,41 @@ Invalid invocation/documents, mixed standards, I/O failure, cancellation, and in
 always return 2. Ignoring Unknown changes only the gate: `isSatisfied` remains false and the
 Unknown findings remain in the report. A valid empty consumer schema is vacuous structurally;
 metadata, source coverage, and unsupported semantics are still reported.
+
+## Work with data products
+
+Packata supports Open Data Product Standard (ODPS) v1.1.0 documents in YAML and JSON.
+A product describes the data it consumes and produces through directional ports. A
+port may reference an ODCS data contract by ID and version. The contract describes
+the data assets and their guarantees, including their access endpoints. Management
+ports describe interfaces to manage the product.
+
+Use the product commands to validate the native descriptor, inspect its canonical
+product representation, and resolve referenced ODCS contracts and output dependencies.
+
+```console
+packata product validate weather.odps.yaml
+packata product inspect weather.odps.yaml --output-format json
+packata product resolve weather.odps.yaml --contract readings@1.0.0=contracts/readings.odcs.yaml --contract locations=contracts/locations.odcs.yaml --contract derived=contracts/derived.odcs.yaml --output-format json
+```
+
+The `--contract` option supplies an explicit Packata location binding for an ODPS
+contract identifier. Repeat the option for each contract. Use `ID@version=PATH`
+when several versions of an ID coexist or `ID=PATH` for a single location.
+Paths are relative to the product document's directory, independent of the current
+working directory. Move the product and its referenced files together to preserve
+those bindings. Paths inside referenced contracts retain those contracts' own bases.
+Select one port with `--direction input|output` and `--port NAME` or `--port-id ID`;
+Use `--port-version VERSION` to disambiguate a versioned name.
+
+The resolver validates the referenced ODCS document and checks its declared ID and
+version. A port without a contract reference is valid. Resolution returns every asset
+defined in each referenced contract. Management ports, SBOM links and other
+metadata are retained for inspection; resolving contracts does not deploy or invoke
+product interfaces. Library callers can supply a trusted URI retrieval delegate;
+the CLI resolves local files only. Unresolved variable expressions are preserved
+during ODPS serialization.
+
+The three commands accept `--output-format json` for machine-readable findings
+and `--output PATH` to write the report. An invalid document or failed contract
+resolution returns exit code 1.

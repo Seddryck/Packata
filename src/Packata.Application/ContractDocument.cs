@@ -41,6 +41,8 @@ public sealed record ContractDocument(object NativeDocument, YamlMappingNode Roo
 
         var descriptor = JsonDescriptor.Parse(text);
         var metadata = ParseRoot(descriptor.Metadata);
+        if (Products.ProductDocumentService.Recognizes(metadata))
+            throw new FormatException("ODPS data products require product operations.");
         if (DescriptorFormat.Identify(metadata, format) == "odcs")
             return Parse(ContractSyntax.Parse(text), format, baseUri);
 
@@ -56,6 +58,8 @@ public sealed record ContractDocument(object NativeDocument, YamlMappingNode Roo
     {
         var text = syntax.Text;
         var root = syntax.Root;
+        if (Products.ProductDocumentService.Recognizes(root) || format == "odps")
+            throw new FormatException("ODPS data products require product operations.");
         var odcs = DescriptorFormat.Identify(root, format) == "odcs";
         using var content = new MemoryStream(Encoding.UTF8.GetBytes(text));
         var context = new DescriptorContainer(baseUri ?? new Uri(Path.GetFullPath(".") + Path.DirectorySeparatorChar));

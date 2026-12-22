@@ -79,6 +79,29 @@ public static class DescriptorValidation
         if (root is null) return ParsingFailure(syntaxCheck, format, selected);
 
         var syntax = syntaxCheck.Syntax!;
+        if (DescriptorFormat.Identify(syntax.Root, format) == "odps")
+        {
+            if (schemaRevision is not null)
+                return RevisionFailure(ValidationLayers.Schema, "ODCS revision selection is unavailable for ODPS.", selected);
+            var product = Products.ProductDocumentService.Inspect(syntaxCheck, root, cancellationToken);
+            var findings = product.Diagnostics.Select(item => new ValidationFinding(
+                item.Code is "ODPS_OUTPUT" or "ODPS_PORT_NAME" or "ODPS_PORT_KEY" or "ODPS_PORT_ID"
+                    ? ValidationLayers.Semantic : ValidationLayers.Schema,
+                item.Code, item.Severity, item.SourcePath, item.Message)).ToArray();
+            var schemaFailed = findings.Any(item => item.Layer == ValidationLayers.Schema && item.Severity == MappingSeverity.Error);
+            var results = selected.Select(layer => layer == ValidationLayers.Semantic && schemaFailed
+                ? new LayerValidation(layer, ValidationState.Skipped, "ODPS semantic validation requires a schema-valid document.")
+                : Outcome(layer, findings.Where(item => item.Layer == layer).ToArray())).ToArray();
+            var reported = findings.Where(item => selected.Contains(item.Layer)
+                || (schemaFailed && item.Layer == ValidationLayers.Schema)).ToArray();
+            return new(results, reported, Products.ProductDocumentService.SchemaProfile)
+            {
+                Syntax = syntax,
+                Format = "odps",
+                BaseProfile = Products.ProductDocumentService.SchemaProfile,
+                OfficialSchemaValid = product.Document is not null
+            };
+        }
         var report = Execute(root, syntax, format, selected, baseUri, cancellationToken, mappingOptions, schemaRevision);
         cancellationToken.ThrowIfCancellationRequested();
         return report with { Syntax = syntax, Format = DescriptorFormat.Identify(syntax.Root, format) };
@@ -86,7 +109,7 @@ public static class DescriptorValidation
 
     private static ValidationLayers[] SelectLayers(string format, ValidationLayers layers)
     {
-        if (format is not ("auto" or "odcs" or "datapackage")) throw new ArgumentException("Unknown input format.", nameof(format));
+        if (format is not ("auto" or "odcs" or "datapackage" or "odps")) throw new ArgumentException("Unknown input format.", nameof(format));
         if (layers == ValidationLayers.None || (layers & ~DefaultLayers) != 0) throw new ArgumentOutOfRangeException(nameof(layers));
         return new[] { ValidationLayers.Schema, ValidationLayers.Semantic }.Where(layer => layers.HasFlag(layer)).ToArray();
     }
