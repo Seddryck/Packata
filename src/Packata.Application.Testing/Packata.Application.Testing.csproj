@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFrameworks>net10.0</TargetFrameworks><IsPackable>false</IsPackable></PropertyGroup>
   <ItemGroup>
+    <None Include="Resources/Odps/*.yaml" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../Packata.ResourceReaders.Testing/ExcelWorkbookFixture.cs" Link="ExcelWorkbookFixture.cs" />
     <None Include="../Packata.ResourceReaders.Testing/Resources/iris.parquet" Link="Resources/iris.parquet" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Apache.Avro" Version="1.12.2" />

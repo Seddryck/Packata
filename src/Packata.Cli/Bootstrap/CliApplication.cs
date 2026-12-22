@@ -39,11 +39,11 @@ internal static class CliApplication
             Console.Error.WriteLine("Removed schema syntax. Use schema export --output-format <format> or schema generate --target <target> --language <language>; use --asset for selection.");
             return ExitCodes.Invocation;
         }
-        if (args.Length == 1 && args[0] is "contract" or "data" or "schema" or "config" or "connector" or "dialect" or "quality" or "sla" or "custom") args = [args[0], "--help"];
+        if (args.Length == 1 && args[0] is "contract" or "data" or "schema" or "config" or "connector" or "dialect" or "quality" or "sla" or "custom" or "product") args = [args[0], "--help"];
         var app = new CommandApp<RootCommand>();
         app.Configure(configuration =>
         {
-            if (args.FirstOrDefault() is "schema" or "sla" or "custom"
+            if (args.FirstOrDefault() is "schema" or "sla" or "custom" or "product"
                 || args.Take(2).SequenceEqual(new[] { "contract", "provision" })) configuration.UseStrictParsing();
             configuration.SetApplicationName("packata");
             configuration.SetApplicationVersion(ApplicationVersion.Value);
@@ -55,6 +55,7 @@ internal static class CliApplication
             configuration.CancellationExitCode(args.FirstOrDefault() == "quality" || args.Take(2).SequenceEqual(new[] { "contract", "satisfies" }) ? 2 : ExitCodes.Cancelled);
             configuration.SetExceptionHandler((exception, _) => HandleInvocation(args, exception));
             ContractCommands.Configure(configuration);
+            ProductCommands.Configure(configuration);
             DialectCommands.Configure(configuration);
             LineageCommands.Configure(configuration);
             configuration.AddBranch("custom", custom =>
