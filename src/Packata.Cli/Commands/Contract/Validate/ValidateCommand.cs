@@ -9,6 +9,7 @@ internal sealed class ValidateCommand : AsyncCommand<ValidateSettings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, ValidateSettings settings, CancellationToken cancellationToken)
     {
+        if (settings.Model is not null) return await ModelConformanceCommand.RunAsync(settings, cancellationToken).ConfigureAwait(false);
         var selected = ValidationLayers.None;
         if (settings.Schema) selected |= ValidationLayers.Schema;
         if (settings.Semantic) selected |= ValidationLayers.Semantic;
