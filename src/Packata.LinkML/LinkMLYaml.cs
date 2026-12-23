@@ -54,17 +54,7 @@ internal static partial class LinkMLYaml
         switch (node)
         {
             case YamlMappingNode map:
-                CheckTag(map, "map", path);
-                writer.WriteStartObject();
-                foreach (var pair in map.Children)
-                {
-                    if (pair.Key is not YamlScalarNode key || !IsString(key))
-                        throw new LinkMLDocumentException(path, "YAML mapping keys must be strings.");
-                    var name = key.Value ?? string.Empty;
-                    writer.WritePropertyName(name);
-                    WriteJson(pair.Value, writer, LinkMLSerializer.PropertyPath(path, name), traversal);
-                }
-                writer.WriteEndObject();
+                WriteMapping(map, writer, path, traversal);
                 break;
             case YamlSequenceNode sequence:
                 CheckTag(sequence, "seq", path);
@@ -79,6 +69,21 @@ internal static partial class LinkMLYaml
             default:
                 throw new LinkMLDocumentException(path, "Expected a JSON-compatible YAML value.");
         }
+    }
+
+    private static void WriteMapping(YamlMappingNode map, Utf8JsonWriter writer, string path, Traversal traversal)
+    {
+        CheckTag(map, "map", path);
+        writer.WriteStartObject();
+        foreach (var pair in map.Children)
+        {
+            if (pair.Key is not YamlScalarNode key || !IsString(key))
+                throw new LinkMLDocumentException(path, "YAML mapping keys must be strings.");
+            var name = key.Value ?? string.Empty;
+            writer.WritePropertyName(name);
+            WriteJson(pair.Value, writer, LinkMLSerializer.PropertyPath(path, name), traversal);
+        }
+        writer.WriteEndObject();
     }
 
     private static void CheckTag(YamlNode node, string expected, string path)

@@ -52,14 +52,17 @@ internal sealed class ValidateSettings : ContractSettings
     {
         var result = base.Validate();
         if (!result.Successful) return result;
-        if (Model is null && (ModelFormat is not null || ModelClass is not null || ModelAsset is not null || ModelFields.Length > 0
-            || ModelSlots.Length > 0 || AllowUnitConversion))
+        if (Model is null && HasModelOptions())
             return ValidationResult.Error("Reference model options require --model.");
         if (Model is not null && ModelFormat != "linkml") return ValidationResult.Error("--model requires --model-format linkml.");
-        if (ModelClass is null && (ModelAsset is not null || ModelFields.Length > 0 || ModelSlots.Length > 0))
+        if (ModelClass is null && HasBindingOptions())
             return ValidationResult.Error("Explicit model binding options require --model-class.");
         return result;
     }
+    private bool HasBindingOptions() => ModelAsset is not null || ModelFields.Length > 0 || ModelSlots.Length > 0;
+
+    private bool HasModelOptions() => ModelFormat is not null || ModelClass is not null || HasBindingOptions() || AllowUnitConversion;
+
     [CommandOption("--schema-revision <REVISION>")]
     [Description("Use an exact bundled ODCS schema revision. List revisions with 'packata contract list'.")]
     public string? SchemaRevision { get; init; }

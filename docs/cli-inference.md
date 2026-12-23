@@ -63,7 +63,9 @@ queries, fragments and user information. Native `s3://` and Azure schemes are un
 
 | Option | Values / default | Meaning |
 | --- | --- | --- |
-| `--input-format <FORMAT>` | `auto`, `odcs`, `datapackage`, `json-schema` | Defaults to `auto` for descriptor detection. Select `json-schema` explicitly for JSON Schema. |
+| `--input-format <FORMAT>` | `auto`, `odcs`, `datapackage`, `json-schema`, `linkml` | Defaults to `auto` for descriptor detection. Select `json-schema` or `linkml` explicitly for schema inference. |
+| `--class <NAME>` | Optional | Select the concrete LinkML class; required when the choice is ambiguous. |
+| `--allow-loss` | Off | Allow diagnosed LinkML projection and target-representation losses. |
 | `--asset <ID>` | Required for descriptor input | Exact canonical asset identifier. With direct or JSON Schema input, sets the new asset and contract ID and defaults to `dataset`. |
 | `--output <PATH>`, `-o <PATH>` | Omitted | Write a descriptor to a **new** file. Missing parent directories are created. |
 | `--output-format <FORMAT>` | `odcs` or `datapackage` | Required with `--output` in direct and JSON Schema modes. |
