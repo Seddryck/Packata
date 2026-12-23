@@ -3,8 +3,11 @@
     <Description>Native LinkML schema models and YAML/JSON serialization.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="JsonSchema.Net" Version="9.4.1" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <EmbeddedResource Include="Schema/types.yaml" />
+    <EmbeddedResource Include="Schema/meta.schema.json" />
+    <ProjectReference Include="../Packata.Core/Packata.Core.csproj" />
     <None Include="Schema/NOTICE" Pack="true" PackagePath="\" />
   </ItemGroup>
 </Project>

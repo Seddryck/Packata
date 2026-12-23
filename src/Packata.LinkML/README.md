@@ -6,3 +6,5 @@ Handwritten read-only typed views expose schema, class, slot, enum, type, prefix
 All other properties are available as JSON elements, preserving their structure, scalar type and presence.
 Keyed declarations retain their keys and reject conflicting explicit names.
 Serialization leaves the caller's stream open and adds no defaults or imports.
+
+Explicit LinkMLValidator.Validate uses the official pinned generated JSON Schema in strict mode. Unknown properties are retained during serialization and rejected by validation where the metamodel closes declarations. Import resolution and derivation are unevaluated by this structural profile.
