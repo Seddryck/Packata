@@ -57,7 +57,7 @@ public static class LinkMLInference
         fields = fields.Select(field => keys.Any(key => key.Count == 1 && key[0] == field.Name)
             ? field with { Constraints = field.Constraints.Append(new DataConstraint("unique", true)).ToArray() } : field).ToArray();
         var asset = new DataAsset(assetId ?? definition.Definition.Key!, definition.Definition.Key!, null,
-            definition.Definition.Description, AssetKind.Object, new DataSchema(fields) { UniqueKeys = keys.AsReadOnly() });
+            definition.Definition.Description, AssetKind.Object, new DataSchema(fields) { UniqueKeys = keys.AsReadOnly() }) { Semantics = LinkMLSemantics.Read(definition.Definition, definition.Source, "class_uri") };
         return diagnostics.Any(d => d.Severity == InferenceSeverity.Error) ? new(null, diagnostics)
             : new(new DataContract(new(asset.Id), new(Title: asset.Name, Description: asset.Description), [asset], [], new()), diagnostics);
     }
@@ -179,7 +179,7 @@ public static class LinkMLInference
 
         if (slot.Identifier == true) Loss("Identifier semantics do not automatically establish a relational primary key.", false);
         var field = new DataField(slot.Key!, logical, Required: slot.Required == true, Constraints: constraints,
-            Children: children, Description: slot.Description, ValueDomain: domain);
+            Children: children, Description: slot.Description, ValueDomain: domain) { Semantics = LinkMLSemantics.Read(effective) };
         if (slot.Property("unit") is { ValueKind: JsonValueKind.Object } unit)
         {
             string? Read(string key) => unit.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.String ? item.GetString() : null;
@@ -212,7 +212,7 @@ public static class LinkMLInference
         }
         if (slot.Flag("list_elements_unique") == true) cardinality.Add(new("uniqueItems", true));
         return new DataField(slot.Key!, "array", Required: field.Required, Description: field.Description,
-            Constraints: cardinality, Items: field with { Name = "item", Required = true });
+            Constraints: cardinality, Items: field with { Name = "item", Required = true, Semantics = null }) { Semantics = field.Semantics };
 
         void Loss(string message, bool required = true) => diagnostics.Add(new("LINKML_PROJECTION",
             required && strict ? InferenceSeverity.Error : InferenceSeverity.Warning, slot.Path, message));

@@ -45,6 +45,8 @@ public sealed record DataAsset(
 {
     public IReadOnlyList<FieldLineage> Lineage { get; init; } = [];
     public string? StableId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SemanticMetadata? Semantics { get; init; }
     public IReadOnlyList<EndpointBinding> EndpointBindings { get; init; } = EndpointBindings ?? [];
     public IReadOnlyList<DataQualityRule> QualityRules { get; init; } = QualityRules ?? [];
     public ExtensionMetadata Extensions { get; init; } = Extensions ?? ExtensionMetadata.Empty;
@@ -109,6 +111,8 @@ public sealed record DataField(
     public string? Unit { get; init; }
     public MeasurementDescriptor? Measurement { get; init; }
     public string? StableId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SemanticMetadata? Semantics { get; init; }
     public PhysicalTypeContext? PhysicalTypeContext { get; init; }
     public ColumnDefaultLiteral? DefaultValue { get; init; }
     public ColumnDefaultExpression? DefaultExpression { get; init; }

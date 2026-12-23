@@ -10,6 +10,9 @@ namespace Packata.DataPackage;
 
 public partial class Resource
 {
+    [Newtonsoft.Json.JsonProperty("packata:semanticReferences")]
+    [YamlDotNet.Serialization.YamlMember(Alias = "packata:semanticReferences", ApplyNamingConventions = false)]
+    public string? SemanticReferences { get; set; }
     public Resource()
         => RootPath = string.Empty;
 

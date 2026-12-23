@@ -46,6 +46,7 @@ public static class ContractJson
         protected override JsonProperty CreateProperty(System.Reflection.MemberInfo member, MemberSerialization serialization)
         {
             var property = base.CreateProperty(member, serialization);
+            if (member.Name == "Semantics" && (member.DeclaringType == typeof(DataAsset) || member.DeclaringType == typeof(DataField))) property.NullValueHandling = NullValueHandling.Ignore;
             if (member.DeclaringType == typeof(InlineLocation) && member.Name == nameof(InlineLocation.Value))
                 property.ShouldSerialize = location => ((InlineLocation)location).JsonPayload is null;
             return property;
