@@ -31,12 +31,12 @@ public class SharedDatabaseConnectionTests
     }
 
     [Test]
-    public void Explicit_url_takes_precedence_and_runtime_credentials_and_options_override_url_values()
+    public void Explicit_url_takes_precedence_and_runtime_options_override_url_values_without_altering_credentials()
     {
         var url = DatabaseEndpointResolver.BuildConnectionUrl(
             new ConnectionLocation("ignored", "ignored", 1, "ignored", ConnectionUrl: "mssql://old:old@server/data?mode=old&keep=yes"),
             new("a:b@c", "p/#%:&+", new Dictionary<string, string> { ["MODE"] = "new & value" }));
-        Assert.That(url, Is.EqualTo("mssql://a%3Ab%40c:p%2F%23%25%3A%26%2B@server/data?keep=yes&mode=new%20%26%20value"));
+        Assert.That(url, Is.EqualTo("mssql://old:old@server/data?keep=yes&mode=new%20%26%20value"));
     }
 
     [Test]
@@ -48,12 +48,12 @@ public class SharedDatabaseConnectionTests
             .Returns(new ResolvedConnection("", Dialect, Mock.Of<IConnectivity>(), new NamedParametrizer(), SqliteFactory.Instance));
         var service = new DubUrlConnectionService(registry.Object);
         var url = service.Resolve(new("test", "server", 1234, "data / # %25"),
-            new("a:b@c", "p/#%:&+", new Dictionary<string, string> { ["option"] = "a & b+%" }));
+            new(Options: new Dictionary<string, string> { ["option"] = "a & b+%" }));
         _ = url.Parse();
         Assert.Multiple(() =>
         {
-            Assert.That(observed!.Username, Is.EqualTo("a:b@c"));
-            Assert.That(observed.Password, Is.EqualTo("p/#%:&+"));
+            Assert.That(observed!.HasUsername, Is.False);
+            Assert.That(observed.HasPassword, Is.False);
             Assert.That(observed.Segments, Is.EqualTo(new[] { "data / # %25" }));
             Assert.That(observed.Options["option"], Is.EqualTo("a & b+%"));
         });
@@ -72,8 +72,9 @@ public class SharedDatabaseConnectionTests
     [Test]
     public void Missing_runtime_password_and_duplicate_options_have_useful_redacted_errors()
     {
-        Assert.That(() => DatabaseEndpointResolver.BuildConnectionUrl(new("test", "server"), new("name")),
-            Throws.ArgumentException.With.Message.Contains("both username and password"));
+        using var service = new DubUrlConnectionService(Mock.Of<ISchemeRegistry>());
+        Assert.That(() => service.Resolve(new("test", "server"), new("name")),
+            Throws.TypeOf<DatabaseConnectionException>().With.Property("Code").EqualTo("MissingCredentials"));
         Assert.That(() => DatabaseEndpointResolver.BuildConnectionUrl(
             new("test", ConnectionUrl: "test://server/db?a=1&A=2"), new()),
             Throws.ArgumentException.With.Message.Contains("duplicate provider options"));

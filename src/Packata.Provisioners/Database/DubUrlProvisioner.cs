@@ -1,4 +1,5 @@
 using DubUrl;
+using DubUrl.Authentication;
 using DubUrl.BulkCopy;
 using DubUrl.Querying.Dialects;
 using DubUrl.Schema;
@@ -90,15 +91,44 @@ public class DubUrlProvisioner : IDataContractProvisioner
     {
         ArgumentNullException.ThrowIfNull(plan);
         if (BlocksDeployment(plan)) return;
+        if (RuntimeDatabaseAuthentication.For(ConnectionUrl) is { } authenticated)
+        {
+            authenticated.Execute(connection => DeploySchema(connection, plan));
+        }
+        else
+        {
+            DeploySchema(ConnectionUrl, plan);
+        }
+    }
+
+    public async Task DeploySchemaAsync(SchemaProvisioningPlan plan, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (BlocksDeployment(plan)) return;
+        if (RuntimeDatabaseAuthentication.For(ConnectionUrl) is { } authenticated)
+        {
+            if (plan.Commands is not { Count: 0 })
+                await authenticated.UseOpenedConnectionAsync(connection => DeploySchema(connection, plan), cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            DeploySchema(ConnectionUrl, plan);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private void DeploySchema(ConnectionUrl connection, SchemaProvisioningPlan plan)
+    {
         if (plan.Commands is { } commands)
         {
             var providerCommands = commands.Select(command => new SchemaSqlCommand(command.CommandText,
                 Enum.Parse<SchemaSqlOperation>(command.Operation), command.ObjectName, command.IsProceduralBlock)).ToArray();
-            ScriptDeployer.DeploySchema(ConnectionUrl, providerCommands);
+            ScriptDeployer.DeploySchema(connection, providerCommands);
             return;
         }
 
-        ScriptDeployer.DeploySchema(ConnectionUrl, plan.Script);
+        ScriptDeployer.DeploySchema(connection, plan.Script);
     }
 
     public SchemaProvisioningPlan PlanSchema(DataContract contract, ContractProvisioningOptions? options = null)
@@ -120,37 +150,75 @@ public class DubUrlProvisioner : IDataContractProvisioner
         RequireOperation(DatabaseOperation.BulkLoading);
         var readerFactory = ReaderFactory ?? throw new InvalidOperationException(
             "A canonical endpoint reader factory is required to load data.");
-        var diagnostics = new List<ProvisioningDiagnostic>();
         var resolver = new RelationalObjectNameResolver(Dialect, contract, options.UseSourceQualifiers);
-        IBulkCopyEngine? bulkCopy = _transferStrategy is null ? BulkCopyEngineFactory.Create(ConnectionUrl) : null;
+        var authenticated = RuntimeDatabaseAuthentication.For(ConnectionUrl);
+        var bulkCopy = authenticated is null ? new Lazy<IBulkCopyEngine>(() => BulkCopyEngineFactory.Create(ConnectionUrl)) : null;
         try
         {
-            foreach (var asset in contract.Assets)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var binding = asset.EndpointBindings.FirstOrDefault();
-                var endpoint = binding is null ? null : contract.Endpoints.FirstOrDefault(x => x.Id == binding.EndpointId);
-                if (endpoint is null)
-                {
-                    diagnostics.Add(new("PROV001", asset.Id,
-                        "No resolvable endpoint binding is available; data loading was skipped."));
-                    continue;
-                }
-                loadingAsset?.Invoke(asset);
-                var request = new DataEndpointReadRequest(endpoint, asset.Schema, binding!.AssetPath);
-                var identity = resolver.Resolve(asset, diagnostics);
-                if (await TryWriteAlternativeAsync(readerFactory, request, identity, asset.Id, cancellationToken).ConfigureAwait(false))
-                    continue;
-                bulkCopy ??= BulkCopyEngineFactory.Create(ConnectionUrl);
-                using var reader = await readerFactory.OpenAsync(request, cancellationToken).ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                bulkCopy.Write(Dialect.SchemaSqlRenderer.RenderObjectName(
-                    Dialect, identity.Catalog, identity.Database, identity.Schema, identity.Name), reader);
-                cancellationToken.ThrowIfCancellationRequested();
-            }
+            if (_transferStrategy is null && bulkCopy is not null) _ = bulkCopy.Value;
+            return await LoadAssetsAsync(contract, readerFactory, resolver, loadingAsset, bulkCopy, authenticated, cancellationToken).ConfigureAwait(false);
         }
-        finally { bulkCopy?.Dispose(); }
+        catch (ConnectionAuthenticationException error) when (authenticated is not null)
+        { throw authenticated.Failure(error); }
+        finally
+        {
+            if (bulkCopy?.IsValueCreated == true) bulkCopy.Value.Dispose();
+        }
+    }
+
+    private async Task<IReadOnlyList<ProvisioningDiagnostic>> LoadAssetsAsync(DataContract contract,
+        IDataEndpointReaderFactory readerFactory, RelationalObjectNameResolver resolver, Action<DataAsset>? loadingAsset,
+        Lazy<IBulkCopyEngine>? bulkCopy, RuntimeDatabaseAuthentication? authenticated, CancellationToken cancellationToken)
+    {
+        var diagnostics = new List<ProvisioningDiagnostic>();
+        foreach (var asset in contract.Assets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var request = GetReadRequest(contract, asset);
+            if (request is null)
+            {
+                diagnostics.Add(new("PROV001", asset.Id,
+                    "No resolvable endpoint binding is available; data loading was skipped."));
+                continue;
+            }
+            loadingAsset?.Invoke(asset);
+            var identity = resolver.Resolve(asset, diagnostics);
+            if (await TryWriteAlternativeAsync(readerFactory, request, identity, asset.Id, cancellationToken).ConfigureAwait(false))
+                continue;
+            await WriteRowsAsync(readerFactory, request, identity, bulkCopy?.Value, authenticated, cancellationToken).ConfigureAwait(false);
+        }
         return diagnostics;
+    }
+
+    private static DataEndpointReadRequest? GetReadRequest(DataContract contract, DataAsset asset)
+    {
+        var binding = asset.EndpointBindings.FirstOrDefault();
+        if (binding is null) return null;
+        var endpoint = contract.Endpoints.FirstOrDefault(x => x.Id == binding.EndpointId);
+        return endpoint is null ? null : new DataEndpointReadRequest(endpoint, asset.Schema, binding.AssetPath);
+    }
+
+    private async Task WriteRowsAsync(IDataEndpointReaderFactory readerFactory, DataEndpointReadRequest request,
+        DatabaseObjectName identity, IBulkCopyEngine? bulkCopy, RuntimeDatabaseAuthentication? authenticated,
+        CancellationToken cancellationToken)
+    {
+        using var reader = await readerFactory.OpenAsync(request, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var name = Dialect.SchemaSqlRenderer.RenderObjectName(
+            Dialect, identity.Catalog, identity.Database, identity.Schema, identity.Name);
+        if (authenticated is not null)
+        {
+            await authenticated.UseOpenedConnectionAsync(connection =>
+            {
+                using var engine = BulkCopyEngineFactory.Create(connection);
+                engine.Write(name, reader);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            bulkCopy!.Write(name, reader);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private async Task<bool> TryWriteAlternativeAsync(IDataEndpointReaderFactory readerFactory, DataEndpointReadRequest request,
@@ -181,7 +249,7 @@ public class DubUrlProvisioner : IDataContractProvisioner
             throw new InvalidOperationException("A canonical endpoint reader factory is required to load data.");
         var plan = PlanSchema(contract, options);
         if (BlocksDeployment(plan)) return plan.Diagnostics;
-        DeploySchema(plan);
+        await DeploySchemaAsync(plan, cancellationToken).ConfigureAwait(false);
         var diagnostics = new List<ProvisioningDiagnostic>(plan.Diagnostics);
         diagnostics.AddRange(await LoadDataAsync(contract, options ?? new(), null, cancellationToken).ConfigureAwait(false));
         return diagnostics;

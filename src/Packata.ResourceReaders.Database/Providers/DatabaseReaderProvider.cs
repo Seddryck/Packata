@@ -48,12 +48,7 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider, IDat
         var table = context.Request.AssetPath ?? OptionString(endpoint.Format, "table");
         if (string.IsNullOrWhiteSpace(table))
             throw new ArgumentException("A database read requires a nonempty asset path or table format option.", nameof(endpoint));
-        var window = context.Request.TimestampWindow;
-        if (window is not null && (window.Start > window.End || string.IsNullOrWhiteSpace(window.TimestampField)
-            || window.Columns is not { Count: > 0 } || window.Columns.Any(string.IsNullOrWhiteSpace)))
-        {
-            throw new ArgumentException("A timestamp window requires ordered bounds, a timestamp field, and projected columns.", nameof(context));
-        }
+        var window = ValidateTimestampWindow(context);
         endpoint = await PrepareEndpointAsync(endpoint, cancellationToken).ConfigureAwait(false);
         var session = await _connections.OpenAsync(endpoint, cancellationToken).ConfigureAwait(false);
         var connection = session.Connection;
@@ -66,12 +61,35 @@ internal sealed class DatabaseReaderProvider : IDataEndpointReaderProvider, IDat
         }
         catch (Exception error)
         {
-            try { command?.Dispose(); }
-            finally { connection.Dispose(); }
-            if (error is ArgumentException or OperationCanceledException or DatabaseConnectionException) throw;
+            DisposeFailedQuery(command, session);
+            if (error is OperationCanceledException cancellation && session.UsesRuntimeAuthentication)
+                throw new OperationCanceledException(cancellation.CancellationToken);
+            if (error is OperationCanceledException or DatabaseConnectionException
+                || (error is ArgumentException && !session.UsesRuntimeAuthentication)) throw;
             throw new DatabaseConnectionException("database-query-failed",
                 "The database query failed. Check the bound table, namespace, server permissions and connectivity.") { EndpointId = endpoint.Id };
         }
+    }
+
+    private static TimestampWindowRead? ValidateTimestampWindow(ReaderOpenContext context)
+    {
+        var window = context.Request.TimestampWindow;
+        if (window is not null && (window.Start > window.End || string.IsNullOrWhiteSpace(window.TimestampField)
+            || window.Columns is not { Count: > 0 } || window.Columns.Any(string.IsNullOrWhiteSpace)))
+        {
+            throw new ArgumentException("A timestamp window requires ordered bounds, a timestamp field, and projected columns.", nameof(context));
+        }
+        return window;
+    }
+
+    private static void DisposeFailedQuery(IDbCommand? command, DatabaseConnectionSession session)
+    {
+        try
+        {
+            try { command?.Dispose(); }
+            finally { session.Connection.Dispose(); }
+        }
+        catch when (session.UsesRuntimeAuthentication) { /* Provider cleanup errors can contain credentials. */ }
     }
 
     private async ValueTask<DataEndpoint> PrepareEndpointAsync(DataEndpoint endpoint, CancellationToken cancellationToken)

@@ -135,19 +135,22 @@ Use `Packata.Database` when your application needs database readers, provisioner
 or both. A shared `DubUrlConnectionService` lets them use the same provider and
 connection configuration. Each operation still opens its own connection.
 
-The example below assumes your application implements `LoadRuntimeConfiguration`
-to return `DatabaseRuntimeOptions` for an endpoint ID, for example from a secret
-store. That function is application code, not a Packata API.
+The host can select a credential source for a particular endpoint ID and environment.
+In this example, `credentialSource` implements DubUrl's
+`IUsernamePasswordCredentialSource` and is owned by the application.
 
 ```csharp
 using Packata.Database;
+using DubUrl.Authentication;
 using Packata.ResourceReaders;
 using Packata.ResourceReaders.Database;
 using Packata.Provisioners.Database;
 
 using var connections = new DubUrlConnectionService(
     rootPath: AppContext.BaseDirectory,
-    runtimeConfiguration: endpoint => LoadRuntimeConfiguration(endpoint.Id));
+    runtimeConfiguration: endpoint => endpoint.Id == "orders" && endpoint.Environment == "production"
+        ? DatabaseRuntimeOptions.ForAuthentication(ConnectionAuthentication.UsernamePassword(credentialSource))
+        : null);
 var readers = ResourceReaderFactory.Create(o => o.AddDatabase(connections));
 var builder = new DubUrlProvisionerBuilder(connections, readers);
 ```
@@ -156,10 +159,10 @@ The constructor discovers provider dependencies included in your application.
 Add the required `DubUrl.Provider.*` packages and concrete ADO.NET driver at build
 time. This constructor does not configure an installed connector store.
 
-The integration uses DubUrl 0.46.0 and its application connector service. Keep the
-DubUrl package family on compatible versions; the older 1.1.0 publication does
-not have these module and pack APIs. Core and the document-format packages do
-not depend on DubUrl.
+Runtime authentication uses DubUrl 0.89.0, schema inspection uses DubUrl.Schema
+0.116.0, and the provider packages use version 0.78.0. Keep the DubUrl package
+family on compatible versions. Packata.Core and the document-format packages
+remain independent of DubUrl.
 
 You can also use `AddDatabase()`, `AddDatabase(rootPath)` and parameterless
 provisioner builders. The no-argument forms share `DubUrlConnectionService.Default`
@@ -197,15 +200,72 @@ without a host uses `.`. Ports must be between 1 and 65535, and IPv6 hosts are
 bracketed. Structured database names are encoded as one path component; an explicit
 URL retains its path segments.
 
-The runtime callback can return `DatabaseRuntimeOptions` for each read. A complete
-username and password replace URL credentials; a partial pair is rejected.
-Runtime provider options override URL options without regard to key casing.
-Duplicate keys within either source are rejected. Resolve secrets by endpoint ID
-so credentials do not have to be stored in contract documents.
+The runtime callback selects `DatabaseRuntimeOptions` for each resolved endpoint.
+Use a credential-free URL such as `mssql://db.example.com/orders` and attach a
+username/password strategy using `DatabaseRuntimeOptions.ForAuthentication`.
+For `mssql://alice@db.example.com/orders`, use `ConnectionAuthentication.Password`
+or a source returning a null username. An externally supplied username must match
+the URL username exactly. DubUrl rejects competing password and authentication
+options, including an explicitly empty URL password and credential query aliases.
+The URL-only route retains its original authentication behavior, including
+integrated authentication on SQL Server.
 
-Provisioner builders take destination credentials through `WithCredentials`.
-They do not invoke the reader's endpoint callback. Advanced callers can pass
-runtime options directly to `Resolve`.
+Runtime provider options override URL options without regard to key casing.
+Duplicate keys within either source are rejected. Keep authentication references
+and credential sources in host configuration. The runtime callback should select
+a source using endpoint ID and environment, leaving credential retrieval to the
+source. Construction, capability inspection and schema planning leave the source
+untouched. Each newly created connection resolves the source once and observes
+rotated credentials. The caller retains ownership of the source.
+
+The native SQL Server SqlClient route supports runtime account credentials across
+reading, schema inference, deployment and native row bulk loading. Separate native
+PostgreSQL and MySQL routes use DubUrl's username/password mapping for reading,
+inference and supported schema operations. Bulk loading also requires a registered
+bulk-copy capability. See [DubUrl's username/password support matrix](https://github.com/Seddryck/DubUrl/blob/v0.89.0/docs/username-password-authentication.md)
+for provider prerequisites.
+
+Packata rejects account authentication on native SQLite and DuckDB and prevents
+an explicitly selected native SQL Server SqlClient account strategy from falling back to integrated
+authentication. These checks cover gaps in the current released packages tracked
+by [DubUrl #1937](https://github.com/Seddryck/DubUrl/issues/1937).
+
+An async-only source works through the shared reader, `DatabaseDataContractInference.InferAsync`,
+`DubUrlProvisioner.DeploySchemaAsync`, `LoadDataAsync` and `ExecuteAsync`. The
+current DubUrl row-copy and DDL helpers execute their provider operations
+synchronously on the asynchronously opened connection. Cancellation is checked
+before and after those operations. The synchronous `DeploySchema` and
+`ConnectionUrl.Connect`/`Open` methods require a source implementing
+`ISynchronousUsernamePasswordCredentialSource`. Fixed-value strategies support
+both operation modes.
+
+For instance, to plan or execute provisioning against an explicitly selected
+destination endpoint, resolve that endpoint through the same shared service. Pass
+the resolved `ConnectionUrl` to the provisioner so it can retain the host
+authentication context when adapting the current provider helpers.
+
+```csharp
+var target = await connections.ResolveAsync(destinationEndpoint, cancellationToken);
+var provisioner = new DubUrlProvisioner(target, readers);
+var plan = provisioner.PlanSchema(contract);
+await provisioner.DeploySchemaAsync(plan, cancellationToken);
+```
+
+Existing `DatabaseRuntimeOptions(username, password)` and provisioner builder
+`WithCredentials(username, password)` calls continue to supply fixed credentials
+through the strategy. A password-only `DatabaseRuntimeOptions` supplements a URL
+username. To migrate a caller that previously replaced credentials embedded in a
+URL, remove the embedded credentials and use runtime options. Call
+`Resolve(location, runtimeOptions)` for a destination without endpoint metadata.
+The builder's `WithCredentials` is independent of the endpoint callback.
+`DatabaseEndpointResolver.BuildConnectionUrl` now builds the location and merges
+provider options only. Use `Resolve` or `ResolveAsync` when credentials are needed.
+
+External credentials are omitted from canonical contracts, location URLs and
+schema plans. A returned provider connection can contain resolved credentials in
+its connection string. DubUrl's URL-only `Parse()` can also expose credentials
+already embedded in the input URL. Treat those provider objects and strings as
+sensitive.
 
 ### Select the table and namespace
 

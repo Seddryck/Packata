@@ -196,7 +196,7 @@ internal sealed class ProvisionCommand : AsyncCommand<ProvisionSettings>
         {
             progress.Stage = "schema deployment";
             cancellationToken.ThrowIfCancellationRequested();
-            provisioner.DeploySchema(plan);
+            await provisioner.DeploySchemaAsync(plan, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
         }
 
