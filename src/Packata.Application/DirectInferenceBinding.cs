@@ -1,6 +1,6 @@
 using Packata.Core.Contracts;
 
-namespace Packata.Cli;
+namespace Packata.Application;
 
 internal sealed record DirectInferenceBinding(
     string? Path = null,

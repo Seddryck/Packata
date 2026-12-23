@@ -14,14 +14,14 @@ internal abstract class ContractSourceSettings : DescriptorFormatSettings
 internal abstract class DescriptorFormatSettings : CommandSettings
 {
     [CommandOption("--input-format <FORMAT>")]
-    [Description("Input format: auto, odcs, or datapackage. Schema inference also accepts json-schema.")]
+    [Description("Input format: auto, odcs, or datapackage. Schema inference also accepts json-schema or linkml.")]
     [DefaultValue("auto")]
     public string InputFormat { get; init; } = "auto";
 
     protected virtual bool SupportsJsonSchema => false;
 
     public override ValidationResult Validate() => InputFormat is "auto" or "odcs" or "datapackage"
-        || (SupportsJsonSchema && InputFormat == "json-schema")
+        || (SupportsJsonSchema && InputFormat is "json-schema" or "linkml")
         ? ValidationResult.Success()
         : ValidationResult.Error("--input-format must be auto, odcs, or datapackage.");
 }
