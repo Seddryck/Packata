@@ -171,7 +171,10 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
                 ["missingValueTokens"] = schema.MissingValues?.Select(value => value.Value).ToArray(),
                 ["metrics"] = schema.Metrics
             }), AllowAdditionalProperties: schema.FieldsMatch is Native.FieldsMatching.Subset or Native.FieldsMatching.Partial,
-            EnforcePropertyOrder: schema.FieldsMatch == Native.FieldsMatching.Exact);
+            EnforcePropertyOrder: schema.FieldsMatch == Native.FieldsMatching.Exact)
+        {
+            UniqueKeys = schema.UniqueKeys?.Select(key => (IReadOnlyList<string>)key.ToArray()).ToArray() ?? [],
+        };
     }
 
     private DataField MapField(Native.Field field, int index, Native.DataPackage package,

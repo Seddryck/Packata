@@ -17,7 +17,7 @@ internal sealed class InferCommand : AsyncCommand<InferSettings>
             cancellationToken.ThrowIfCancellationRequested();
             if (settings.IsDirect)
                 return await DirectInferenceCommand.RunAsync(settings, context.Arguments, cancellationToken).ConfigureAwait(false);
-            if (settings.InputFormat == "json-schema")
+            if (settings.InputFormat is "json-schema" or "linkml")
                 return await JsonSchemaInferenceCommand.RunAsync(settings, context.Arguments, cancellationToken).ConfigureAwait(false);
 
             ValidateWriteSource(settings);

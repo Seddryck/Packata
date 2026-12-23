@@ -40,6 +40,13 @@ internal sealed class InferSettings : StagingCommandSettings
     [Description("New descriptor format for direct or JSON Schema inference: odcs (YAML) or datapackage (JSON).")]
     public string? OutputFormat { get; init; }
 
+    [CommandOption("--class <NAME>")]
+    public string? ClassName { get; init; }
+
+    [CommandOption("--allow-loss")]
+    [Description("Allow LinkML projection and target-representation losses with diagnostics.")]
+    public bool AllowLoss { get; init; }
+
     protected override bool SupportsJsonSchema => true;
 
     [CommandOption("-o|--output <PATH>")]
@@ -85,6 +92,7 @@ internal sealed class InferSettings : StagingCommandSettings
     {
         var source = base.Validate();
         if (!source.Successful) return source;
+        if ((ClassName is not null || AllowLoss) && InputFormat != "linkml") return ValidationResult.Error("--class requires --input-format linkml.");
         var mode = ValidateInputSelection();
         if (!mode.Successful) return mode;
         if (Write && Output is not null)
@@ -108,7 +116,7 @@ internal sealed class InferSettings : StagingCommandSettings
         {
             return ValidationResult.Error($"Unknown culture '{Culture}'.");
         }
-        if (IsDirect || InputFormat == "json-schema")
+        if (IsDirect || InputFormat is "json-schema" or "linkml")
         {
             if (Write) return ValidationResult.Error("--write requires an existing descriptor.");
             if (Asset is not null && string.IsNullOrWhiteSpace(Asset)) return ValidationResult.Error("--asset must be nonempty.");

@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using NUnit.Framework;
+using Packata.Application;
 using Packata.Application.Validation;
 using Packata.Core.Contracts;
 

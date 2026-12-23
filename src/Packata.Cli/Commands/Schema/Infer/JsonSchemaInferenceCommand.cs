@@ -21,9 +21,21 @@ internal static class JsonSchemaInferenceCommand
         if (ContractSource.IsArchive(sourcePath))
             throw new NotSupportedException("Supply a standalone JSON Schema document outside an archive.");
 
-        using var source = await ContractSource.LoadAsync(sourcePath, settings.InputFormat, token, rawOnly: true).ConfigureAwait(false);
-        using var json = JsonDocument.Parse(source.OriginalText);
-        var result = JsonSchemaInference.Infer(json.RootElement, settings.Asset ?? "dataset", token);
+        DataContractInferenceResult result;
+        if (settings.InputFormat == "linkml")
+        {
+            var path = Path.GetFullPath(sourcePath);
+            using var input = File.OpenRead(path);
+            var model = Packata.LinkML.LinkMLSerializer.Deserialize(input, path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                ? Packata.LinkML.LinkMLSerializationFormat.Json : Packata.LinkML.LinkMLSerializationFormat.Yaml);
+            result = LinkMLInference.Infer(model, new Uri(path), settings.ClassName, settings.Asset, strict: !settings.AllowLoss, cancellationToken: token);
+        }
+        else
+        {
+            using var source = await ContractSource.LoadAsync(sourcePath, settings.InputFormat, token, rawOnly: true).ConfigureAwait(false);
+            using var json = JsonDocument.Parse(source.OriginalText);
+            result = JsonSchemaInference.Infer(json.RootElement, settings.Asset ?? "dataset", token);
+        }
         if (result.IsSuccessful)
             InferencePresenter.WriteFields(result.Contract.Assets.Single(), sourcePath, showRequired: true);
         InferencePresenter.WriteDiagnostics(result);
@@ -32,6 +44,17 @@ internal static class JsonSchemaInferenceCommand
         if (settings.Output is { } output)
         {
             var format = settings.OutputFormat!;
+            if (settings.InputFormat == "linkml")
+            {
+                var draft = InferredDescriptorDraft.Create(result.Contract.Assets.Single(), format, !settings.AllowLoss, new CliConfiguration().MappingOptions(), token);
+                foreach (var diagnostic in draft.Diagnostics)
+                    InferencePresenter.WriteDiagnostic(diagnostic.Severity.ToString(), diagnostic.Code, diagnostic.Message, null);
+                if (!draft.IsSuccessful) return 1;
+                var draftTarget = Path.GetFullPath(output);
+                ContractDocumentWriter.WriteBytes(draftTarget, Encoding.UTF8.GetBytes(draft.RequireValue()), token);
+                AnsiConsole.MarkupLine($"[green]Written:[/] {Markup.Escape(draftTarget)}");
+                return 0;
+            }
             var (content, warnings) = InferredDescriptorWriter.Create(result.Contract.Assets.Single(), format);
             foreach (var warning in warnings)
                 InferencePresenter.WriteDiagnostic("Warning", "JSI003", warning, null);

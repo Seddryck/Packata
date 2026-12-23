@@ -2,7 +2,7 @@ using System.Text.Json;
 using Packata.Core.Contracts;
 using YamlDotNet.Serialization;
 
-namespace Packata.Cli;
+namespace Packata.Application;
 
 internal static class InferredDescriptorWriter
 {
@@ -31,6 +31,7 @@ internal static class InferredDescriptorWriter
             property["primaryKey"] = true;
             property["primaryKeyPosition"] = index + 1;
         }
+        if (schema.UniqueKeys.Any(k => k.Count > 1)) Warn(warnings, asset.Id, "ODCS draft cannot represent composite unique keys.");
         var dataset = new Dictionary<string, object?>
         {
             ["name"] = asset.Id,
@@ -148,6 +149,10 @@ internal static class InferredDescriptorWriter
                 if (TryOdcsEnum(value, type, out var entries)) result["enum"] = entries;
                 else Warn(warnings, path, "ODCS cannot preserve this enum. It requires distinct, non-null scalar values compatible with the field type.");
             }
+            else if (constraint.Kind == "unique" && value.ValueKind == JsonValueKind.True)
+            {
+                result["unique"] = true;
+            }
             else if (TryOdcsOption(constraint.Kind, value, type, out var option))
             {
                 options[constraint.Kind] = option;
@@ -231,6 +236,7 @@ internal static class InferredDescriptorWriter
         var fields = schema.Fields.Select(field => DataPackageField(field, allRequired, warnings, binding is not null)).ToArray();
         var tableSchema = new Dictionary<string, object?> { ["fieldsMatch"] = fieldsMatch, ["fields"] = fields };
         if (schema.PrimaryKey.Count > 0) tableSchema["primaryKey"] = schema.PrimaryKey;
+        if (schema.UniqueKeys.Count > 0) tableSchema["uniqueKeys"] = schema.UniqueKeys;
         var resource = new Dictionary<string, object?>
         {
             ["name"] = asset.Id,
@@ -321,7 +327,7 @@ internal static class InferredDescriptorWriter
     private static bool IsDataPackageConstraint(string kind, JsonElement value) => kind switch
     {
         "minLength" or "maxLength" => value.TryGetInt32(out _),
-        "minimum" or "maximum" or "exclusiveMinimum" or "exclusiveMaximum" or "pattern" or "enum" => true,
+        "minimum" or "maximum" or "exclusiveMinimum" or "exclusiveMaximum" or "pattern" or "enum" or "unique" => true,
         _ => false
     };
 
