@@ -1,4 +1,4 @@
-﻿
+
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.11.35312.102
@@ -132,6 +132,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Packata.Measurements", "src
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Packata.Provisioners.Arrow", "src\Packata.Provisioners.Arrow\Packata.Provisioners.Arrow.csproj", "{A1B20A3E-5615-44E6-A4B4-E1BDA415FE97}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Packata.LinkML", "src\Packata.LinkML\Packata.LinkML.csproj", "{0D0B04E4-C436-4BCC-A79F-1A4BB79E028A}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Packata.LinkML.Testing", "src\Packata.LinkML.Testing\Packata.LinkML.Testing.csproj", "{4069128B-5F6E-4C27-8EAF-CF2F77AFE7FF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -142,6 +146,14 @@ Global
 		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{4069128B-5F6E-4C27-8EAF-CF2F77AFE7FF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4069128B-5F6E-4C27-8EAF-CF2F77AFE7FF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4069128B-5F6E-4C27-8EAF-CF2F77AFE7FF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4069128B-5F6E-4C27-8EAF-CF2F77AFE7FF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0D0B04E4-C436-4BCC-A79F-1A4BB79E028A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0D0B04E4-C436-4BCC-A79F-1A4BB79E028A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0D0B04E4-C436-4BCC-A79F-1A4BB79E028A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0D0B04E4-C436-4BCC-A79F-1A4BB79E028A}.Release|Any CPU.Build.0 = Release|Any CPU
 		{4B5AF43E-E41C-4064-822C-988082C56A2E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{4B5AF43E-E41C-4064-822C-988082C56A2E}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{4B5AF43E-E41C-4064-822C-988082C56A2E}.Debug|x64.ActiveCfg = Debug|Any CPU

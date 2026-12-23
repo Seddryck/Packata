@@ -186,6 +186,7 @@ jobs:
             'Packata.Storages',
             'Packata.OpenDataContract',
             'Packata.Ossie',
+            'Packata.LinkML',
             'Packata.Rules.Expressif',
             'Packata.Rules.Sql'
           )
@@ -263,6 +264,8 @@ jobs:
             src/Packata.OpenDataContract/obj
             src/Packata.Ossie/bin/Release
             src/Packata.Ossie/obj
+            src/Packata.LinkML/bin/Release
+            src/Packata.LinkML/obj
             src/Packata.ExtendedTypes/bin/Release
             src/Packata.ExtendedTypes/obj
             src/Packata.Measurements/bin/Release
@@ -363,6 +366,7 @@ jobs:
             'Packata.Storages',
             'Packata.OpenDataContract',
             'Packata.Ossie',
+            'Packata.LinkML',
             'Packata.OpenLineage',
             'Packata.Rules.Expressif',
             'Packata.Rules.Sql'
