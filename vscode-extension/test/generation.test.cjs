@@ -159,7 +159,7 @@ test('direct unavailable dialect fails before rendering', async () => {
   assert.equal(h.opened.length, 0); assert.ok(!h.calls.some(c => c.command === 'packata.schema.generate'));
 });
 
-for (const format of ['avro', 'avro-idl', 'spark-json', 'iceberg-json', 'paimon-json']) test('export leaf routes selected asset and generic profile for ' + format, async () => {
+for (const format of ['avro', 'avro-idl', 'spark-json', 'iceberg-json', 'paimon-json', 'linkml']) test('export leaf routes selected asset and generic profile for ' + format, async () => {
   const h = harness({ targets: [{ id: format, label: format, operation: 'export', language: 'json', compatibilityProfiles: [] }] });
   await h.run({ node: { kind: 'asset', sourcePath: '/schema/0' }, contract: { uri: 'file:///workspace/second/contract.yaml' } }, { operation: 'export', outputFormat: format });
   const call = h.calls.find(c => c.command === 'packata.schema.export');
@@ -167,7 +167,7 @@ for (const format of ['avro', 'avro-idl', 'spark-json', 'iceberg-json', 'paimon-
   assert.equal(call.args.options.compatibilityProfile, undefined); assert.equal(h.opened.length, 1);
   assert.ok(!h.calls.some(c => c.prompt === 'Compatibility profile'));
 });
-for (const [format, profile] of [['avro', 'hudi'], ['spark-json', 'delta']]) test('only advertised compatible profiles route for ' + profile, async () => {
+for (const [format, profile] of [['avro', 'hudi'], ['spark-json', 'delta'], ['linkml', 'json']]) test('only advertised compatible profiles route for ' + profile, async () => {
   const h = harness({ targets: [{ id: format, label: format, operation: 'export', language: 'json', compatibilityProfiles: [profile] }], profile });
   await h.run(undefined, { operation: 'export', outputFormat: format });
   const options = h.calls.find(c => c.command === 'packata.schema.export').args.options;
