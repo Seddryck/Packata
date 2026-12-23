@@ -37,7 +37,9 @@
       "src\\Packata.Rules.Sql.Testing\\Packata.Rules.Sql.Testing.csproj",
       "src\\Packata.Http\\Packata.Http.csproj",
       "src\\Packata.Http.Arrow\\Packata.Http.Arrow.csproj",
-      "src\\Packata.Http.Testing\\Packata.Http.Testing.csproj"
+      "src\\Packata.Http.Testing\\Packata.Http.Testing.csproj",
+      "src\\Packata.LinkML\\Packata.LinkML.csproj",
+      "src\\Packata.LinkML.Testing\\Packata.LinkML.Testing.csproj"
     ]
   }
 }

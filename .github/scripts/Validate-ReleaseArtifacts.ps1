@@ -36,6 +36,7 @@ $packageIds = @(
     'Packata.OpenDataContract',
     'Packata.OpenLineage',
     'Packata.Ossie',
+    'Packata.LinkML',
     'Packata.Rules.Expressif',
     'Packata.Rules.Sql'
 )
