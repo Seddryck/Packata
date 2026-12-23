@@ -8,3 +8,5 @@ Keyed declarations retain their keys and reject conflicting explicit names.
 Serialization leaves the caller's stream open and adds no defaults or imports.
 
 Explicit LinkMLValidator.Validate uses the official pinned generated JSON Schema in strict mode. Unknown properties are retained during serialization and rejected by validation where the metamodel closes declarations. Import resolution and derivation are unevaluated by this structural profile.
+
+LinkMLSchemaView resolves local documents and the bundled linkml:types import. Earlier imports take precedence over later ones, and local declarations override imported declarations with a warning. A caller may inject an import resolver. Effective slots support class inheritance, class mixins, attributes, global slots and direct slot_usage; slot-level inheritance is reported as unsupported.
