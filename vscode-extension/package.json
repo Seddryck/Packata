@@ -333,6 +333,12 @@
         "enablement": "packata.schema.icebergJson"
       },
       {
+        "command": "packata.schema.linkml",
+        "title": "LinkML…",
+        "category": "Packata",
+        "enablement": "packata.schema.linkml"
+      },
+      {
         "command": "packata.schema.paimonJson",
         "title": "Paimon JSON…",
         "category": "Packata",
@@ -441,6 +447,10 @@
         {
           "command": "packata.schema.icebergJson",
           "when": "packata.schema.icebergJson"
+        },
+        {
+          "command": "packata.schema.linkml",
+          "when": "packata.schema.linkml"
         },
         {
           "command": "packata.schema.paimonJson",

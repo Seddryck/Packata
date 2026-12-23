@@ -82,7 +82,9 @@ internal static class InferredDescriptorWriter
     {
         var server = new Dictionary<string, object?>
         {
-            ["server"] = "source", ["type"] = "custom", ["endpointUrl"] = connection.ConnectionUrl
+            ["server"] = "source",
+            ["type"] = "custom",
+            ["endpointUrl"] = connection.ConnectionUrl
         };
         if (connection.Database is not null) server["database"] = connection.Database;
         if (connection.Host is not null) server["host"] = connection.Host;
@@ -94,14 +96,19 @@ internal static class InferredDescriptorWriter
     {
         var server = new Dictionary<string, object?>
         {
-            ["server"] = "source", ["type"] = "local", ["path"] = path, [FormatKey] = format.Name
+            ["server"] = "source",
+            ["type"] = "local",
+            ["path"] = path,
+            [FormatKey] = format.Name
         };
         var dialect = FileDialect(format, odcs: true);
         if (dialect.Count > 0)
         {
             server["customProperties"] = dialect.Select(item => new
             {
-                vendor = "packata", property = item.Key, value = item.Value
+                vendor = "packata",
+                property = item.Key,
+                value = item.Value
             }).ToArray();
         }
         return server;
@@ -114,6 +121,17 @@ internal static class InferredDescriptorWriter
         result["required"] = field.Required;
         if (direct && field.PhysicalType is not null) result["physicalType"] = field.PhysicalType;
         if (field.Unit is not null) result["unit"] = field.Unit;
+        AddOdcsMetadata(result, field);
+        if (field.Nullable) Warn(warnings, path, "ODCS v3.2 omits value nullability and retains the non-null type.");
+        AddOdcsConstraints(result, field, type, path, warnings, direct);
+        if (field.Children.Count > 0)
+            result["properties"] = field.Children.Select(child => OdcsField(child, $"{path}.{child.Name}", warnings, direct)).ToArray();
+        if (field.Items is { } item) result["items"] = OdcsField(item, path + "[]", warnings, direct);
+        return result;
+    }
+
+    private static void AddOdcsMetadata(Dictionary<string, object?> result, DataField field)
+    {
         if (field.Measurement is { } measurement)
         {
             result["customProperties"] = Packata.OpenDataContract.Mapping.CanonicalMappingExtensions.ToOdcsMeasurementProperties(measurement)
@@ -124,12 +142,6 @@ internal static class InferredDescriptorWriter
             if (!result.TryGetValue("customProperties", out var custom)) result["customProperties"] = custom = new List<object>();
             ((List<object>)custom!).Add(new { vendor = "packata", property = SemanticMetadata.ExtensionProperty, value = semantics.Encode() });
         }
-        if (field.Nullable) Warn(warnings, path, "ODCS v3.2 omits value nullability and retains the non-null type.");
-        AddOdcsConstraints(result, field, type, path, warnings, direct);
-        if (field.Children.Count > 0)
-            result["properties"] = field.Children.Select(child => OdcsField(child, $"{path}.{child.Name}", warnings, direct)).ToArray();
-        if (field.Items is { } item) result["items"] = OdcsField(item, path + "[]", warnings, direct);
-        return result;
     }
 
     private static string? OdcsLogicalType(DataField field, string path, ICollection<string> warnings)
@@ -226,6 +238,24 @@ internal static class InferredDescriptorWriter
 
     private static string DataPackage(DataAsset asset, DataSchema schema, ICollection<string> warnings, DirectInferenceBinding? binding)
     {
+        var tableSchema = DataPackageTableSchema(asset, schema, warnings, binding is not null);
+        var resource = new Dictionary<string, object?>
+        {
+            ["name"] = asset.Id,
+            ["title"] = asset.Name,
+            ["type"] = "table",
+            ["data"] = Array.Empty<object>(),
+            ["schema"] = tableSchema
+        };
+        if (asset.Semantics is { } semantics) resource["packata:semanticReferences"] = semantics.Encode();
+        if (binding is not null) SetDataPackageBinding(resource, binding);
+        if (asset.Description is not null) resource["description"] = asset.Description;
+        return JsonSerializer.Serialize(new { name = asset.Id, resources = new[] { resource } },
+            new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static Dictionary<string, object?> DataPackageTableSchema(DataAsset asset, DataSchema schema, ICollection<string> warnings, bool direct)
+    {
         if (schema.Fields.Count == 0)
             throw new InvalidOperationException("Data Package output requires at least one field.");
 
@@ -240,23 +270,11 @@ internal static class InferredDescriptorWriter
         if (fieldsMatch == "partial" && !schema.Fields.Any(field => field.Required))
             Warn(warnings, asset.Id, "Data Package partial matching requires at least one declared field to be present.");
 
-        var fields = schema.Fields.Select(field => DataPackageField(field, allRequired, warnings, binding is not null)).ToArray();
+        var fields = schema.Fields.Select(field => DataPackageField(field, allRequired, warnings, direct)).ToArray();
         var tableSchema = new Dictionary<string, object?> { ["fieldsMatch"] = fieldsMatch, ["fields"] = fields };
         if (schema.PrimaryKey.Count > 0) tableSchema["primaryKey"] = schema.PrimaryKey;
         if (schema.UniqueKeys.Count > 0) tableSchema["uniqueKeys"] = schema.UniqueKeys;
-        var resource = new Dictionary<string, object?>
-        {
-            ["name"] = asset.Id,
-            ["title"] = asset.Name,
-            ["type"] = "table",
-            ["data"] = Array.Empty<object>(),
-            ["schema"] = tableSchema
-        };
-        if (asset.Semantics is { } semantics) resource["packata:semanticReferences"] = semantics.Encode();
-        if (binding is not null) SetDataPackageBinding(resource, binding);
-        if (asset.Description is not null) resource["description"] = asset.Description;
-        return JsonSerializer.Serialize(new { name = asset.Id, resources = new[] { resource } },
-            new JsonSerializerOptions { WriteIndented = true });
+        return tableSchema;
     }
 
     private static void SetDataPackageBinding(Dictionary<string, object?> resource, DirectInferenceBinding binding)

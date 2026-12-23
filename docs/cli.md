@@ -374,6 +374,13 @@ from the list with `contract validate --schema-revision`.
 | `--schema` | Selected with `--semantic` by default | Source-descriptor JSON Schema validation |
 | `--schema-revision <REVISION>` | Bundled revision; `v3.2.0-20261117` by default for ODCS v3.2.0 | Select the schema snapshot for ODCS schema-only or combined validation. See [List ODCS schema revisions](#list-odcs-schema-revisions). |
 | `--semantic` | Selected with `--schema` by default | Declaration consistency and Packata binding checks |
+| `--model <PATH>` | Omitted | Validate against a local LinkML reference model. |
+| `--model-format <FORMAT>` | `linkml` | Required with `--model`. |
+| `--model-class <NAME>` | Optional | Explicit reference class binding. |
+| `--model-asset <ID>` | Optional | Contract asset for an explicit class binding. |
+| `--model-field <FIELD=SLOT>` | Repeatable | Explicit field-to-slot binding. |
+| `--model-slot <NAME>` | Repeatable | Select projection obligations. |
+| `--allow-unit-conversion` | Off | Permit compatible UCUM conversion. |
 | `--output-format <FORMAT>` | `text`, `json`; `text` | Result representation |
 | `--output <PATH>`, `-o <PATH>` | Stdout when omitted | New destination file; existing files are protected |
 

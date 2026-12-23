@@ -12,7 +12,7 @@ public static class ContractJson
 {
     private static JsonSerializerSettings CreateSettings() => new()
     {
-        ContractResolver = new CamelCasePropertyNamesContractResolver(),
+        ContractResolver = new CanonicalContractResolver(),
         Converters = { new StringEnumConverter() },
         Formatting = Formatting.Indented
     };
@@ -38,7 +38,17 @@ public static class ContractJson
         return token;
     }
 
-    private sealed class InspectionContractResolver : DefaultContractResolver
+    private class CanonicalContractResolver : CamelCasePropertyNamesContractResolver
+    {
+        protected override JsonProperty CreateProperty(System.Reflection.MemberInfo member, MemberSerialization serialization)
+        {
+            var property = base.CreateProperty(member, serialization);
+            if (member.Name == "Semantics" && (member.DeclaringType == typeof(DataAsset) || member.DeclaringType == typeof(DataField))) property.NullValueHandling = NullValueHandling.Ignore;
+            return property;
+        }
+    }
+
+    private sealed class InspectionContractResolver : CanonicalContractResolver
     {
         public InspectionContractResolver() => NamingStrategy = new CamelCaseNamingStrategy(
             processDictionaryKeys: true, overrideSpecifiedNames: true);
@@ -46,7 +56,6 @@ public static class ContractJson
         protected override JsonProperty CreateProperty(System.Reflection.MemberInfo member, MemberSerialization serialization)
         {
             var property = base.CreateProperty(member, serialization);
-            if (member.Name == "Semantics" && (member.DeclaringType == typeof(DataAsset) || member.DeclaringType == typeof(DataField))) property.NullValueHandling = NullValueHandling.Ignore;
             if (member.DeclaringType == typeof(InlineLocation) && member.Name == nameof(InlineLocation.Value))
                 property.ShouldSerialize = location => ((InlineLocation)location).JsonPayload is null;
             return property;

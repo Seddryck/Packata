@@ -50,32 +50,7 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
 
         for (var index = 0; index < document.Resources.Count; index++)
         {
-            var resource = document.Resources[index];
-            var sourcePath = $"$.resources[{index}]";
-            var assetId = resource.Name;
-            if (string.IsNullOrWhiteSpace(assetId))
-            {
-                assetId = $"resource-{index + 1}";
-                diagnostics.Add(new("DP001", MappingSeverity.Warning, $"{sourcePath}.name",
-                    $"The resource has no name; '{assetId}' was generated."));
-            }
-
-            var bindings = new List<EndpointBinding>();
-            var endpoint = MapEndpoint(resource, assetId, sourcePath, diagnostics);
-            if (endpoint is not null)
-            {
-                endpoints.Add(endpoint);
-                bindings.Add(new EndpointBinding(endpoint.Id));
-            }
-
-            assets.Add(new DataAsset(
-                assetId, resource.Title ?? assetId,
-                resource.Dialect?.Table ?? resource.Name,
-                resource.Description, MapAssetKind(resource),
-                MapSchema(resource.Schema, assetId, document, categoryTables, sourcePath, diagnostics,
-                    endpoint is null ? null : SpatialDeclarations.SourceContext([endpoint])), bindings,
-                Extensions: ExtensionMetadata.For(SourceNamespace, ResourceExtensions(resource)), CategoryTable: categoryTables[resource])
-            { Semantics = enableSemanticReferences ? SemanticMetadata.Read(resource.SemanticReferences, sourcePath, diagnostics) : null });
+            assets.Add(MapResource(document, index, categoryTables, endpoints, diagnostics));
         }
 
         var id = document.Id ?? document.Name;
@@ -103,6 +78,37 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
                 ["sources"] = document.Sources
             }));
         return new MappingResult<DataContract>(contract, diagnostics);
+    }
+
+    private DataAsset MapResource(Native.DataPackage document, int index,
+        IReadOnlyDictionary<Native.Resource, CategoryTableDefinition?> categoryTables, List<DataEndpoint> endpoints, List<MappingDiagnostic> diagnostics)
+    {
+        var resource = document.Resources[index];
+        var sourcePath = $"$.resources[{index}]";
+        var assetId = resource.Name;
+        if (string.IsNullOrWhiteSpace(assetId))
+        {
+            assetId = $"resource-{index + 1}";
+            diagnostics.Add(new("DP001", MappingSeverity.Warning, $"{sourcePath}.name",
+                $"The resource has no name; '{assetId}' was generated."));
+        }
+
+        var bindings = new List<EndpointBinding>();
+        var endpoint = MapEndpoint(resource, assetId, sourcePath, diagnostics);
+        if (endpoint is not null)
+        {
+            endpoints.Add(endpoint);
+            bindings.Add(new EndpointBinding(endpoint.Id));
+        }
+
+        return new DataAsset(
+            assetId, resource.Title ?? assetId,
+            resource.Dialect?.Table ?? resource.Name,
+            resource.Description, MapAssetKind(resource),
+            MapSchema(resource.Schema, assetId, document, categoryTables, sourcePath, diagnostics,
+                endpoint is null ? null : SpatialDeclarations.SourceContext([endpoint])), bindings,
+            Extensions: ExtensionMetadata.For(SourceNamespace, ResourceExtensions(resource)), CategoryTable: categoryTables[resource])
+        { Semantics = enableSemanticReferences ? SemanticMetadata.Read(resource.SemanticReferences, sourcePath, diagnostics) : null };
     }
 
     private static DataEndpoint? MapEndpoint(Native.Resource resource, string assetId,
@@ -159,8 +165,10 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
         if (schema is null) return null;
         var fields = schema.Fields.Select((field, index) =>
             MapField(field, index, package, categoryTables, sourcePath, diagnostics, sourceContext) with
-            { Required = schema.FieldsMatch is Native.FieldsMatching.Exact or Native.FieldsMatching.Equal or Native.FieldsMatching.Subset
-                || schema.PrimaryKey?.Contains(field.Name, StringComparer.Ordinal) == true }).ToArray();
+            {
+                Required = schema.FieldsMatch is Native.FieldsMatching.Exact or Native.FieldsMatching.Equal or Native.FieldsMatching.Subset
+                || schema.PrimaryKey?.Contains(field.Name, StringComparer.Ordinal) == true
+            }).ToArray();
         var relationships = (schema.ForeignKeys ?? []).Select(foreignKey =>
             MapRelationship(foreignKey, assetId, package, sourcePath, diagnostics)).ToArray();
 

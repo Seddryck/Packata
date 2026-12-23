@@ -108,28 +108,7 @@ public sealed class LinkMLSchemaView
         foreach (var import in schema.Imports.Reverse())
         {
             token.ThrowIfCancellationRequested();
-            try
-            {
-                if (import == "linkml:types")
-                {
-                    using var stream = typeof(LinkMLSchemaView).Assembly.GetManifestResourceStream("Packata.LinkML.Schema.types.yaml")!;
-                    Visit(LinkMLSerializer.Deserialize(stream, LinkMLSerializationFormat.Yaml), new Uri("https://w3id.org/linkml/types"),
-                        resolver, depth - 1, visited, active, token);
-                    continue;
-                }
-
-                var reference = Expand(import, schema) ?? import;
-                if (!reference.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && !reference.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) && !reference.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
-                    reference += ".yaml";
-                if (!Uri.TryCreate(reference, UriKind.Absolute, out var target) && (uri is null || !Uri.TryCreate(uri, reference, out target)))
-                    throw new InvalidOperationException("A relative import requires an absolute document URI.");
-                if (active.Contains(target!)) { Error(schema.Path + "/imports", "LINKML_IMPORT_CYCLE", $"Import cycle at '{target}'."); continue; }
-                if (!visited.Contains(target!)) Visit(resolver.Load(target!, token), target, resolver, depth - 1, visited, active, token);
-            }
-            catch (Exception exception) when (exception is IOException or InvalidOperationException or FormatException or UnauthorizedAccessException)
-            {
-                Error(schema.Path + "/imports", exception is LinkMLImportPolicyException ? "LINKML_IMPORT_POLICY" : exception is FileNotFoundException or DirectoryNotFoundException ? "LINKML_IMPORT_MISSING" : "LINKML_IMPORT", $"{import}: {exception.Message}");
-            }
+            VisitImport(schema, uri, import, resolver, depth, visited, active, token);
         }
         var validation = LinkMLValidator.Validate(schema);
         foreach (var diagnostic in validation.Diagnostics.Where(d => d.Severity == MappingSeverity.Error))
@@ -140,6 +119,46 @@ public sealed class LinkMLSchemaView
         Add(enums, schema.Enums, schema);
         if (uri is not null) active.Remove(uri);
     }
+
+    private void VisitImport(SchemaDefinition schema, Uri? uri, string import, ILinkMLImportResolver resolver, int depth,
+        HashSet<Uri> visited, HashSet<Uri> active, CancellationToken token)
+    {
+        try
+        {
+            if (import == "linkml:types")
+            {
+                using var stream = typeof(LinkMLSchemaView).Assembly.GetManifestResourceStream("Packata.LinkML.Schema.types.yaml")!;
+                Visit(LinkMLSerializer.Deserialize(stream, LinkMLSerializationFormat.Yaml), new Uri("https://w3id.org/linkml/types"),
+                    resolver, depth - 1, visited, active, token);
+                return;
+            }
+
+            var target = ImportLocation(schema, uri, import);
+            if (active.Contains(target!)) { Error(schema.Path + "/imports", "LINKML_IMPORT_CYCLE", $"Import cycle at '{target}'."); return; }
+            if (!visited.Contains(target!)) Visit(resolver.Load(target!, token), target, resolver, depth - 1, visited, active, token);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or FormatException or UnauthorizedAccessException)
+        {
+            Error(schema.Path + "/imports", ImportErrorCode(exception), $"{import}: {exception.Message}");
+        }
+    }
+
+    private static Uri ImportLocation(SchemaDefinition schema, Uri? uri, string import)
+    {
+        var reference = Expand(import, schema) ?? import;
+        if (!reference.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && !reference.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) && !reference.EndsWith(".yml", StringComparison.OrdinalIgnoreCase))
+            reference += ".yaml";
+        if (!Uri.TryCreate(reference, UriKind.Absolute, out var target) && (uri is null || !Uri.TryCreate(uri, reference, out target)))
+            throw new InvalidOperationException("A relative import requires an absolute document URI.");
+        return target!;
+    }
+
+    private static string ImportErrorCode(Exception exception) => exception switch
+    {
+        LinkMLImportPolicyException => "LINKML_IMPORT_POLICY",
+        FileNotFoundException or DirectoryNotFoundException => "LINKML_IMPORT_MISSING",
+        _ => "LINKML_IMPORT",
+    };
 
     private void Add<T>(Dictionary<string, (T Definition, SchemaDefinition Source)> target, IReadOnlyDictionary<string, T> declarations, SchemaDefinition source)
         where T : Definition
@@ -158,14 +177,31 @@ public sealed class LinkMLSchemaView
         if (effective.TryGetValue(name, out var result)) return result;
         if (!classes.TryGetValue(name, out var declaration)) { Error("$/classes", "LINKML_CLASS", $"Unknown class '{name}'."); return null; }
         if (!active.Add(name)) { Error(declaration.Definition.Path, "LINKML_INHERITANCE_CYCLE", $"Inheritance cycle at '{name}'."); return null; }
+        CheckAdvancedClass(declaration.Definition);
+        var members = new Dictionary<string, EffectiveSlot>(StringComparer.Ordinal);
+        InheritClassSlots(declaration.Definition, members, active, token);
+        ApplyClassSlots(declaration.Definition, members);
+        ApplyClassAttributes(declaration.Definition, declaration.Source, members);
+        ApplyClassUsage(declaration.Definition, declaration.Source, members);
+        active.Remove(name);
+        result = new(declaration.Definition, declaration.Source, new System.Collections.ObjectModel.ReadOnlyDictionary<string, EffectiveSlot>(members));
+        effective[name] = result;
+        CheckRanges(members.Values);
+        return result;
+    }
+
+    private void CheckAdvancedClass(ClassDefinition definition)
+    {
         foreach (var property in new[] { "any_of", "all_of", "none_of", "exactly_one_of", "classification_rules", "rules", "slot_conditions", "union_of", "apply_to", "disjoint_with" })
         {
-            if (declaration.Definition.Property(property).ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
-                Error(declaration.Definition.Path + "/" + property, "LINKML_CLASS_DERIVATION", "Advanced class derivation is unsupported.");
+            if (definition.Property(property).ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+                Error(definition.Path + "/" + property, "LINKML_CLASS_DERIVATION", "Advanced class derivation is unsupported.");
         }
+    }
 
-        var members = new Dictionary<string, EffectiveSlot>(StringComparer.Ordinal);
-        var parents = (declaration.Definition.IsA is { } parent ? new[] { parent } : []).Concat(declaration.Definition.Mixins.Reverse());
+    private void InheritClassSlots(ClassDefinition definition, Dictionary<string, EffectiveSlot> members, HashSet<string> active, CancellationToken token)
+    {
+        var parents = (definition.IsA is { } parent ? new[] { parent } : []).Concat(definition.Mixins.Reverse());
         foreach (var ancestor in parents)
         {
             if (Derive(ancestor, active, token) is { } inherited)
@@ -174,33 +210,44 @@ public sealed class LinkMLSchemaView
                     members[member.Key] = members.TryGetValue(member.Key, out var existing) ? Combine(existing, member.Value) : member.Value;
             }
         }
+    }
 
-        foreach (var slotName in declaration.Definition.Slots)
+    private void ApplyClassSlots(ClassDefinition definition, Dictionary<string, EffectiveSlot> members)
+    {
+        foreach (var slotName in definition.Slots)
         {
-            if (!slots.TryGetValue(slotName, out var slot)) { Error(declaration.Definition.Path, "LINKML_SLOT", $"Unknown slot '{slotName}'."); continue; }
+            if (!slots.TryGetValue(slotName, out var slot)) { Error(definition.Path, "LINKML_SLOT", $"Unknown slot '{slotName}'."); continue; }
             var resolved = MakeSlot(slot.Definition, slot.Source, new HashSet<string>(StringComparer.Ordinal));
             members[slotName] = members.TryGetValue(slotName, out var inherited) ? Combine(resolved, inherited) : resolved;
         }
-        foreach (var attribute in declaration.Definition.Attributes)
+    }
+
+    private void ApplyClassAttributes(ClassDefinition definition, SchemaDefinition source, Dictionary<string, EffectiveSlot> members)
+    {
+        foreach (var attribute in definition.Attributes)
         {
-            var resolved = MakeSlot(attribute.Value, declaration.Source, new HashSet<string>(StringComparer.Ordinal));
+            var resolved = MakeSlot(attribute.Value, source, new HashSet<string>(StringComparer.Ordinal));
             members[attribute.Key] = members.TryGetValue(attribute.Key, out var inherited) ? Combine(inherited, resolved) : resolved;
         }
-        foreach (var usage in declaration.Definition.SlotUsage)
+    }
+
+    private void ApplyClassUsage(ClassDefinition definition, SchemaDefinition source, Dictionary<string, EffectiveSlot> members)
+    {
+        foreach (var usage in definition.SlotUsage)
         {
             if (!members.TryGetValue(usage.Key, out var original)) { Error(usage.Value.Path, "LINKML_USAGE", "Slot usage does not refer to an effective slot."); continue; }
-            members[usage.Key] = Combine(original, MakeSlot(usage.Value, declaration.Source, new HashSet<string>(StringComparer.Ordinal)));
+            members[usage.Key] = Combine(original, MakeSlot(usage.Value, source, new HashSet<string>(StringComparer.Ordinal)));
         }
-        active.Remove(name);
-        result = new(declaration.Definition, declaration.Source, new System.Collections.ObjectModel.ReadOnlyDictionary<string, EffectiveSlot>(members));
-        effective[name] = result;
-        foreach (var member in members.Values)
+    }
+
+    private void CheckRanges(IEnumerable<EffectiveSlot> members)
+    {
+        foreach (var member in members)
         {
             var range = member.Definition.Range ?? member.Source.DefaultRange ?? "string";
             if (ScalarRange(range) is null && !classes.ContainsKey(range) && !enums.ContainsKey(range))
                 Error(member.Definition.Path, "LINKML_RANGE", $"Unknown or unsupported range '{range}'.");
         }
-        return result;
     }
 
     private EffectiveSlot MakeSlot(SlotDefinition definition, SchemaDefinition source, HashSet<string> active)
@@ -248,43 +295,47 @@ public sealed class LinkMLSchemaView
         {
             var next = JsonNode.Parse(property.Value.GetRawText());
             if (next is null) continue;
-            if (document[property.Name] is { } previous && !JsonNode.DeepEquals(previous, next))
-            {
-                if (property.Name is "minimum_value" or "maximum_value" or "minimum_cardinality" or "maximum_cardinality")
-                {
-                    if (decimal.TryParse(previous.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var first)
-                        && decimal.TryParse(next.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var second))
-                    {
-                        if (property.Name.StartsWith("minimum", StringComparison.Ordinal) ? first >= second : first <= second) continue;
-                    }
-                    else
-                    {
-                        Error(local.Definition.Path, "LINKML_BOUND", $"Cannot intersect inherited {property.Name} constraints.");
-                    }
-                }
-                else if (property.Name is "required" or "multivalued" or "identifier" or "inlined" or "inlined_as_list")
-                {
-                    if (previous.GetValue<bool>()) continue;
-                }
-                else if (property.Name is "range" or "pattern")
-                {
-                    Error(local.Definition.Path, "LINKML_INTERSECTION", $"Cannot establish intersection of distinct {property.Name} constraints.");
-                }
-                else if (previous is JsonArray prior && next is JsonArray later)
-                {
-                    foreach (var item in later)
-                        if (!prior.Any(p => JsonNode.DeepEquals(p, item))) prior.Add(item?.DeepClone());
-                    if (origins.TryGetValue(property.Name, out var previousSource) && previousSource != local.SourceOf(property.Name)
-                        && property.Name.EndsWith("_mappings", StringComparison.Ordinal))
-                        Error(local.Definition.Path, "LINKML_MAPPING_CONTEXT", "Mappings inherited from multiple namespace contexts require explicit reconciliation.");
-                    continue;
-                }
-            }
+            if (document[property.Name] is { } previous && !JsonNode.DeepEquals(previous, next)
+                && RetainInherited(property.Name, previous, next, origins, local)) continue;
             document[property.Name] = next;
             origins[property.Name] = local.SourceOf(property.Name);
         }
         return new(new SlotDefinition(local.Definition.Key!, JsonSerializer.SerializeToElement(document), local.Definition.Path),
-            local.Source, inherited.Provenance.Concat(local.Provenance).Distinct().ToArray()) { PropertySources = origins };
+            local.Source, inherited.Provenance.Concat(local.Provenance).Distinct().ToArray())
+        { PropertySources = origins };
+    }
+    private bool RetainInherited(string property, JsonNode previous, JsonNode next, Dictionary<string, SchemaDefinition> origins, EffectiveSlot local)
+    {
+        if (property is "minimum_value" or "maximum_value" or "minimum_cardinality" or "maximum_cardinality")
+            return RetainBound(property, previous, next, local.Definition.Path);
+        if (property is "required" or "multivalued" or "identifier" or "inlined" or "inlined_as_list")
+            return previous.GetValue<bool>();
+        if (property is "range" or "pattern")
+        {
+            Error(local.Definition.Path, "LINKML_INTERSECTION", $"Cannot establish intersection of distinct {property} constraints.");
+            return false;
+        }
+        if (previous is not JsonArray prior || next is not JsonArray later) return false;
+        MergeMappings(property, prior, later, origins, local);
+        return true;
+    }
+
+    private bool RetainBound(string property, JsonNode previous, JsonNode next, string path)
+    {
+        if (decimal.TryParse(previous.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var first)
+            && decimal.TryParse(next.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var second))
+            return property.StartsWith("minimum", StringComparison.Ordinal) ? first >= second : first <= second;
+        Error(path, "LINKML_BOUND", $"Cannot intersect inherited {property} constraints.");
+        return false;
+    }
+
+    private void MergeMappings(string property, JsonArray prior, JsonArray later, Dictionary<string, SchemaDefinition> origins, EffectiveSlot local)
+    {
+        foreach (var item in later)
+            if (!prior.Any(p => JsonNode.DeepEquals(p, item))) prior.Add(item?.DeepClone());
+        if (origins.TryGetValue(property, out var previousSource) && previousSource != local.SourceOf(property)
+            && property.EndsWith("_mappings", StringComparison.Ordinal))
+            Error(local.Definition.Path, "LINKML_MAPPING_CONTEXT", "Mappings inherited from multiple namespace contexts require explicit reconciliation.");
     }
     private void Error(string path, string code, string message) => diagnostics.Add(new(code, MappingSeverity.Error, path, message));
 }

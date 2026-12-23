@@ -27,6 +27,7 @@ export const schemaRoutes: Record<string, SchemaRoute> = {
   'packata.schema.avroIdl': { operation: 'export', outputFormat: 'avro-idl' },
   'packata.schema.avro': { operation: 'export', outputFormat: 'avro' },
   'packata.schema.icebergJson': { operation: 'export', outputFormat: 'iceberg-json' },
+  'packata.schema.linkml': { operation: 'export', outputFormat: 'linkml' },
   'packata.schema.paimonJson': { operation: 'export', outputFormat: 'paimon-json' },
   'packata.schema.sparkJson': { operation: 'export', outputFormat: 'spark-json' },
   'packata.schema.jsonSchema': { operation: 'export', outputFormat: 'json-schema' },
