@@ -36,23 +36,24 @@ internal sealed class LinkMLSchemaExport(List<GenerationDiagnostic> diagnostics,
         AddClass(name, asset.Description, schema.Fields, asset.Id);
         ApplyKeys(asset, schema, name);
         if (classes[name] is JsonObject rootClass) ApplySemantics(rootClass, asset.Semantics, "class_uri", asset.Id);
-        if (!diagnostics.Any(d => d.Severity == "Error"))
-        {
-            var model = new SchemaDefinition(JsonSerializer.SerializeToElement(root));
-            var validation = LinkMLValidator.Validate(model);
-            diagnostics.AddRange(validation.Diagnostics.Select(d => new GenerationDiagnostic(d.Code,
-                d.Severity.ToString(), d.SourcePath, d.Message, "linkml")));
-            if (validation.IsValid)
-            {
-                using var output = new MemoryStream();
-                LinkMLSerializer.Serialize(model, output, json ? LinkMLSerializationFormat.Json : LinkMLSerializationFormat.Yaml);
-                token.ThrowIfCancellationRequested();
-                return new(Encoding.UTF8.GetString(output.ToArray()), json ? "schema.linkml.json" : "schema.linkml.yaml",
-                    json ? "json" : "yaml", asset.Id, null, null, diagnostics)
-                { MediaType = json ? "application/json" : "application/yaml" };
-            }
-        }
-        return new(null, null, null, asset.Id, null, null, diagnostics);
+        return Serialize(asset.Id, root, json);
+    }
+
+    private GenerationResult Serialize(string assetId, JsonObject root, bool json)
+    {
+        if (diagnostics.Any(d => d.Severity == "Error")) return new(null, null, null, assetId, null, null, diagnostics);
+        var model = new SchemaDefinition(JsonSerializer.SerializeToElement(root));
+        var validation = LinkMLValidator.Validate(model);
+        diagnostics.AddRange(validation.Diagnostics.Select(d => new GenerationDiagnostic(d.Code,
+            d.Severity.ToString(), d.SourcePath, d.Message, "linkml")));
+        if (!validation.IsValid) return new(null, null, null, assetId, null, null, diagnostics);
+
+        using var output = new MemoryStream();
+        LinkMLSerializer.Serialize(model, output, json ? LinkMLSerializationFormat.Json : LinkMLSerializationFormat.Yaml);
+        token.ThrowIfCancellationRequested();
+        return new(Encoding.UTF8.GetString(output.ToArray()), json ? "schema.linkml.json" : "schema.linkml.yaml",
+            json ? "json" : "yaml", assetId, null, null, diagnostics)
+        { MediaType = json ? "application/json" : "application/yaml" };
     }
 
     private void ApplyKeys(DataAsset asset, DataSchema schema, string name)
