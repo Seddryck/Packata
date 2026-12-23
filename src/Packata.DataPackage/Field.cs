@@ -8,6 +8,9 @@ namespace Packata.DataPackage;
 
 public class Field
 {
+    [Newtonsoft.Json.JsonProperty("packata:semanticReferences")]
+    [YamlDotNet.Serialization.YamlMember(Alias = "packata:semanticReferences", ApplyNamingConventions = false)]
+    public string? SemanticReferences { get; set; }
     [Newtonsoft.Json.JsonProperty("packata:unit")]
     [YamlDotNet.Serialization.YamlMember(Alias = "packata:unit", ApplyNamingConventions = false)]
     public object? Unit { get; set; }

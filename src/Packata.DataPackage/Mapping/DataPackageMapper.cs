@@ -10,6 +10,7 @@ namespace Packata.DataPackage.Mapping;
 public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
 {
     private const string SourceNamespace = "datapackage";
+    private readonly bool enableSemanticReferences;
     private readonly BindingSelector? defaultValue;
     private readonly BindingSelector? defaultExpression;
     private readonly BindingSelector? physicalTypeContext;
@@ -31,6 +32,7 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
         unitReference = Resolve("unitReference", options.UnitReference);
         quantityKind = Resolve("quantityKind", options.QuantityKind);
         measurementVocabulary = options.MeasurementVocabulary;
+        enableSemanticReferences = options.EnableSemanticReferences;
         BindingSelector.CheckCollisions([defaultValue, defaultExpression, physicalTypeContext, unit, unitReference, quantityKind]);
     }
 
@@ -72,7 +74,8 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
                 resource.Description, MapAssetKind(resource),
                 MapSchema(resource.Schema, assetId, document, categoryTables, sourcePath, diagnostics,
                     endpoint is null ? null : SpatialDeclarations.SourceContext([endpoint])), bindings,
-                Extensions: ExtensionMetadata.For(SourceNamespace, ResourceExtensions(resource)), CategoryTable: categoryTables[resource]));
+                Extensions: ExtensionMetadata.For(SourceNamespace, ResourceExtensions(resource)), CategoryTable: categoryTables[resource])
+            { Semantics = enableSemanticReferences ? SemanticMetadata.Read(resource.SemanticReferences, sourcePath, diagnostics) : null });
         }
 
         var id = document.Id ?? document.Name;
@@ -202,6 +205,7 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
             ValueDomain: domain, Language: field.Language)
         {
             Spatial = SpatialDeclarations.DataPackage(field.Type, field.Format),
+            Semantics = enableSemanticReferences ? SemanticMetadata.Read(field.SemanticReferences, sourcePath, diagnostics) : null,
             Measurement = MapMeasurement(field, $"{sourcePath}.schema.fields[{index}]", diagnostics),
             PhysicalTypeContext = MapPhysicalTypeContext(field, sourceContext, $"{sourcePath}.schema.fields[{index}]", diagnostics)
         };

@@ -7,6 +7,7 @@ public sealed record DataPackageMappingOptions
 
     public static DataPackageMappingOptions NoCustomPropertyBindings { get; } = new()
     {
+        EnableSemanticReferences = false,
         DefaultValue = DataPackageBindingOverride.Disabled,
         DefaultExpression = DataPackageBindingOverride.Disabled,
         PhysicalTypeContext = DataPackageBindingOverride.Disabled,
@@ -14,6 +15,8 @@ public sealed record DataPackageMappingOptions
         UnitReference = DataPackageBindingOverride.Disabled,
         QuantityKind = DataPackageBindingOverride.Disabled,
     };
+
+    public bool EnableSemanticReferences { get; init; } = true;
 
     public DataPackageBindingOverride DefaultValue { get; init; } = DataPackageBindingOverride.BuiltIn;
 

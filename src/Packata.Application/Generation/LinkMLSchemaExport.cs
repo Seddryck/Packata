@@ -45,6 +45,7 @@ internal sealed class LinkMLSchemaExport(List<GenerationDiagnostic> diagnostics,
             }
             if (keys.Count > 0) keyedClass["unique_keys"] = keys;
         }
+        if (classes[name] is JsonObject rootClass) ApplySemantics(rootClass, asset.Semantics, "class_uri", asset.Id);
         if (!diagnostics.Any(d => d.Severity == "Error"))
         {
             var model = new SchemaDefinition(JsonSerializer.SerializeToElement(root));
@@ -156,10 +157,28 @@ internal sealed class LinkMLSchemaExport(List<GenerationDiagnostic> diagnostics,
         if (measurement?.UnitReference is { } unitReference) unit["exact_mappings"] = new JsonArray(unitReference);
         if (measurement?.QuantityKind is { } quantityKind) unit["has_quantity_kind"] = quantityKind;
         if (unit.Count > 0) result["unit"] = unit;
+        ApplySemantics(result, field.Semantics, "slot_uri", path);
         result["range"] = range;
         return result;
     }
 
+    private void ApplySemantics(JsonObject node, SemanticMetadata? semantics, string property, string path)
+    {
+        if (semantics is null) return;
+        string? Uri(SemanticReference reference)
+        {
+            if (reference.Evidence == SemanticEvidence.Explicit && reference.ExpandedUri is { } expanded) return expanded;
+            Warn(path, $"Unresolved or inferred semantic reference '{reference.LexicalUri}' was omitted.");
+            return null;
+        }
+        if (semantics.Concept is { } concept && Uri(concept) is { } uri) node[property] = uri;
+        foreach (var group in semantics.Mappings.GroupBy(m => m.Relation))
+        {
+            if (group.Key == SemanticMappingRelation.Custom) { Warn(path, "Custom semantic mapping predicates are unsupported."); continue; }
+            var values = group.Select(m => Uri(m.Target)).Where(u => u is not null).Select(u => (JsonNode?)JsonValue.Create(u)).ToArray();
+            if (values.Length > 0) node[group.Key.ToString().ToLowerInvariant() + "_mappings"] = new JsonArray(values);
+        }
+    }
     private void AddConstraint(JsonObject result, DataConstraint constraint, string path)
     {
         var name = constraint.Kind switch

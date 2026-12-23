@@ -7,6 +7,7 @@ public sealed record OdcsMappingOptions
 
     public static OdcsMappingOptions NoCustomPropertyBindings { get; } = new()
     {
+        EnableSemanticReferences = false,
         Schema = new()
         {
             AllowAdditionalProperties = OdcsBindingOverride.Disabled,
@@ -35,6 +36,8 @@ public sealed record OdcsMappingOptions
             CommentRows = OdcsBindingOverride.Disabled,
         },
     };
+
+    public bool EnableSemanticReferences { get; init; } = true;
 
     public OdcsSchemaBindings Schema { get; init; } = new();
 

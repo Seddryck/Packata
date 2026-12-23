@@ -156,9 +156,22 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
             },
             endpoints.Select(x => new EndpointBinding(x.Id, schema.PhysicalName) { PartitionLayout = partitionLayout }).ToArray(),
             QualityRules: QualityMapper.Map(schema.Quality, new QualityTarget(schema.Name), $"schema/{schema.Name}/quality", diagnostics, new DataSchema(fields)),
-            Extensions: MapCustomProperties(schema.CustomProperties, schema.TagEntries));
+            Extensions: MapCustomProperties(schema.CustomProperties, schema.TagEntries))
+        { Semantics = ReadSemantics(schema.CustomProperties, $"schema/{schema.Name}", diagnostics) };
     }
 
+    private SemanticMetadata? ReadSemantics(IEnumerable<CustomProperty> properties, string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (!options.EnableSemanticReferences) return null;
+        var matches = properties.Where(p => p.Vendor == "packata" && p.Property == SemanticMetadata.ExtensionProperty).ToArray();
+        if (matches.Length == 0) return null;
+        if (matches.Length != 1 || matches[0].Value is not string value)
+        {
+            diagnostics.Add(new("SEMANTIC_REFERENCE", MappingSeverity.Error, path, "Expected one Packata semantic reference string."));
+            return null;
+        }
+        return SemanticMetadata.Read(value, path, diagnostics);
+    }
     private static DataRelationship? MapRelationship(Relationship relationship, string sourceAsset,
         string? sourceField, ICollection<MappingDiagnostic> diagnostics)
     {
@@ -267,6 +280,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
             Unit = MapUnit(property, path, diagnostics),
             Measurement = MapMeasurement(property, path, diagnostics),
             StableId = property.Id,
+            Semantics = ReadSemantics(property.CustomProperties, path, diagnostics),
             PartitionKey = property is { Partitioned: null, PartitionKeyPosition: null } ? null
                 : new(property.Partitioned, property.PartitionKeyPosition, path),
             PhysicalTypeContext = MapPhysicalTypeContext(property, sourceContext, path, diagnostics)

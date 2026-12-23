@@ -39,11 +39,13 @@ internal static class InferredDescriptorWriter
         };
         if (asset.Description is not null) dataset["description"] = asset.Description;
         if (asset.Name != asset.Id) dataset["businessName"] = asset.Name;
-        dataset["customProperties"] = new[]
+        dataset["customProperties"] = new List<object>
         {
             new { property = "allowAdditionalProperties", vendor = "packata", value = schema.AllowAdditionalProperties },
             new { property = "enforcePropertyOrder", vendor = "packata", value = false }
         };
+
+        if (asset.Semantics is { } semantics) ((List<object>)dataset["customProperties"]!).Add(new { vendor = "packata", property = SemanticMetadata.ExtensionProperty, value = semantics.Encode() });
 
         var document = new Dictionary<string, object?>
         {
@@ -115,7 +117,12 @@ internal static class InferredDescriptorWriter
         if (field.Measurement is { } measurement)
         {
             result["customProperties"] = Packata.OpenDataContract.Mapping.CanonicalMappingExtensions.ToOdcsMeasurementProperties(measurement)
-                .Select(property => new { vendor = property.Vendor, property = property.Property, value = property.Value }).ToArray();
+                .Select(property => (object)new { vendor = property.Vendor, property = property.Property, value = property.Value }).ToList();
+        }
+        if (field.Semantics is { } semantics)
+        {
+            if (!result.TryGetValue("customProperties", out var custom)) result["customProperties"] = custom = new List<object>();
+            ((List<object>)custom!).Add(new { vendor = "packata", property = SemanticMetadata.ExtensionProperty, value = semantics.Encode() });
         }
         if (field.Nullable) Warn(warnings, path, "ODCS v3.2 omits value nullability and retains the non-null type.");
         AddOdcsConstraints(result, field, type, path, warnings, direct);
@@ -245,6 +252,7 @@ internal static class InferredDescriptorWriter
             ["data"] = Array.Empty<object>(),
             ["schema"] = tableSchema
         };
+        if (asset.Semantics is { } semantics) resource["packata:semanticReferences"] = semantics.Encode();
         if (binding is not null) SetDataPackageBinding(resource, binding);
         if (asset.Description is not null) resource["description"] = asset.Description;
         return JsonSerializer.Serialize(new { name = asset.Id, resources = new[] { resource } },
@@ -275,6 +283,7 @@ internal static class InferredDescriptorWriter
         var result = FieldMetadata(field, "type", type);
         if (field.Unit is not null) Warn(warnings, field.Name, "Data Package cannot represent the declared unit as field metadata.");
         AddDataPackageMeasurement(result, field.Measurement);
+        if (field.Semantics is { } semantics) result["packata:semanticReferences"] = semantics.Encode();
         if (CanWriteDataPackageFormat(field.Format, type, direct)) result[FormatKey] = field.Format;
         if (field.Required && !allRequired)
             Warn(warnings, field.Name, "Data Package field matching cannot preserve individual presence requirements in a mixed schema.");
