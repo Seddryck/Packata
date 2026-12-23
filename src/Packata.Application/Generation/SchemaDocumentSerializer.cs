@@ -3,7 +3,7 @@ namespace Packata.Application.Generation;
 public sealed record SchemaDocumentOptions(string? Name = null, string? Namespace = null);
 public static class SchemaDocumentSerializer
 {
-    private static readonly HashSet<string> Formats = new(["avro", "avro-idl", "spark-json", "iceberg-json", "paimon-json"], StringComparer.Ordinal);
+    private static readonly HashSet<string> Formats = new(["avro", "avro-idl", "spark-json", "iceberg-json", "paimon-json", "linkml"], StringComparer.Ordinal);
 
     public static GenerationResult Serialize(DataAsset asset, string outputFormat, CancellationToken cancellationToken = default, SchemaDocumentOptions? options = null, string? profile = null)
     {
@@ -12,13 +12,14 @@ public static class SchemaDocumentSerializer
         if (ValidateOptions(outputFormat, options, profile) is { } error)
             return new(null, null, null, asset.Id, null, null, [new("GEN_OPTIONS", "Error", "$", error)]);
         if (asset.Schema is not { Fields.Count: > 0 }) return new(null, null, null, asset.Id, null, null, [new("GEN_ASSET", "Error", "$.assets", "The asset has no usable schema.")]);
-        return new StructuredSchemaExport(outputFormat, [], cancellationToken, options, profile).Export(asset);
+        return outputFormat == "linkml" ? new LinkMLSchemaExport([], cancellationToken).Export(asset, options, profile == "json")
+            : new StructuredSchemaExport(outputFormat, [], cancellationToken, options, profile).Export(asset);
     }
 
     private static string? ValidateOptions(string outputFormat, SchemaDocumentOptions? options, string? profile)
     {
-        if (options is not null && outputFormat is not ("avro" or "avro-idl")) return "Schema naming options apply only to Avro export.";
-        if (profile is not null && !SchemaCompatibilityProfiles.Supports(profile, outputFormat)) return "Unknown or incompatible export profile.";
+        if (options is not null && outputFormat is not ("avro" or "avro-idl" or "linkml")) return "Schema naming options apply only to Avro export.";
+        if (profile is not null && !(outputFormat == "linkml" ? profile == "json" : SchemaCompatibilityProfiles.Supports(profile, outputFormat))) return "Unknown or incompatible export profile.";
         return null;
     }
 }

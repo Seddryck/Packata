@@ -12,3 +12,5 @@ Explicit LinkMLValidator.Validate uses the official pinned generated JSON Schema
 LinkMLSchemaView resolves local documents and the bundled linkml:types import. Earlier imports take precedence over later ones, and local declarations override imported declarations with a warning. A caller may inject an import resolver. Effective slots support class inheritance, class mixins, attributes, global slots and direct slot_usage; slot-level inheritance is reported as unsupported.
 
 Infer one class using packata schema infer model.yaml --input-format linkml --class Reading --asset readings --output-format odcs -o readings.odcs.yaml. The application projection supports scalar ranges, closed enumerations, inline objects and explicit inline lists. Unsupported slot properties produce errors by default.
+
+Export one canonical asset with packata schema export contract.yaml --asset readings --output-format linkml -o schema.linkml.yaml. YAML is the default; --profile json selects JSON. --schema-name supplies the class and schema name and --schema-namespace supplies an explicit absolute schema URI. The generated default identity is a local URN.

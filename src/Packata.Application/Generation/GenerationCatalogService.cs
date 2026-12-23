@@ -26,6 +26,8 @@ public static class GenerationCatalogService
             "export", "schema-document", "binary", ".schema.ipc", ["asset", "output"], []),
         new("json-schema", "JSON Schema", "", "", "json", false, "Draft 2020-12; preserves canonical JSON Schema semantics.",
             "export", "schema-document", "JSON", ".schema.json", ["asset"], []),
+        new("linkml", "LinkML", "", "", "yaml", false, "LinkML schema; supported canonical constraints and inline classes.",
+            "export", "schema-document", "YAML", ".linkml.yaml", ["asset", "output", "schema-name", "schema-namespace", "profile"], ["json"]),
         new("record", "C# record", "csharp-record", "scriban", "csharp", true,
             "C# 11 required properties and nullable annotations describe initialization; they do not validate dataset values."),
         new("class", "C# class", "csharp-class", "scriban", "csharp", true,
