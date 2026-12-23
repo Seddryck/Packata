@@ -47,7 +47,7 @@ exports.run = async function () {
   const generationOptions = await vscode.commands.executeCommand('packata.schema.options', { uri: uri.toString(), schemaVersion: 1 });
   assert.deepEqual(generationOptions.catalog.targets.filter(t => t.operation === 'generate' && t.language === 'csharp').map(t => t.id).sort(), ['arrow', 'class', 'datatable', 'dotnet-dataframe', 'idataview', 'polars', 'record'], 'Bundled C# targets come from Application');
   assert.deepEqual(generationOptions.catalog.targets.filter(t => t.operation === 'generate' && t.language === 'python').map(t => t.id).sort(), ['arrow', 'class', 'dataclass', 'pydantic', 'pyspark'], 'Bundled Python targets come from Application');
-  assert.deepEqual(generationOptions.catalog.targets.filter(t => t.operation === 'export').map(t => t.id).sort(), ['arrow-ipc', 'avro', 'avro-idl', 'iceberg-json', 'json-schema', 'paimon-json', 'spark-json'], 'Document formats share the Application catalog');
+  assert.deepEqual(generationOptions.catalog.targets.filter(t => t.operation === 'export').map(t => t.id).sort(), ['arrow-ipc', 'avro', 'avro-idl', 'iceberg-json', 'json-schema', 'linkml', 'paimon-json', 'spark-json'], 'Document formats share the Application catalog');
   const exported = await vscode.commands.executeCommand('packata.schema.export', { uri: uri.toString(), version: document.version,
     selectionKey: generationOptions.selectionKey, sourcePath: '/resources/0', options: { assetId: 'orders', outputFormat: 'avro-idl' }, schemaVersion: 1 });
   assert.equal(exported.result.isSuccessful, true, JSON.stringify(exported.result.diagnostics));
@@ -60,6 +60,7 @@ exports.run = async function () {
   assert.ok(generated.result.content.includes('record Orders'), 'Bundled Didot record template works in the packaged server');
   await assertModelGeneration(uri, document.version, generationOptions.selectionKey);
   await assertLakehouseExports(uri, document.version, generationOptions.selectionKey);
+  await assertLinkMLExport(uri, document.version, generationOptions.selectionKey);
   const templateUri = vscode.Uri.file(path.join(process.env.PACKATA_SMOKE_WORKSPACE, 'second', 'bar.template.cs'));
   const template = await vscode.workspace.openTextDocument(templateUri);
   const templateEdit = new vscode.WorkspaceEdit();
@@ -101,4 +102,19 @@ async function assertLakehouseExports(uri, version, selectionKey) {
     const schema = JSON.parse(exported.result.content);
     assert.equal(schema.fields[0].name, 'id', outputFormat + ' exports the unsaved selected asset');
   }
+}
+
+async function assertLinkMLExport(uri, version, selectionKey) {
+  const request = { uri: uri.toString(), version, selectionKey, sourcePath: '/resources/0', schemaVersion: 1 };
+  const yaml = await vscode.commands.executeCommand('packata.schema.export', {
+    ...request, options: { assetId: 'orders', outputFormat: 'linkml' }
+  });
+  assert.equal(yaml.result.isSuccessful, true, JSON.stringify(yaml.result.diagnostics));
+  assert.equal(yaml.result.suggestedFilename, 'schema.linkml.yaml');
+  const json = await vscode.commands.executeCommand('packata.schema.export', {
+    ...request, options: { assetId: 'orders', outputFormat: 'linkml', compatibilityProfile: 'json' }
+  });
+  assert.equal(json.result.isSuccessful, true, JSON.stringify(json.result.diagnostics));
+  assert.equal(json.result.suggestedFilename, 'schema.linkml.json');
+  assert.equal(JSON.parse(json.result.content).classes.orders.attributes.id.range, 'integer');
 }
