@@ -1,5 +1,6 @@
 #nullable enable
 using Expressif;
+using Expressif.Hosting;
 using Expressif.Syntax;
 using Packata.Core.Contracts;
 using Packata.Core.Execution;
@@ -9,7 +10,7 @@ namespace Packata.Rules.Expressif;
 /// <summary>A prepared, capability-limited Expressif program. Runtime bindings and frames are isolated per run.</summary>
 public sealed class PreparedQualityProgram
 {
-    public const string BackendVersion = "expressif/2.93.1;packata/1";
+    public const string BackendVersion = "expressif/3.0.0;packata/1";
     private static readonly HashSet<string> AllowedCalls = new(StringComparer.OrdinalIgnoreCase)
     {
         "neutral", "null", "is-null", "not-null", "is-not-null", "true", "false", "positive", "negative", "zero", "one",
@@ -34,8 +35,27 @@ public sealed class PreparedQualityProgram
             throw new NotSupportedException("The program contains an operation outside the quality adapter's supported capabilities.");
         _variables = nodes.OfType<VariableSyntax>().Select(v => v.Name).Distinct(StringComparer.Ordinal).ToArray();
         _fields = nodes.OfType<RecordAccessSyntax>().ToArray();
-        if (kind == QualityProgramKind.Predicate) _predicate = Predication.Create(program);
-        else _expression = Expression.Create(program);
+        var environment = ExpressifEnvironment.Default;
+        if (kind == QualityProgramKind.Predicate)
+        {
+            // V3 otherwise defers the Boolean result check until the first input is evaluated.
+            var terminalCall = syntax switch
+            {
+                OpenExpressionSyntax { Pipeline: [.., FunctionCallSyntax call] } => call,
+                ClosedExpressionSyntax { Pipeline: [.., FunctionCallSyntax call] } => call,
+                _ => null
+            };
+            if (terminalCall is { } last
+                && environment.Catalog.Find(last.Name, last.Arguments.Count)?.Output is "numeric" or "integer" or "text" or "array")
+            {
+                throw new ArgumentException("A predicate must return a Boolean value.", nameof(program));
+            }
+            _predicate = environment.CreatePredication(program);
+        }
+        else
+        {
+            _expression = environment.CreateExpressionFactory().Create(syntax);
+        }
     }
 
     private static IEnumerable<SyntaxNode> Walk(SyntaxNode node)
@@ -47,11 +67,12 @@ public sealed class PreparedQualityProgram
 
     public Func<object?, object?> Bind(IReadOnlyDictionary<string, QualityValue> bindings, DateTimeOffset observationTime)
     {
-        var values = bindings.ToDictionary(p => p.Key, p => p.Value.ToObject(), StringComparer.Ordinal);
-        if (values.ContainsKey("observationTime")) throw new ArgumentException("observationTime is reserved.");
-        values["observationTime"] = observationTime;
-        if (_variables.Any(name => !values.ContainsKey(name))) throw new IncompleteRuleInputException("MISSING_ARGUMENT");
-        var runtime = new EvaluationContext(values);
+        var names = bindings.Keys.ToHashSet(StringComparer.Ordinal);
+        if (!names.Add("observationTime")) throw new ArgumentException("observationTime is reserved.");
+        if (_variables.Any(name => !names.Contains(name))) throw new IncompleteRuleInputException("MISSING_ARGUMENT");
+        var builder = EvaluationContext.CreateBuilder().AddValue("observationTime", observationTime);
+        foreach (var (name, value) in bindings) builder.AddValue(name, value.ToObject());
+        var runtime = builder.Build();
         if (_predicate is { } predicate)
         {
             var bound = predicate.WithContext(runtime);

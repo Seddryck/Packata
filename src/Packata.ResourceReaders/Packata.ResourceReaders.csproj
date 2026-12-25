@@ -32,10 +32,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Expressif" Version="2.93.1" />
     <PackageReference Include="PocketCsvReader" Version="2.111.0" />
     <PackageReference Include="PocketCsvReader.Indexing" Version="2.111.0" />
     <PackageReference Include="PocketCsvReader.Json" Version="2.111.0" />
   </ItemGroup>
 
+  <Import Project="../Expressif.props" />
 </Project>
