@@ -68,11 +68,17 @@ internal abstract class ProductOutputSettings : CommandSettings
         if (Binding < 0 || StagingMaximumBytes <= 0) return ValidationResult.Error("Use a nonnegative binding and a positive staging limit.");
         if (Assets.Any(string.IsNullOrWhiteSpace) || Assets.Distinct().Count() != Assets.Length)
             return ValidationResult.Error("--asset must select unique non-empty asset IDs.");
-        if (Routes.Length > 0 && (Assets.Length > 0 || PublishServer is not null
-            || Routes.Select(route => route.Split('=', 2)).Any(parts => parts.Length != 2 || parts.Any(string.IsNullOrWhiteSpace))))
-            return ValidationResult.Error("Use --route ASSET=SERVER without --asset or --publish-server.");
+        if (Routes.Length > 0) return ValidateRoutes();
         if (PublishServer is not null && (string.IsNullOrWhiteSpace(PublishServer) || Assets.Length > 1))
             return ValidationResult.Error("--publish-server selects one asset. Use --route for multiple assets.");
+        return ValidationResult.Success();
+    }
+
+    private ValidationResult ValidateRoutes()
+    {
+        if (Assets.Length > 0 || PublishServer is not null
+            || Routes.Select(route => route.Split('=', 2)).Any(parts => parts.Length != 2 || parts.Any(string.IsNullOrWhiteSpace)))
+            return ValidationResult.Error("Use --route ASSET=SERVER without --asset or --publish-server.");
         return ValidationResult.Success();
     }
 }
@@ -138,9 +144,20 @@ internal sealed class ProductPreviewSettings : ProductOutputSettings
         var result = base.Validate();
         if (!result.Successful) return result;
         if (Assets.Length > 1 || Routes.Length > 1) return ValidationResult.Error("Preview selects one output asset.");
+        var source = ValidateSource();
+        return source.Successful ? ValidateOutput() : source;
+    }
+
+    private ValidationResult ValidateSource()
+    {
         if (!Remote && ApiTokenEnvironment is not null) return ValidationResult.Error("--api-token-env requires --remote.");
         if (Remote && (Binding is not null || Connectors.Length + ConnectionEnvironment.Length + AccessTokenFileEnvironment.Length > 0))
             return ValidationResult.Error("Remote preview cannot use local source options.");
+        return ValidationResult.Success();
+    }
+
+    private ValidationResult ValidateOutput()
+    {
         if (Limit <= 0) return ValidationResult.Error("--limit must be a positive integer.");
         if (OutputFormat is not ("table" or "json" or "csv")) return ValidationResult.Error("--output-format must be table, json, or csv.");
         var columns = Columns?.Split(',', StringSplitOptions.TrimEntries);

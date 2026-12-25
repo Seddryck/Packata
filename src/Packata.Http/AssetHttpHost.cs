@@ -107,13 +107,17 @@ public sealed class AssetHttpHost : IAsyncDisposable
     private static Dictionary<string, string> SelectRoutes(ServedAsset[] assets, string? dataPath)
     {
         var routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (dataPath is not null && (assets.Length != 1 || assets[0].Route is not null))
-            throw new ArgumentException("Supply either one data path or per-asset routes.", nameof(AssetHttpOptions.DataPath));
-        if (dataPath is null && assets.All(asset => asset.Route is null)) return routes;
+        if (dataPath is not null)
+        {
+            if (assets is not [{ Route: null } single])
+                throw new ArgumentException("Supply either one data path or per-asset routes.", nameof(AssetHttpOptions.DataPath));
+            routes.Add(ValidateDataPath(dataPath), single.Id);
+            return routes;
+        }
+        if (assets.All(asset => asset.Route is null)) return routes;
         foreach (var asset in assets)
         {
-            var path = asset.Route?.DataPath ?? dataPath;
-            if (path is null || !routes.TryAdd(ValidateDataPath(path).TrimEnd('/'), asset.Id))
+            if (asset.Route?.DataPath is not { } path || !routes.TryAdd(ValidateDataPath(path), asset.Id))
                 throw new ArgumentException("Each asset requires a distinct publication path.", nameof(AssetHttpOptions.DataPath));
         }
         return routes;
@@ -130,7 +134,7 @@ public sealed class AssetHttpHost : IAsyncDisposable
             || string.Equals(firstSegment, "assets", StringComparison.OrdinalIgnoreCase)
             || string.Equals(firstSegment, "transfers", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("The publication path must be a literal route outside the service's discovery and transfer routes.", nameof(AssetHttpOptions.DataPath));
-        return literal;
+        return literal.TrimEnd('/');
     }
 
     private static ServedAsset[] SelectAssets(IEnumerable<ServedAsset> assets)

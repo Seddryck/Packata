@@ -15,17 +15,22 @@ internal static class ProductBindings
         {
             if (!property.TryGetProperty("vendor", out var vendor) || vendor.GetString() != "packata"
                 || property.GetProperty("property").GetString() != name) continue;
-            var value = property.GetProperty("value");
-            if (bindings.Count > 0 || value.ValueKind != JsonValueKind.Object) throw Invalid(name);
-            foreach (var pair in value.EnumerateObject())
-            {
-                if (string.IsNullOrWhiteSpace(pair.Name) || pair.Value.ValueKind != JsonValueKind.String
-                    || string.IsNullOrWhiteSpace(pair.Value.GetString()) || !bindings.TryAdd(pair.Name, pair.Value.GetString()!))
-                    throw Invalid(name);
-            }
-            if (bindings.Count == 0) throw Invalid(name);
+            if (bindings.Count > 0) throw Invalid(name);
+            ReadEntries(property.GetProperty("value"), name, bindings);
         }
         return bindings;
+    }
+
+    private static void ReadEntries(JsonElement value, string name, Dictionary<string, string> bindings)
+    {
+        if (value.ValueKind != JsonValueKind.Object) throw Invalid(name);
+        foreach (var pair in value.EnumerateObject())
+        {
+            var target = pair.Value.ValueKind == JsonValueKind.String ? pair.Value.GetString() : null;
+            if (string.IsNullOrWhiteSpace(pair.Name) || string.IsNullOrWhiteSpace(target) || !bindings.TryAdd(pair.Name, target))
+                throw Invalid(name);
+        }
+        if (bindings.Count == 0) throw Invalid(name);
     }
 
     private static DataPreviewSelectionException Invalid(string name) =>

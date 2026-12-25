@@ -95,6 +95,28 @@ def encode(fmt, rows):
     return output.getvalue()
 
 
+def first_block_size(fmt, payload):
+    if fmt == "ndjson":
+        return payload.index(b"\n") + 1
+    if fmt == "arrow":
+        return len(encode("arrow", [ROW])) - 8  # Exclude the end marker.
+    # Avro writes one record per block, including its trailing sync marker.
+    return len(encode("avro", [ROW]))
+
+
+def write_payload(stream, fmt, payload, mode, gate):
+    if gate:
+        cut = first_block_size(fmt, payload)
+        stream.write(payload[:cut])
+        stream.flush()
+        gate.wait(5)
+        stream.write(payload[cut:])
+    elif mode == "truncate":
+        stream.write(payload[:-3])
+    else:
+        stream.write(payload)
+
+
 @contextmanager
 def service(fmt="ndjson", rows=None, mode="complete", gate=None, data_url=None):
     payload = encode(fmt, [ROW, ROW] if rows is None else rows)
@@ -142,24 +164,7 @@ def service(fmt="ndjson", rows=None, mode="complete", gate=None, data_url=None):
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 try:
-                    if gate:
-                        if fmt == "ndjson":
-                            cut = payload.index(b"\n") + 1
-                        elif fmt == "arrow":
-                            cut = len(encode("arrow", [ROW])) - 8
-                        else:
-                            # With one record per block the second block is the suffix before the final sync.
-                            cut = len(payload) - (
-                                len(payload) - len(encode("avro", [ROW]))
-                            )
-                        self.wfile.write(payload[:cut])
-                        self.wfile.flush()
-                        gate.wait(5)
-                        self.wfile.write(payload[cut:])
-                    elif mode == "truncate":
-                        self.wfile.write(payload[:-3])
-                    else:
-                        self.wfile.write(payload)
+                    write_payload(self.wfile, fmt, payload, mode, gate)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
                 return

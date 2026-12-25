@@ -22,8 +22,6 @@ internal static class ProductOutputCommands
 {
     internal static async Task<int> RunAsync(ProductOutputSettings settings, CancellationToken cancellationToken)
     {
-        var remote = settings is ProductPreviewSettings { Remote: true };
-        var mode = settings is ProductServeSettings ? "Output publication" : remote ? "Remote preview" : "Local preview";
         ProductOutputAsset? previewAsset = null;
         IReadOnlyDictionary<string, string> locations;
         try { locations = ProductResolveCommand.ParseLocations(settings.Contracts); }
@@ -35,18 +33,10 @@ internal static class ProductOutputCommands
 
         try
         {
-            var result = await ProductOutputService.PlanAsync(settings.Source, settings.PortId, locations, settings.Selections(),
-                remote, new CliConfiguration().MappingOptions(), cancellationToken).ConfigureAwait(false);
-            foreach (var diagnostic in result.Diagnostics)
-                CommandOutput.Diagnostic(diagnostic with { Message = $"{mode}: {diagnostic.Message}" });
-            if (!result.IsSuccessful) return ExitCodes.InvalidDocument;
+            var remote = settings is ProductPreviewSettings { Remote: true };
+            var plan = await PlanAsync(settings, locations, remote, cancellationToken).ConfigureAwait(false);
+            if (plan is null) return ExitCodes.InvalidDocument;
 
-            var plan = result.RequireValue();
-            if (settings is ProductPreviewSettings && plan.Assets.Count > 1)
-            {
-                throw new DataPreviewSelectionException(DataPreviewSelectionFailure.Binding,
-                    "This output port exposes multiple assets. Select one with --asset for preview.");
-            }
             using var database = remote ? null : OpenDatabase(plan, settings);
             var baseUri = plan.Assets is [var asset] ? asset.SourceBaseUri : plan.BaseUri;
             var readers = PreviewService.CreateFactory(baseUri, database?.RuntimeConnectionsService,
@@ -64,19 +54,49 @@ internal static class ProductOutputCommands
         }
         catch (Exception error)
         {
-            var diagnostic = error switch
-            {
-                DataPreviewSelectionException selection => PreviewService.SelectionFailure(selection).Diagnostic,
-                ArgumentException { ParamName: nameof(AssetHttpOptions.DataPath) or nameof(ServedAsset.Route) } route
-                    => ServePublication.Invalid(route.Message).Diagnostic,
-                ContractOperationException failure => failure.Diagnostic,
-                _ when settings is ProductServeSettings => ServePublication.Invalid("Check the output route, listener, source binding and reader availability.").Diagnostic,
-                _ => PreviewCommand.PreviewFailure(error, previewAsset?.Request.Endpoint, previewAsset?.Asset.Id ?? settings.PortId)
-            };
-            CommandOutput.Diagnostic(diagnostic with { Message = $"{mode}: {diagnostic.Message}" });
+            WriteDiagnostic(settings, Failure(error, settings, previewAsset));
             return settings is ProductServeSettings ? ExitCodes.Invocation : CommandOutput.FailureExitCode(error);
         }
     }
+
+    private static async Task<ProductOutputPlan?> PlanAsync(ProductOutputSettings settings,
+        IReadOnlyDictionary<string, string> locations, bool remote, CancellationToken cancellationToken)
+    {
+        var result = await ProductOutputService.PlanAsync(settings.Source, settings.PortId, locations, settings.Selections(),
+            remote, new CliConfiguration().MappingOptions(), cancellationToken).ConfigureAwait(false);
+        foreach (var diagnostic in result.Diagnostics) WriteDiagnostic(settings, diagnostic);
+        if (!result.IsSuccessful) return null;
+
+        var plan = result.RequireValue();
+        if (settings is ProductPreviewSettings && plan.Assets.Count > 1)
+        {
+            throw new DataPreviewSelectionException(DataPreviewSelectionFailure.Binding,
+                "This output port exposes multiple assets. Select one with --asset for preview.");
+        }
+        return plan;
+    }
+
+    private static void WriteDiagnostic(ProductOutputSettings settings, MappingDiagnostic diagnostic)
+    {
+        var mode = settings switch
+        {
+            ProductServeSettings => "Output publication",
+            ProductPreviewSettings { Remote: true } => "Remote preview",
+            _ => "Local preview"
+        };
+        CommandOutput.Diagnostic(diagnostic with { Message = $"{mode}: {diagnostic.Message}" });
+    }
+
+    private static MappingDiagnostic Failure(Exception error, ProductOutputSettings settings, ProductOutputAsset? asset)
+        => error switch
+        {
+            DataPreviewSelectionException selection => PreviewService.SelectionFailure(selection).Diagnostic,
+            ArgumentException { ParamName: nameof(AssetHttpOptions.DataPath) or nameof(ServedAsset.Route) } route
+                => ServePublication.Invalid(route.Message).Diagnostic,
+            ContractOperationException failure => failure.Diagnostic,
+            _ when settings is ProductServeSettings => ServePublication.Invalid("Check the output route, listener, source binding and reader availability.").Diagnostic,
+            _ => PreviewCommand.PreviewFailure(error, asset?.Request.Endpoint, asset?.Asset.Id ?? settings.PortId)
+        };
 
     private static CliDatabase? OpenDatabase(ProductOutputPlan plan, ProductOutputSettings settings)
     {

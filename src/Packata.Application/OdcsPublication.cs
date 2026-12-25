@@ -11,16 +11,25 @@ public sealed record OdcsPublication(string Server, Uri Url, string Format)
         if (contract.Servers.Where(server => server.Server == serverName).ToArray() is not [ApiServer server])
             throw Invalid("Select a unique ODCS server of type 'api' with --publish-server.");
 
-        if (!Uri.TryCreate(server.Location, UriKind.Absolute, out var url)
+        return new(serverName, ReadUrl(server.Location, remote), ReadFormat(server));
+    }
+
+    private static Uri ReadUrl(string location, bool remote)
+    {
+        if (!Uri.TryCreate(location, UriKind.Absolute, out var url)
             || !(url.Scheme == Uri.UriSchemeHttp || (remote && url.Scheme == Uri.UriSchemeHttps))
             || url is not { Host.Length: > 0, Port: > 0, UserInfo.Length: 0, Query.Length: 0, Fragment.Length: 0 })
             throw Invalid("The publication server location must be an absolute HTTP URL without credentials, a query, or a fragment.");
+        return url;
+    }
 
+    private static string ReadFormat(ApiServer server)
+    {
         var properties = server.CustomProperties.Where(property => property.Vendor == "packata" && property.Property == "format").ToArray();
         if (properties is not [{ Value: string format }] || format is not ("ndjson" or "avro" or "arrow"))
             throw Invalid("The publication server requires one Packata format property with value ndjson, avro, or arrow.");
 
-        return new(serverName, url, format);
+        return format;
     }
 
     private static DataPreviewSelectionException Invalid(string message) => new(DataPreviewSelectionFailure.Endpoint, message);

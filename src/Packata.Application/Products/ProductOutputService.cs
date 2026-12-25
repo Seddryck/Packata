@@ -88,12 +88,7 @@ public static class ProductOutputService
         foreach (var selection in selections)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var id = selection.AssetId ?? (contract.Assets is [var only] ? only.Id
-                : throw Invalid("Select an output asset with --asset or supply explicit --route mappings."));
-            var asset = ContractInferenceService.SelectAsset(contract, id);
-            if (!ids.Add(id) || asset.Schema is not { Fields.Count: > 0 })
-                throw Invalid("Select each output asset once and supply a declared schema with fields.");
-
+            var asset = SelectAsset(contract, selection.AssetId, ids);
             var publication = SelectPublication(native, servers, selection.PublishServer, remote);
             if (publication is not null)
             {
@@ -106,6 +101,16 @@ public static class ProductOutputService
                 .ConfigureAwait(false));
         }
         return assets;
+    }
+
+    private static DataAsset SelectAsset(DataContract contract, string? assetId, HashSet<string> selected)
+    {
+        var id = assetId ?? (contract.Assets is [var only] ? only.Id
+            : throw Invalid("Select an output asset with --asset or supply explicit --route mappings."));
+        var asset = ContractInferenceService.SelectAsset(contract, id);
+        if (!selected.Add(id) || asset.Schema is not { Fields.Count: > 0 })
+            throw Invalid("Select each output asset once and supply a declared schema with fields.");
+        return asset;
     }
 
     private static OdcsPublication? SelectPublication(OdcsContract contract, ApiServer[] servers, string? name, bool remote)
