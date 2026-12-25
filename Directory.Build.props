@@ -9,9 +9,9 @@
 
 	<PropertyGroup>
         <LangVersion>14.0</LangVersion>
-        <DubUrlCoreVersion Condition="'$(DubUrlCoreVersion)' == ''">0.89.0</DubUrlCoreVersion>
-        <DubUrlSchemaVersion Condition="'$(DubUrlSchemaVersion)' == ''">0.116.0</DubUrlSchemaVersion>
-        <DubUrlProviderVersion Condition="'$(DubUrlProviderVersion)' == ''">0.78.0</DubUrlProviderVersion>
+        <DubUrlCoreVersion Condition="'$(DubUrlCoreVersion)' == ''">0.93.1</DubUrlCoreVersion>
+        <DubUrlSchemaVersion Condition="'$(DubUrlSchemaVersion)' == ''">0.116.1</DubUrlSchemaVersion>
+        <DubUrlProviderVersion Condition="'$(DubUrlProviderVersion)' == ''">0.82.0</DubUrlProviderVersion>
         <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
         <!-- Brotli decoder security update (CVE-2026-111497). -->
         <RuntimeFrameworkVersion Condition="'$(TargetFramework)' == 'net8.0'">8.0.33</RuntimeFrameworkVersion>
