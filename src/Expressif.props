@@ -1,0 +1,8 @@
+<Project>
+  <ItemGroup>
+    <PackageReference Include="Expressif" Version="3.0.0" />
+    <None Include="$(MSBuildThisFileDirectory)Expressif.targets" Pack="true"
+          PackagePath="buildTransitive/$(MSBuildProjectName).targets" />
+  </ItemGroup>
+  <Import Project="Expressif.targets" />
+</Project>

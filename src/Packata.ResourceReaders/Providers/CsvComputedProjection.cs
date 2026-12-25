@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using Expressif;
+using Expressif.Hosting;
 using Expressif.Syntax;
 using Packata.Core;
 using Packata.Core.Contracts;
@@ -242,7 +243,7 @@ internal sealed class CsvComputedProjection
             }
 
             var inputs = references.Select(reference => new Input(reference, FindSource(reference, property))).ToArray();
-            return new(property, nativeName, type, new ExpressionFactory().Create(syntax), inputs);
+            return new(property, nativeName, type, ExpressifEnvironment.Default.CreateExpressionFactory().Create(syntax), inputs);
         }
         catch (Exception error) when (error is not (CsvProjectionException or OperationCanceledException))
         {

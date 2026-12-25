@@ -1,0 +1,11 @@
+<Project>
+  <!-- Expressif 3.0 reads type descriptions from both XML files during environment initialization. -->
+  <Target Name="CopyExpressifTypeDocumentation" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <Content Include="%(RuntimeCopyLocalItems.RootDir)%(RuntimeCopyLocalItems.Directory)%(RuntimeCopyLocalItems.Filename).xml"
+               Condition="'%(RuntimeCopyLocalItems.Filename)' == 'Expressif.Core' or '%(RuntimeCopyLocalItems.Filename)' == 'Expressif.Library'"
+               Link="%(RuntimeCopyLocalItems.Filename).xml" CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest" Pack="false" />
+    </ItemGroup>
+  </Target>
+</Project>
