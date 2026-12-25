@@ -3,10 +3,11 @@
     <Description>Shared database connections, provider composition and curated connector acquisition for Packata.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="DubUrl.Schema" Version="0.116.1" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <ProjectReference Include="..\Packata.Core\Packata.Core.csproj" />
     <PackageReference Include="DubUrl" Version="$(DubUrlCoreVersion)" />
-    <PackageReference Include="DubUrl.Application" Version="0.84.1" />
+    <PackageReference Include="DubUrl.Application" Version="0.84.2" />
     <PackageReference Include="DubUrl.Authentication.SqlServer" Version="$(DubUrlProviderVersion)" />
     <PackageReference Include="DubUrl.Schema.Documents" Version="$(DubUrlSchemaVersion)" />
   </ItemGroup>
