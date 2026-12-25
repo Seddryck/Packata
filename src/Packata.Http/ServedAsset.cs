@@ -6,6 +6,9 @@ using Packata.Core.Reading;
 
 namespace Packata.Http;
 
+/// <summary>One literal HTTP data path and its contract-declared representation.</summary>
+public sealed record AssetHttpRoute(string DataPath, string MediaType);
+
 /// <summary>Immutable selection of one asset and binding. No source data is opened by selection.</summary>
 public sealed class ServedAsset
 {
@@ -15,6 +18,7 @@ public sealed class ServedAsset
     public int BindingIndex { get; }
     public DataEndpointReadRequest Request { get; }
     public string Id { get; }
+    public AssetHttpRoute? Route { get; init; }
 
     public ServedAsset(DataContract contract, string assetId, int bindingIndex)
         : this(contract, assetId, bindingIndex, SelectPhysicalRequest) { }

@@ -43,7 +43,7 @@ internal sealed class PreviewCommand : AsyncCommand<PreviewSettings>
                 ?? PreviewService.CreateFactory(baseUri, streams: streams, decodeCategories: settings.DecodeCategories,
                     stagingMaximumBytes: settings.StagingMaximumBytes,
                     decodeCategoriesLanguage: settings.DecodeCategoriesLanguage, decodeCategoriesLabel: settings.DecodeCategoriesLabel);
-            var api = CreateApiPreview(settings);
+            var api = settings.Server is null ? null : CreateApiPreview(settings.ApiTokenEnvironment);
             var sample = await PreviewService.ReadAsync(factory, request,
                 settings.Limit, settings.Columns, cancellationToken, api).ConfigureAwait(false);
             using var output = new OutputDestination(settings.Output);
@@ -64,10 +64,9 @@ internal sealed class PreviewCommand : AsyncCommand<PreviewSettings>
         }
     }
 
-    private static HttpApiPreview? CreateApiPreview(PreviewSettings settings)
+    internal static HttpApiPreview CreateApiPreview(string? tokenEnvironment)
     {
-        if (settings.Server is null) return null;
-        if (settings.ApiTokenEnvironment is not { } variable) return new HttpApiPreview();
+        if (tokenEnvironment is not { } variable) return new HttpApiPreview();
         var token = Environment.GetEnvironmentVariable(variable);
         if (string.IsNullOrWhiteSpace(token))
             throw new HttpApiPreviewException("The selected API bearer token environment variable is empty or missing.");
@@ -75,7 +74,7 @@ internal sealed class PreviewCommand : AsyncCommand<PreviewSettings>
             request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token));
     }
 
-    private static MappingDiagnostic PreviewFailure(Exception exception, DataEndpoint? endpoint, string assetId)
+    internal static MappingDiagnostic PreviewFailure(Exception exception, DataEndpoint? endpoint, string assetId)
     {
         var diagnostic = CommandOutput.Failure(exception);
         if (endpoint is not null && exception is not (OperationCanceledException or ContractOperationException))

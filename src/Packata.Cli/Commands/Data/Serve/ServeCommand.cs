@@ -57,9 +57,17 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
         var (assets, baseUri) = await SelectAssetsAsync(source, contract, settings, cancellationToken).ConfigureAwait(false);
         using var database = OpenDatabase(contract, assets, baseUri, settings);
         var readers = database?.CreateReaders(baseUri) ?? CreateFileReaders(source, baseUri, settings);
-        var representations = CreateRepresentations(publication?.Format ?? settings.Formats);
-        await using var host = await AssetHttpHost.StartAsync(assets, readers, representations,
-            CreateHostOptions(settings, publication), cancellationToken).ConfigureAwait(false);
+        var representations = (publication?.Format ?? settings.Formats).Split(',', StringSplitOptions.TrimEntries)
+            .Select(CreateRepresentation).ToArray();
+        var options = CreateHostOptions(settings.Address, settings.Port, settings.BatchSize, settings.MaximumBufferBytes,
+            publication?.Url) with { DataPath = publication?.Url.AbsolutePath, SourceLimitation = request => SourceLimitation(request.Endpoint) };
+        return await ServeAsync(assets, readers, representations, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<int> ServeAsync(ServedAsset[] assets, IDataEndpointReaderFactory readers,
+        IAssetRepresentation[] representations, AssetHttpOptions options, CancellationToken cancellationToken)
+    {
+        await using var host = await AssetHttpHost.StartAsync(assets, readers, representations, options, cancellationToken).ConfigureAwait(false);
         await Console.Out.WriteLineAsync(JsonSerializer.Serialize(host.Readiness, new JsonSerializerOptions(JsonSerializerDefaults.Web)))
             .ConfigureAwait(false);
         await Console.Out.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -80,14 +88,18 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
                 settings.Binding, cancellationToken).ConfigureAwait(false);
             if (external is { } selection && settings.Assets.Length == 1) baseUri = selection.BaseUri;
             var request = external?.Request ?? DataPreviewService.SelectRequest(contract, asset, settings.Binding);
-            if (external is { } multiple && settings.Assets.Length > 1 && request.Endpoint.Location is PathLocation paths)
-            {
-                request = request with { Endpoint = request.Endpoint with { Location = paths with
-                    { Paths = paths.Paths.Select(path => Uri.TryCreate(path, UriKind.Absolute, out _) ? path : Path.GetFullPath(path, multiple.BaseUri.LocalPath)).ToArray() } } };
-            }
+            if (external is { } multiple && settings.Assets.Length > 1) request = ResolvePaths(request, multiple.BaseUri);
             assets.Add(new ServedAsset(contract, id, settings.Binding ?? 0, (_, _, _) => request));
         }
         return (assets.ToArray(), baseUri);
+    }
+
+    internal static DataEndpointReadRequest ResolvePaths(DataEndpointReadRequest request, Uri baseUri)
+    {
+        if (request.Endpoint.Location is not PathLocation paths) return request;
+        var absolute = paths.Paths.Select(path => Uri.TryCreate(path, UriKind.Absolute, out _) ? path :
+            Path.GetFullPath(path, baseUri.LocalPath)).ToArray();
+        return request with { Endpoint = request.Endpoint with { Location = paths with { Paths = absolute } } };
     }
 
     private static CliDatabase? OpenDatabase(DataContract contract, ServedAsset[] assets, Uri baseUri, ServeSettings settings)
@@ -110,22 +122,22 @@ internal sealed class ServeCommand : AsyncCommand<ServeSettings>
         return PreviewService.CreateFactory(baseUri, streams: streams, stagingMaximumBytes: settings.StagingMaximumBytes);
     }
 
-    private static IAssetRepresentation[] CreateRepresentations(string formats)
-        => formats.Split(',', StringSplitOptions.TrimEntries).Select(format => format switch
+    internal static IAssetRepresentation CreateRepresentation(string format)
+        => format switch
         {
-            "ndjson" => (IAssetRepresentation)new NdjsonRepresentation(),
+            "ndjson" => new NdjsonRepresentation(),
             "avro" => new AvroRepresentation(),
             "arrow" => new ArrowRepresentation(),
             _ => throw new ArgumentException("Unsupported representation.")
-        }).ToArray();
+        };
 
-    private static AssetHttpOptions CreateHostOptions(ServeSettings settings, ServePublication? publication) => new()
+    internal static AssetHttpOptions CreateHostOptions(string? address, int? port, int batchSize, int maximumBufferBytes,
+        Uri? url) => new()
     {
-        Address = settings.Address is { } address ? IPAddress.Parse(address) : publication?.Address ?? IPAddress.Loopback,
-        Port = settings.Port ?? (publication?.Url is { IsLoopback: true } url ? url.Port : 0),
-        DataPath = publication?.Url.AbsolutePath,
-        Streaming = new() { BatchSize = settings.BatchSize, MaxBufferedBytes = settings.MaximumBufferBytes },
-        SourceLimitation = request => SourceLimitation(request.Endpoint),
+        Address = address is not null ? IPAddress.Parse(address) :
+            url is { IsLoopback: true } && IPAddress.TryParse(url.Host, out var ip) ? ip : IPAddress.Loopback,
+        Port = port ?? (url is { IsLoopback: true } ? url.Port : 0),
+        Streaming = new() { BatchSize = batchSize, MaxBufferedBytes = maximumBufferBytes },
         Log = Console.Error.WriteLine
     };
 

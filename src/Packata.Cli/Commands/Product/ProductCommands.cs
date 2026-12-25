@@ -11,10 +11,12 @@ internal static class ProductCommands
 {
     internal static void Configure(IConfigurator configuration) => configuration.AddBranch("product", branch =>
     {
-        branch.SetDescription("Validate, inspect and resolve ODPS data products.");
+        branch.SetDescription("Validate, inspect, resolve and operate ODPS data products.");
         branch.AddCommand<ProductValidateCommand>("validate").WithDescription("Validate an ODPS document.");
         branch.AddCommand<ProductInspectCommand>("inspect").WithDescription("Inspect an ODPS document.");
         branch.AddCommand<ProductResolveCommand>("resolve").WithDescription("Resolve product port contracts.");
+        branch.AddCommand<ProductServeCommand>("serve").WithDescription("Publish a selected output port over HTTP from local sources.");
+        branch.AddCommand<ProductPreviewCommand>("preview").WithDescription("Preview an output asset locally or read its published API with --remote.");
     });
 }
 
@@ -143,7 +145,7 @@ internal sealed class ProductResolveCommand : AsyncCommand<ProductResolveSetting
         }
     }
 
-    private static IReadOnlyDictionary<string, string> ParseLocations(IEnumerable<string> bindings)
+    internal static IReadOnlyDictionary<string, string> ParseLocations(IEnumerable<string> bindings)
     {
         var locations = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var binding in bindings)

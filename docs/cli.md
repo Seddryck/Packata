@@ -18,6 +18,7 @@ The existing `packata infer` command remains available.
 | Command | Reference |
 | --- | --- |
 | `product validate`, `product inspect`, `product resolve` | [ODPS data products](#work-with-data-products) |
+| `product preview`, `product serve` | [Operate an output port](#operate-an-output-port) |
 | `contract validate` | [Validate](#validate-a-contract) |
 | `contract list` | [List ODCS schema revisions](#list-odcs-schema-revisions) |
 | `contract schema-revisions` | [Show ODCS schema provenance](#show-odcs-schema-provenance) |
@@ -1289,5 +1290,116 @@ resolution returns exit code 1. Validation and inspection report source I/O fail
 with exit code 3, using the same diagnostics as contract commands. Output I/O
 failures also return exit code 3. Unresolved
 variables in URI and date fields defer format validation until their values are known.
+
+<!-- end-cli -->
+
+<!-- cli:product preview -->
+<!-- cli:product serve -->
+
+### Operate an output port
+
+Use a local ODPS file as `<SOURCE>` and select the **stable output port ID** with
+`--port` (alias `--port-id`). These two commands always select outputs. For a
+working example, run the following from the repository root with the
+[weather product](https://github.com/Seddryck/Packata/tree/main/docs/samples/weather).
+
+```console
+packata product preview docs/samples/weather/weather.odps.yaml --port temperature-api --limit 5
+packata product serve docs/samples/weather/weather.odps.yaml --port temperature-api
+```
+
+Local preview and publication resolve the same output contract and its
+`inputContracts` dependencies. In this example the product references both
+readings and locations. The output projects `temperature_c` from the readings
+as `celsius`. Locations are a declared dependency and are available separately
+through `site-catalog`. Packata does not infer a join from the dependency list.
+The output contract locates the readings contract relative to its own directory.
+The readings contract locates its CSV relative to the readings contract's directory.
+Each HTTP request computes the output directly from its source.
+
+While the service runs, use another terminal to read the published data.
+
+```console
+curl -i -H "Accept: application/x-ndjson" http://127.0.0.1:58012/temperatures
+packata product preview docs/samples/weather/weather.odps.yaml --port temperature-api --remote --limit 5
+```
+
+`--remote` reads the contract's declared NDJSON or Arrow endpoint. It requires
+only the product and output contract, skips producer dependencies and never
+falls back to local computation. Use `--api-token-env VARIABLE` for bearer
+authentication. A sample that reaches its limit reports a partial transfer.
+The [HTTP protocol]({{ '/http-serving/#completion-and-failure-protocol' | relative_url }}) explains
+how streaming clients verify complete transfers. The curl command shows the
+response headers and rows only.
+
+Both preview modes select one asset. Use `--limit COUNT` (default 20),
+`--columns site,celsius` for an ordered subset of output names,
+`--output-format table|json|csv` and `--output PATH` (or `-o PATH`) for a new file.
+
+#### Bind contracts and select routes
+
+The optional product-level Packata property `contractLocations` gives
+`product resolve`, `product preview` and `product serve` local defaults.
+Use contract IDs or `ID@version` as keys and paths relative to the product.
+Explicit `--contract ID=PATH` or `--contract ID@version=PATH` options take
+precedence. Repeat the option for each contract that needs a binding.
+
+```yaml
+customProperties:
+  - vendor: packata
+    property: contractLocations
+    value:
+      readings: inputs/readings.yaml
+      locations: inputs/locations.yaml
+      points: outputs/points.yaml
+```
+
+Packata selects a sole output asset and a sole API server automatically.
+For a contract with multiple assets, select an exact ODCS schema object name
+with `--asset ID`. Use `--publish-server NAME` to choose among API servers.
+For multiple declared URLs, repeat `--route ASSET=SERVER` in place of
+`--asset` and `--publish-server`. Each selected asset must have its own
+literal path on the same host and port. Each server declares its own
+[Packata format]({{ '/http-serving/#publish-at-an-odcs-api-server-url' | relative_url }}).
+With no API declaration, serving uses generated discovery URLs and supports
+repeated `--asset` selections. Remote preview requires a declared API.
+
+An output port can restrict publication to specific assets and servers by
+declaring a Packata `routes` property on the port. Serving defaults to those
+routes. Explicit selections can narrow the list. For example, a port with
+the following declaration exposes only the two listed assets.
+
+```yaml
+outputPorts:
+  - id: observations
+    name: Observations
+    contractId: weather-data
+    customProperties:
+      - vendor: packata
+        property: routes
+        value: {temperatures: temperature_api, humidity: humidity_api}
+```
+
+Source selection excludes publication servers. A single source binding is
+automatic. Use `--binding INDEX` for an explicit zero-based binding on each
+selected asset. Local reader options include `--staging-maximum-bytes`,
+`--connector`, `--connection-env` and `--access-token-file-env`.
+
+#### Listen and discover
+
+For loopback URLs the listener defaults to the declared address and port.
+Other URLs default to loopback on an available port. Override the listener
+with `--address IP` and `--listen-port PORT` (0 requests an available port).
+These settings leave the declared consumer URL unchanged. Use `--batch-size`
+and `--maximum-buffer-bytes` for the [HTTP streaming limits]({{ '/http-serving/' | relative_url }}).
+Stop with Ctrl+C.
+
+On startup, stdout emits one JSON readiness record with the bound `baseUrl`.
+Each entry in `assets` and in `GET /assets` includes `productPort` with
+`productId`, `productVersion`, `portId`, `portName` and `portVersion` alongside
+`contractId`, `contractVersion`, `assetId` and `dataUrl`. The product version
+is independent of the contract version. A declared port version must match
+its contract. Invalid selections, conflicting routes and unavailable readers
+fail before readiness. Data access and row conversion happen during requests.
 
 <!-- end-cli -->

@@ -1,0 +1,18 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: readings
+version: 1.0.0
+status: active
+servers:
+  - server: readings_csv
+    type: local
+    path: readings.csv
+    format: csv
+    customProperties:
+      - {vendor: packata, property: lineTerminator, value: "\n"}
+schema:
+  - id: sensor_readings
+    name: measurements
+    properties:
+      - {name: site, logicalType: string}
+      - {name: temperature_c, logicalType: integer}
