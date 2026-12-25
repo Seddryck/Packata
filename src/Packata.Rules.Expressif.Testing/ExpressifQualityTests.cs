@@ -21,17 +21,33 @@ public class ExpressifQualityTests
         return (await RuleRunner.ExecuteAsync([compilation], context)).Results.Single();
     }
 
-    [Test]
-    public async Task NativeCustomPredicateMapsCompilesAndEvaluates()
+    private static CanonicalRule NativePredicate(string program, Dictionary<string, object> arguments)
     {
         var document = new OpenDataContract.DataContract { Id = "native", Schema = [new() { Name = "asset", Properties =
-            [new() { Name = "value", Quality = [new() { Type = "custom", Engine = "expressif", Implementation =
-                """{"version":"1","kind":"predicate","scope":"value","program":"positive"}""" }] }] }] };
-        var rule = new OpenDataContractMapper().Map(document).Value!.Assets[0].Schema!.Fields[0].QualityRules[0];
+            [new() { Name = "value", Quality = [new() { Type = "custom", Engine = "expressif", Arguments = arguments,
+                Implementation = $$"""{"version":"1","kind":"predicate","scope":"value","program":"{{program}}"}""" }] }] }] };
+        return new OpenDataContractMapper().Map(document).Value!.Assets[0].Schema!.Fields[0].QualityRules[0];
+    }
+
+    [TestCase("positive")]
+    [TestCase("add(1) | positive")]
+    public async Task NativeCustomPredicateMapsCompilesAndEvaluates(string program)
+    {
+        var rule = NativePredicate(program, []);
         var result = await Execute(rule, new(Now, Value: QualityValue.From(2)));
         Assert.That(result.Outcome, Is.EqualTo(RuleOutcome.Passed));
         Assert.That(result.Descriptor.Category, Is.EqualTo(RuleCategory.Quality));
-        Assert.That(result.Descriptor.ImplementationVersion, Does.Contain("2.93.1"));
+        var version = typeof(global::Expressif.Expression).Assembly.GetName().Version!.ToString(3);
+        Assert.That(result.Descriptor.ImplementationVersion, Is.EqualTo($"expressif/{version};packata/1"));
+    }
+
+    [TestCase(3, -1, RuleOutcome.Passed)]
+    [TestCase(-3, 1, RuleOutcome.Failed)]
+    public async Task NativePredicateStartsWithTheBoundArgument(int delta, int input, RuleOutcome expected)
+    {
+        var rule = NativePredicate("@delta | positive", new() { ["delta"] = delta });
+        var result = await Execute(rule, new(Now, Value: QualityValue.From(input)));
+        Assert.That(result.Outcome, Is.EqualTo(expected));
     }
 
     [Test]
@@ -96,6 +112,8 @@ public class ExpressifQualityTests
     }
 
     [TestCase("missing-operation")]
+    [TestCase("add(1)")]
+    [TestCase("@delta | add(1)")]
     [TestCase("add(")]
     [TestCase("file-to-size")]
     public void InvalidOrUnsupportedProgramsHaveCompilationFindings(string program)

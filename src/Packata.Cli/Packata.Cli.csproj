@@ -7,6 +7,8 @@
     <AssemblyName>packata</AssemblyName>
     <RootNamespace>Packata.Cli</RootNamespace>
     <PackAsTool>true</PackAsTool>
+    <!-- Expressif 3.0 locates its XML type metadata through Assembly.Location. -->
+    <IncludeAllContentForSelfExtract Condition="'$(PublishSingleFile)' == 'true'">true</IncludeAllContentForSelfExtract>
     <ToolCommandName>packata</ToolCommandName>
     <PackageId>Packata-cli</PackageId>
     <PackageIcon>icon/Packata-icon-128.png</PackageIcon>
