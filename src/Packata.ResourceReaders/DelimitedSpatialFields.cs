@@ -37,7 +37,7 @@ internal static class DelimitedSpatialFields
             return new((schema, field, type) =>
             {
                 var format = GetGeoPointFormat(field);
-                schema.WithCustomField(type, field.Name,
+                schema.WithField(type, field.Name,
                     builder => builder.WithDataSourceTypeName("geopoint")
                         .WithParser<GeoPoint>(text => GeoPointParser.Parse(text, format)));
             });
@@ -47,7 +47,7 @@ internal static class DelimitedSpatialFields
             && (string.Equals(request.Field.LogicalType?.Trim(), "geojson", StringComparison.OrdinalIgnoreCase)
                 || request.Encoding == SpatialEncoding.GeoJson))
         {
-            return new((schema, field, type) => schema.WithCustomField(type, field.Name,
+            return new((schema, field, type) => schema.WithField(type, field.Name,
                 builder => builder.WithDataSourceTypeName(field.LogicalType!)
                     .WithParser<JsonElement>(text => JsonSerializer.Deserialize<JsonElement>(text))));
         }
