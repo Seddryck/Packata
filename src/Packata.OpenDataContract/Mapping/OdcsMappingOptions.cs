@@ -39,6 +39,10 @@ public sealed record OdcsMappingOptions
 
     public bool EnableSemanticReferences { get; init; } = true;
 
+    /// <summary>Exclude API publication destinations when binding local sources.</summary>
+    /// <value>True when API servers describe the output interface.</value>
+    public bool ExcludeApiServers { get; init; }
+
     public OdcsSchemaBindings Schema { get; init; } = new();
 
     public Packata.Measurements.MeasurementVocabulary? MeasurementVocabulary { get; init; }

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -18,6 +19,8 @@ public sealed record AssetHttpOptions
     /// <summary>Optional literal data route for a single asset, expressed as an escaped URI path.</summary>
     /// <value>The escaped URI path, or null to use generated data routes.</value>
     public string? DataPath { get; init; }
+    public ServedProductPort? ProductPort { get; init; }
+    public bool RequireAvailableRepresentation { get; init; }
     public AssetStreamOptions Streaming { get; init; } = new();
     public int MaxConcurrentRequests { get; init; } = 8;
     public int MaxRetainedTransfers { get; init; } = 4096;
@@ -31,11 +34,16 @@ public sealed record AssetHttpOptions
     public Action<string>? Log { get; init; }
 }
 
+public sealed record ServedProductPort(string ProductId, string? ProductVersion, string PortId, string PortName, string? PortVersion);
 public sealed record ServedFormat(string MediaType, IReadOnlyList<string> Aliases, bool Enabled, string? Limitation, object? Schema);
 public sealed record ServedColumn(string Name, string? LogicalType, string? PhysicalType, bool Nullable, object Constraints);
 public sealed record ServedAssetMetadata(string Id, string ContractId, string? ContractVersion,
     string AssetId, int BindingIndex, IReadOnlyList<ServedColumn> Columns, IReadOnlyList<ServedFormat> Formats,
-    string SchemaUrl, string DataUrl);
+    string SchemaUrl, string DataUrl)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ServedProductPort? ProductPort { get; init; }
+}
 public sealed record AssetHostReadiness(string Event, string BaseUrl, IReadOnlyList<ServedAssetMetadata> Assets,
     int CompletionRetentionSeconds);
 
@@ -67,14 +75,14 @@ public sealed class AssetHttpHost : IAsyncDisposable
         options ??= new();
         ValidateOptions(options);
         var selections = SelectAssets(assets);
-        var dataPath = options.DataPath is { } path ? ValidateDataPath(path, selections.Length) : null;
+        var routes = SelectRoutes(selections, options.DataPath);
         var encoders = SelectEncoders(representations);
         var descriptions = selections.ToDictionary(asset => asset.Id, asset => Describe(asset, encoders, options));
         var application = CreateApplication(options);
         var host = new AssetHttpHost(application, options);
-        host.MapRoutes(selections, descriptions, encoders, readers, dataPath);
         try
         {
+            host.MapRoutes(selections, descriptions, encoders, readers, routes);
             await application.StartAsync(cancellationToken).ConfigureAwait(false);
             var addresses = application.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()
                 ?? throw new InvalidOperationException("The server did not publish its bound address.");
@@ -96,18 +104,37 @@ public sealed class AssetHttpHost : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(options));
     }
 
-    private static string ValidateDataPath(string path, int assetCount)
+    private static Dictionary<string, string> SelectRoutes(ServedAsset[] assets, string? dataPath)
+    {
+        var routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (dataPath is not null)
+        {
+            if (assets is not [{ Route: null } single])
+                throw new ArgumentException("Supply either one data path or per-asset routes.", nameof(AssetHttpOptions.DataPath));
+            routes.Add(ValidateDataPath(dataPath), single.Id);
+            return routes;
+        }
+        if (assets.All(asset => asset.Route is null)) return routes;
+        foreach (var asset in assets)
+        {
+            if (asset.Route?.DataPath is not { } path || !routes.TryAdd(ValidateDataPath(path), asset.Id))
+                throw new ArgumentException("Each asset requires a distinct publication path.", nameof(AssetHttpOptions.DataPath));
+        }
+        return routes;
+    }
+
+    private static string ValidateDataPath(string path)
     {
         if (!path.StartsWith('/'))
             throw new ArgumentException("The publication path must start with '/'.", nameof(AssetHttpOptions.DataPath));
         var literal = PathString.FromUriComponent(path).Value!;
         var firstSegment = literal.Split('/')[1];
-        if (assetCount != 1 || literal.Length <= 1 || literal.Contains("//", StringComparison.Ordinal)
+        if (literal.Length <= 1 || literal.Contains("//", StringComparison.Ordinal)
             || literal.IndexOfAny(['{', '}', '?', '#', '\\', '%']) >= 0 || literal.Any(char.IsControl)
             || string.Equals(firstSegment, "assets", StringComparison.OrdinalIgnoreCase)
             || string.Equals(firstSegment, "transfers", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("The publication path must be a literal route outside the service's discovery and transfer routes.", nameof(AssetHttpOptions.DataPath));
-        return literal;
+        return literal.TrimEnd('/');
     }
 
     private static ServedAsset[] SelectAssets(IEnumerable<ServedAsset> assets)
@@ -140,7 +167,7 @@ public sealed class AssetHttpHost : IAsyncDisposable
     }
 
     private void MapRoutes(ServedAsset[] selections, Dictionary<string, ServedAssetMetadata> descriptions,
-        IAssetRepresentation[] encoders, IDataEndpointReaderFactory readers, string? dataPath)
+        IAssetRepresentation[] encoders, IDataEndpointReaderFactory readers, Dictionary<string, string> routes)
     {
         var transfers = new TransferRegistry(options.MaxRetainedTransfers, options.TransferRetention);
         application.MapGet("/", () => new { protocol = "packata-http-v1", assets = "/assets", completion = "/transfers/{id}" });
@@ -154,15 +181,15 @@ public sealed class AssetHttpHost : IAsyncDisposable
             context.Response.Headers.CacheControl = "no-store";
             return transfers.Find(id) is { } status ? Results.Json(status) : Results.NotFound();
         });
-        if (dataPath is null)
+        if (routes.Count == 0)
         {
             application.MapGet("/assets/{id}/data", (string id, HttpContext context) =>
                 WriteDataAsync(id, context, selections, descriptions, encoders, readers, transfers));
         }
-        else
+        foreach (var (path, id) in routes)
         {
-            application.MapGet(dataPath, (HttpContext context) =>
-                WriteDataAsync(selections[0].Id, context, selections, descriptions, encoders, readers, transfers));
+            application.MapGet(path, (HttpContext context) =>
+                WriteDataAsync(id, context, selections, descriptions, encoders, readers, transfers));
         }
     }
 
@@ -175,7 +202,7 @@ public sealed class AssetHttpHost : IAsyncDisposable
         var asset = selections.FirstOrDefault(asset => asset.Id == id);
         if (asset is null) { context.Response.StatusCode = 404; return; }
         var formats = descriptions[id].Formats;
-        var available = encoders.Where(encoder => formats.Single(format => format.MediaType == encoder.MediaType).Enabled);
+        var available = encoders.Where(encoder => formats.Any(format => format.MediaType == encoder.MediaType && format.Enabled));
         var encoder = AcceptNegotiation.Select(context.Request.Headers.Accept.ToString(), available);
         if (encoder is null)
         {
@@ -256,12 +283,16 @@ public sealed class AssetHttpHost : IAsyncDisposable
     private static ServedAssetMetadata Describe(ServedAsset asset, IAssetRepresentation[] encoders, AssetHttpOptions options)
     {
         var sourceLimitation = options.SourceLimitation?.Invoke(asset.Request);
-        var formats = encoders.Select(encoder => DescribeFormat(encoder, asset, sourceLimitation)).ToArray();
+        var formats = encoders.Where(encoder => asset.Route is null || encoder.MediaType == asset.Route.MediaType)
+            .Select(encoder => DescribeFormat(encoder, asset, sourceLimitation)).ToArray();
+        if ((asset.Route is not null || options.RequireAvailableRepresentation) && !formats.Any(format => format.Enabled))
+            throw new ArgumentException("No available representation for the selected asset and reader.", nameof(ServedAsset.Route));
         var columns = asset.Schema.Fields.Select(field => new ServedColumn(field.Name, field.LogicalType,
             field.PhysicalType, field.Nullable, field.Constraints.Where(constraint => constraint.Kind is
                 "precision" or "scale" or "integerWidth" or "signed" or "timezone" or "defaultTimezone").ToArray())).ToArray();
         return new(asset.Id, asset.Contract.Identity.Id, asset.Contract.Identity.Version, asset.Asset.Id, asset.BindingIndex,
-            columns, formats, $"/assets/{asset.Id}/schema", options.DataPath ?? $"/assets/{asset.Id}/data");
+            columns, formats, $"/assets/{asset.Id}/schema", asset.Route?.DataPath ?? options.DataPath ?? $"/assets/{asset.Id}/data")
+        { ProductPort = options.ProductPort };
     }
 
     private static ServedFormat DescribeFormat(IAssetRepresentation encoder, ServedAsset asset, string? sourceLimitation)

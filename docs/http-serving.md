@@ -67,6 +67,10 @@ the declared data path, and the same transfer completion protocol applies.
 
 <!-- end-cli -->
 
+To start from an ODPS product, see [Operate an output port]({{ '/cli/#operate-an-output-port' | relative_url }}).
+Clients should read each asset's `dataUrl` from discovery. Declared routes replace
+the generated data URLs and can select a different representation per asset.
+
 ## Metadata and asset identity
 
 | GET path | Response |

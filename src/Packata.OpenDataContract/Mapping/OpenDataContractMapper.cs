@@ -32,9 +32,11 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
 
         var diagnostics = new List<MappingDiagnostic>();
         PropertyRequirementsMapper.CheckPlacements(document, diagnostics, bindings);
-        var directory = DirectoryServer(document);
-        var endpoints = MapEndpoints(document, directory, diagnostics);
-        var canBindEndpoints = document.Servers.Count <= 1;
+        var servers = options.ExcludeApiServers
+            ? document.Servers.Where(server => server is not ApiServer).ToList() : document.Servers;
+        var directory = DirectoryServer(servers);
+        var endpoints = MapEndpoints(document, servers, directory, diagnostics);
+        var canBindEndpoints = servers.Count <= 1;
         if (!canBindEndpoints && document.Schema.Count > 0)
         {
             diagnostics.Add(new MappingDiagnostic(
@@ -84,15 +86,16 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         return new MappingResult<CoreContract>(contract, diagnostics);
     }
 
-    private static LocalFilesServer? DirectoryServer(DataContract document)
+    private static LocalFilesServer? DirectoryServer(IReadOnlyList<BaseServer> servers)
     {
-        if (document.Servers.Count != 1 || document.Servers[0] is not LocalFilesServer local) return null;
+        if (servers is not [LocalFilesServer local]) return null;
         return local.Path.EndsWith('/') || local.Path.EndsWith('\\') ? local : null;
     }
 
-    private DataEndpoint[] MapEndpoints(DataContract document, LocalFilesServer? directory, ICollection<MappingDiagnostic> diagnostics)
+    private DataEndpoint[] MapEndpoints(DataContract document, IReadOnlyList<BaseServer> servers,
+        LocalFilesServer? directory, ICollection<MappingDiagnostic> diagnostics)
     {
-        if (directory is null) return document.Servers.Select(MapEndpoint).ToArray();
+        if (directory is null) return servers.Select(MapEndpoint).ToArray();
         foreach (var schema in document.Schema.Where(schema => string.IsNullOrWhiteSpace(schema.PhysicalName)
             && !schema.Properties.Any(property => property.SemanticType != "measure"
                 && FieldLineage.IsComputedLogic(property.TransformLogic))))

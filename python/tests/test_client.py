@@ -95,8 +95,30 @@ def encode(fmt, rows):
     return output.getvalue()
 
 
+def first_block_size(fmt, payload):
+    if fmt == "ndjson":
+        return payload.index(b"\n") + 1
+    if fmt == "arrow":
+        return len(encode("arrow", [ROW])) - 8  # Exclude the end marker.
+    # Avro writes one record per block, including its trailing sync marker.
+    return len(encode("avro", [ROW]))
+
+
+def write_payload(stream, fmt, payload, mode, gate):
+    if gate:
+        cut = first_block_size(fmt, payload)
+        stream.write(payload[:cut])
+        stream.flush()
+        gate.wait(5)
+        stream.write(payload[cut:])
+    elif mode == "truncate":
+        stream.write(payload[:-3])
+    else:
+        stream.write(payload)
+
+
 @contextmanager
-def service(fmt="ndjson", rows=None, mode="complete", gate=None):
+def service(fmt="ndjson", rows=None, mode="complete", gate=None, data_url=None):
     payload = encode(fmt, [ROW, ROW] if rows is None else rows)
     accepts = []
 
@@ -109,6 +131,8 @@ def service(fmt="ndjson", rows=None, mode="complete", gate=None):
                 data = dict(protocol="packata-http-v1")
             elif self.path == "/assets":
                 data = [dict(id="customers", columns=COLUMNS, formats=[])]
+                if data_url is not None:
+                    data[0]["dataUrl"] = data_url
             elif self.path == "/transfers/abc":
                 data = dict(
                     id="abc",
@@ -120,6 +144,9 @@ def service(fmt="ndjson", rows=None, mode="complete", gate=None):
                     else hashlib.sha256(payload).hexdigest(),
                 )
             else:
+                if self.path != (data_url or "/assets/customers/data"):
+                    self.send_error(404)
+                    return
                 accepts.append(self.headers["Accept"])
                 if mode == "406":
                     self.send_response(406)
@@ -137,24 +164,7 @@ def service(fmt="ndjson", rows=None, mode="complete", gate=None):
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 try:
-                    if gate:
-                        if fmt == "ndjson":
-                            cut = payload.index(b"\n") + 1
-                        elif fmt == "arrow":
-                            cut = len(encode("arrow", [ROW])) - 8
-                        else:
-                            # With one record per block the second block is the suffix before the final sync.
-                            cut = len(payload) - (
-                                len(payload) - len(encode("avro", [ROW]))
-                            )
-                        self.wfile.write(payload[:cut])
-                        self.wfile.flush()
-                        gate.wait(5)
-                        self.wfile.write(payload[cut:])
-                    elif mode == "truncate":
-                        self.wfile.write(payload[:-3])
-                    else:
-                        self.wfile.write(payload)
+                    write_payload(self.wfile, fmt, payload, mode, gate)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
                 return
@@ -179,6 +189,19 @@ def service(fmt="ndjson", rows=None, mode="complete", gate=None):
 
 
 class HttpTests(unittest.TestCase):
+    def test_published_data_route_and_completion(self):
+        with (
+            service(data_url="/v1/customers") as (url, _),
+            packata.connect(url) as contract,
+        ):
+            self.assertEqual(list(contract.asset("customers").rows()), [ROW, ROW])
+
+    def test_rejects_nonlocal_data_routes(self):
+        for path in ("//other.example/data", "https://other.example/data", "/data?x"):
+            with service(data_url=path) as (url, _), packata.connect(url) as contract:
+                with self.assertRaises(packata.PackataError):
+                    list(contract.asset("customers").rows())
+
     def test_ndjson_runs_without_site_packages(self):
         with service() as (url, _):
             source = Path(__file__).resolve().parents[1] / "src"

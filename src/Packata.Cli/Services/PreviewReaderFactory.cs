@@ -28,6 +28,8 @@ internal sealed class PreviewReaderFactory(Uri baseUri, IDatabaseConnectionServi
             ? CreateFactory(request).GetCapabilityAsync<T>(request, cancellationToken)
             : ValueTask.FromResult<T?>(null);
 
+    internal bool CanRead(DataEndpointReadRequest request) => CreateFactory(request).CanRead(request);
+
     private ResourceReaderFactory CreateFactory(DataEndpointReadRequest request)
     {
         var format = new DataFormatResolver().Resolve(request.Endpoint);

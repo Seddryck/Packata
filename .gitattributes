@@ -11,6 +11,7 @@
 
 # The sample descriptor explicitly declares LF as its CSV record terminator.
 docs/samples/quickstart/customers.csv text eol=lf
+docs/samples/weather/inputs/*.csv text eol=lf
 
 # Official schema artifacts are pinned byte-for-byte, including their SHA-256.
 src/Packata.Application/Validation/Schemas/*.json -text

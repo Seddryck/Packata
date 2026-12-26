@@ -270,7 +270,7 @@ public class ServeCommandTests
             Assert.That(first.RootElement.GetProperty("label").GetString(), Is.EqualTo("first"));
         }, "--formats", "ndjson");
     }
-    private static async Task<string[]> ReadNdjson(HttpClient http, string? url)
+    internal static async Task<string[]> ReadNdjson(HttpClient http, string? url)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.ParseAdd("application/x-ndjson");
@@ -285,10 +285,21 @@ public class ServeCommandTests
 
     private static async Task WithServedAsset(string path, string assetId, Func<HttpClient, JsonElement, Task> verify, params string[] options)
     {
+        string[] defaults = options.Contains("--publish-server") ? [] : ["--binding", "0", "--port", "0"];
+        await WithService(["data", "serve", path, "--asset", assetId, "--batch-size", "1", .. defaults, .. options], async (http, assets) =>
+        {
+            var asset = assets[0];
+            Assert.That(asset.GetProperty("assetId").GetString(), Is.EqualTo(assetId));
+            Assert.That(asset.TryGetProperty("productPort", out _), Is.False);
+            await verify(http, asset);
+        });
+    }
+
+    internal static async Task WithService(string[] arguments, Func<HttpClient, JsonElement, Task> verify)
+    {
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(typeof(Program).Assembly.Location);
-        string[] defaults = options.Contains("--publish-server") ? [] : ["--binding", "0", "--port", "0"];
-        foreach (var argument in new[] { "data", "serve", path, "--asset", assetId, "--batch-size", "1" }.Concat(defaults).Concat(options))
+        foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start)!;
         var errors = process.StandardError.ReadToEndAsync();
@@ -300,10 +311,8 @@ public class ServeCommandTests
             using var readiness = JsonDocument.Parse(line!);
             Assert.That(readiness.RootElement.GetProperty("event").GetString(), Is.EqualTo("ready"));
             var baseUrl = readiness.RootElement.GetProperty("baseUrl").GetString();
-            var asset = readiness.RootElement.GetProperty("assets")[0];
-            Assert.That(asset.GetProperty("assetId").GetString(), Is.EqualTo(assetId));
             using var http = new HttpClient { BaseAddress = new(baseUrl!), Timeout = TimeSpan.FromSeconds(10) };
-            await verify(http, asset);
+            await verify(http, readiness.RootElement.GetProperty("assets"));
         }
         finally
         {

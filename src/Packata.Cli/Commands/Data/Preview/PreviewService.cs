@@ -10,7 +10,7 @@ internal sealed record PreviewSample(string[] Columns, IReadOnlyList<object?[]> 
 
 internal static class PreviewService
 {
-    public static IDataEndpointReaderFactory CreateFactory(Uri baseUri, IDatabaseConnectionService? connections = null,
+    public static PreviewReaderFactory CreateFactory(Uri baseUri, IDatabaseConnectionService? connections = null,
         IEndpointStreamResolver? streams = null, bool decodeCategories = false,
         long stagingMaximumBytes = Packata.Storages.SeekableStaging.DefaultMaximumBytes,
         string? decodeCategoriesLanguage = null, string? decodeCategoriesLabel = null) =>
@@ -30,10 +30,15 @@ internal static class PreviewService
         {
             var sample = await new DataPreviewService(factory, api).ReadAsync(request,
                 new(limit, columns?.Split(',', StringSplitOptions.TrimEntries)), cancellationToken).ConfigureAwait(false);
-            if (sample.IsPartial) CommandOutput.Diagnostic(new MappingDiagnostic("CLI035", MappingSeverity.Warning, "$.endpoints", "Partial API sample; full transfer completion was not verified."));
-            return new(sample.Columns.Select(column => column.Name).ToArray(), sample.Rows);
+            return ToSample(sample);
         }
         catch (DataPreviewSelectionException error) { throw SelectionFailure(error); }
+    }
+
+    internal static PreviewSample ToSample(DataPreviewSample sample)
+    {
+        if (sample.IsPartial) CommandOutput.Diagnostic(new MappingDiagnostic("CLI035", MappingSeverity.Warning, "$.endpoints", "Partial API sample; full transfer completion was not verified."));
+        return new(sample.Columns.Select(column => column.Name).ToArray(), sample.Rows);
     }
 
     internal static ContractOperationException SelectionFailure(DataPreviewSelectionException error) => error.Failure switch

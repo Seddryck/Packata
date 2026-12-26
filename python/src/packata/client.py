@@ -382,9 +382,12 @@ class Remote(Contract):
         return stream
 
     def _iterate(self, asset, formats, batches, accept, stream):
-        connection, response = self._request(
-            "/assets/" + quote(asset.metadata["id"], safe="") + "/data", accept
+        path = asset.metadata.get(
+            "dataUrl", "/assets/" + quote(asset.metadata["id"], safe="") + "/data"
         )
+        if not isinstance(path, str) or "?" in path or "#" in path:
+            raise PackataError("Invalid asset data URL")
+        connection, response = self._request(path, accept)
         stream.cleanup = connection.close
         try:
             media = (

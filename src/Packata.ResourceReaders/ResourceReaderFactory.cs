@@ -74,6 +74,13 @@ public sealed class ResourceReaderFactory : IDataEndpointReaderFactory, IDataEnd
             return ValueTask.FromResult<T?>(null);
         return capabilities.GetCapabilityAsync<T>(request, cancellationToken);
     }
+    internal bool CanRead(DataEndpointReadRequest request)
+    {
+        var format = _formats.Resolve(request.Endpoint);
+        var provider = _providers.FirstOrDefault(candidate => candidate.CanHandle(request, format));
+        return provider is not null && (request.DerivedCsv is null || provider is DelimitedReaderProvider);
+    }
+
     public async ValueTask<IDataReader> OpenAsync(DataEndpoint endpoint, DataSchema? schema = null,
         CancellationToken cancellationToken = default)
         => await OpenAsync(new DataEndpointReadRequest(endpoint, schema), cancellationToken).ConfigureAwait(false);

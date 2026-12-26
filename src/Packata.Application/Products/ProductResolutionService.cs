@@ -7,7 +7,10 @@ using YamlDotNet.RepresentationModel;
 namespace Packata.Application.Products;
 
 public sealed record ProductPortSelection(PortDirection Direction, string? Id = null, string? Name = null, string? Version = null);
-public sealed record ResolvedProductContract(ContractReference Reference, DataContract Contract, Uri BaseUri);
+public sealed record ResolvedProductContract(ContractReference Reference, DataContract Contract, Uri BaseUri)
+{
+    internal ContractDocument? Document { get; init; }
+}
 public sealed record ResolvedProductPort(DataPort Port, ResolvedProductContract? Contract,
     IReadOnlyList<ResolvedProductContract> Dependencies);
 public sealed record ProductResolutionResult(DataProduct? Product, IReadOnlyList<ResolvedProductPort> Ports,
@@ -28,12 +31,20 @@ public static class ProductResolutionService
         => await new Operation(Path.GetFullPath(productPath), locations, trustedSource, selection, cancellationToken)
             .RunAsync().ConfigureAwait(false);
 
+    internal static Task<ProductResolutionResult> ResolveOutputAsync(string productPath,
+        IReadOnlyDictionary<string, string> locations, string portId, ContractMappingOptions outputOptions,
+        bool remote, CancellationToken cancellationToken)
+        => new Operation(Path.GetFullPath(productPath), locations, null, new(PortDirection.Output, Id: portId),
+            cancellationToken, outputOptions, remote).RunAsync();
+
     private sealed class Operation(string path, IReadOnlyDictionary<string, string> locations,
-        TrustedProductContractSource? trustedSource, ProductPortSelection? selection, CancellationToken cancellationToken)
+        TrustedProductContractSource? trustedSource, ProductPortSelection? selection, CancellationToken cancellationToken,
+        ContractMappingOptions? outputOptions = null, bool remote = false)
     {
         private readonly LocalDefinitionSources sources = new(cancellationToken);
         private readonly List<MappingDiagnostic> diagnostics = [];
         private readonly Dictionary<string, DefinitionDocument> remoteDocuments = new(StringComparer.Ordinal);
+        private IReadOnlyDictionary<string, string> declaredLocations = new Dictionary<string, string>();
         private long remoteBytes;
 
         internal async Task<ProductResolutionResult> RunAsync()
@@ -54,9 +65,16 @@ public static class ProductResolutionService
 
             var product = inspection.Product!;
             var (selected, error) = SelectPorts(product, selection);
+            if (error is not null && outputOptions is not null)
+                error = "Select an output port by its stable ID. Input ports cannot be published or previewed.";
             if (error is not null)
                 return new(product, [], [new("ODPS_PORT_SELECTION", MappingSeverity.Error, "$", error)]);
 
+            try { declaredLocations = ProductBindings.Read(product.Extensions, "contractLocations"); }
+            catch (DataPreviewSelectionException exception)
+            {
+                return new(product, [], [new("ODPS_CONTRACT_LOCATION", MappingSeverity.Error, "$/customProperties", exception.Message)]);
+            }
             var resolver = new DocumentReferenceResolver(RetrieveAsync, Locate);
             var results = await ResolvePortsAsync(product, selected, resolver).ConfigureAwait(false);
             return new(product, results, diagnostics);
@@ -100,9 +118,11 @@ public static class ProductResolutionService
 
         private async Task<ResolvedProductPort> ResolvePortAsync(DataPort port, string portPath, DocumentReferenceResolver resolver)
         {
-            var contract = port.Contract is null ? null : await ResolveReferenceAsync(port.Contract, portPath + "/contractId", resolver).ConfigureAwait(false);
+            var contract = port.Contract is null ? null : await ResolveReferenceAsync(port.Contract,
+                portPath + "/contractId", resolver, outputOptions).ConfigureAwait(false);
             var dependencies = new List<ResolvedProductContract>();
-            for (var index = 0; index < port.Dependencies.Count; index++)
+            // Consumers only need the published contract. Do not retrieve producer dependencies.
+            for (var index = 0; !remote && index < port.Dependencies.Count; index++)
             {
                 var dependency = await ResolveReferenceAsync(port.Dependencies[index], $"{portPath}/inputContracts/{index}", resolver).ConfigureAwait(false);
                 if (dependency is not null) dependencies.Add(dependency);
@@ -114,7 +134,12 @@ public static class ProductResolutionService
         {
             var key = reference.Version is null ? reference.Locator : $"{reference.Locator}@{reference.Version}";
             if (!locations.TryGetValue(key, out var locator) && !locations.TryGetValue(reference.Locator, out locator))
+            {
+                // A product document may supply local defaults, never additional trusted URI sources.
+                if (declaredLocations.TryGetValue(key, out locator) || declaredLocations.TryGetValue(reference.Locator, out locator))
+                    return DocumentReferenceResolver.ResolveRelativeFile(locator, Path.GetDirectoryName(referencingFile)!);
                 throw new DefinitionResolutionException("ODPS_CONTRACT_MISSING", "No location is configured for the referenced contract.");
+            }
             if (Uri.TryCreate(locator, UriKind.Absolute, out var uri) && !uri.IsFile)
             {
                 if (trustedSource is null)
@@ -156,7 +181,7 @@ public static class ProductResolutionService
         }
 
         private async Task<ResolvedProductContract?> ResolveReferenceAsync(ContractReference reference, string sourcePath,
-            DocumentReferenceResolver resolver)
+            DocumentReferenceResolver resolver, ContractMappingOptions? mappingOptions = null)
         {
             try
             {
@@ -165,10 +190,12 @@ public static class ProductResolutionService
                 var validation = DescriptorValidation.Validate(document.Syntax.Text, "odcs", baseUri: baseUri, cancellationToken: cancellationToken);
                 if (!validation.Valid)
                     throw new DefinitionResolutionException("ODPS_CONTRACT_INVALID", "The referenced ODCS contract failed validation.");
-                var mapping = ContractDocument.Parse(document.Syntax, "odcs", baseUri).Map();
+                var parsed = ContractDocument.Parse(document.Syntax, "odcs", baseUri);
+                if (mappingOptions is not null) parsed = parsed with { MappingOptions = mappingOptions };
+                var mapping = parsed.Map();
                 if (!mapping.IsSuccessful)
                     throw new DefinitionResolutionException("ODPS_CONTRACT_INVALID", "The referenced ODCS contract cannot be mapped.");
-                return new(reference, mapping.RequireValue(), baseUri);
+                return new(reference, mapping.RequireValue(), baseUri) { Document = mappingOptions is null ? null : parsed };
             }
             catch (DefinitionResolutionException exception)
             {

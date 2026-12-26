@@ -1,0 +1,19 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: points
+version: 2.0.0
+status: active
+servers:
+  - server: temperature_api
+    type: api
+    location: http://127.0.0.1:58012/temperatures
+    customProperties:
+      - {vendor: packata, property: format, value: ndjson}
+schema:
+  - name: temperatures
+    properties:
+      - {name: site, logicalType: string}
+      - name: celsius
+        logicalType: integer
+        transformSourceObjects: ['../inputs/readings.yaml#/schema/sensor_readings']
+        transformLogic: 'expressif:: .temperature_c'
