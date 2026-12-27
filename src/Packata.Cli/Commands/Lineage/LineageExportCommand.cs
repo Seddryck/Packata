@@ -47,12 +47,17 @@ internal sealed class LineageExportCommand : AsyncCommand<LineageExportSettings>
         }
         catch (Exception exception)
         {
-            var failure = CommandOutput.Failure(exception);
-            CommandOutput.Diagnostic(exception is ContractOperationException or Packata.Application.ContractAssetSelectionException
-                ? new(failure.Code, MappingSeverity.Error, "$", "Check the contract source, format and asset selection.")
-                : failure);
+            CommandOutput.Diagnostic(ExportFailure(exception));
             return CommandOutput.FailureExitCode(exception);
         }
+    }
+
+    private static MappingDiagnostic ExportFailure(Exception exception)
+    {
+        var failure = CommandOutput.Failure(exception);
+        return exception is ContractOperationException or Packata.Application.ContractAssetSelectionException
+            ? new(failure.Code, MappingSeverity.Error, "$", "Check the contract source, format and asset selection.")
+            : failure;
     }
 
     private static async Task<DataAsset> ResolveAssetAsync(ContractSource source, DataContract contract, string assetId, CancellationToken cancellationToken)
