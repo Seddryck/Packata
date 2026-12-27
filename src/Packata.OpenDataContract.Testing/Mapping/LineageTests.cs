@@ -139,6 +139,125 @@ public sealed class LineageTests
         Assert.That(mapped.RequireValue().Assets[1].Lineage.Single().Sources.Single().Fields, Is.Empty);
     }
 
+    [TestCase("https://user%40example:synthetic%21@example.org/path")]
+    [TestCase("https://example.org/path?version=1&X-Amz-Signature=synthetic")]
+    [TestCase("https://example.org/path?%74oken=synthetic")]
+    [TestCase("https://example.org/path#access_token=synthetic")]
+    [TestCase("https://example.org/path?redirect=https%3A%2F%2Fsynthetic%40host")]
+    public void Unsafe_producer_never_reaches_event_or_facet(string value)
+    {
+        AssertRejected(PublicOptions with { Producer = new Uri(value) });
+    }
+
+    [TestCase("postgres://user:synthetic@host:5432/db")]
+    [TestCase("postgres://host/db?password=synthetic")]
+    [TestCase("https://example.org/path?sv=1&sig=synthetic")]
+    [TestCase("https://example.org/path?X-Goog-Signature=synthetic")]
+    [TestCase("Server=host;User ID=synthetic;Password=synthetic")]
+    [TestCase("Server=synthetic;Database=raw")]
+    [TestCase("https:/synthetic")]
+    [TestCase("https://example.org/?api[key]=synthetic")]
+    [TestCase("AccountName=host;AccountKey=synthetic")]
+    [TestCase("Authorization: Bearer synthetic")]
+    [TestCase("Basic synthetic")]
+    [TestCase("https://[synthetic")]
+    [TestCase("https://host:synthetic/path")]
+    public void Rejects_unsafe_public_identities(string value)
+    {
+        AssertRejected(PublicOptions with { Job = new(value, "job") });
+        AssertRejected(PublicOptions with { Output = new("public", value) });
+        AssertRejected(PublicOptions with { ResolveSource = _ => new(value, "input") });
+        AssertRejected(PublicOptions with { ResolveSource = _ => new("public", value) });
+    }
+
+    [Test]
+    public void Raw_source_references_asset_ids_and_callback_failures_are_private()
+    {
+        AssertRejected(PublicOptions with { ResolveSource = _ => throw new InvalidOperationException("synthetic") });
+        AssertRejected(PublicOptions with { ResolveSource = _ => null });
+        AssertRejected(PublicOptions with { ResolveSource = source => new("public", source.Reference) });
+    }
+
+    [Test]
+    public void Unsafe_field_identifiers_abort_export()
+    {
+        var asset = Asset();
+        var lineage = asset.Lineage.Single();
+        var unsafeField = "password=synthetic";
+        var source = lineage.Sources.Single() with { Fields = [unsafeField] };
+        foreach (var item in new[] { lineage with { TargetPath = [unsafeField] }, lineage with { Sources = [source] } })
+        {
+            var result = OpenLineageExporter.Export(asset with { Lineage = [item] }, PublicOptions);
+            Assert.That(result.Value, Is.Null);
+            Assert.That(result.Diagnostics.Single().ToString(), Does.Not.Contain("synthetic"));
+        }
+    }
+
+    [TestCase("https://example.org/callback?code=synthetic")]
+    [TestCase("https://example.org/api?api[key]=synthetic")]
+    [TestCase("Fetch https://example.org/a?sig=synthetic")]
+    [TestCase("Server=localhost;Pwd=synthetic")]
+    [TestCase("Authorization: Bearer synthetic")]
+    [TestCase("{\"api_key\":\"synthetic\"}")]
+    public void Redacts_the_entire_optional_payload_without_changing_the_descriptor(string payload)
+    {
+        foreach (var description in new[] { payload, null })
+        {
+            var asset = Asset(payload, description);
+            var json = OpenLineageExporter.Export(asset, PublicOptions).RequireValue().ToJsonString();
+            Assert.That(json, Does.Contain("[redacted]").And.Not.Contain("synthetic"));
+            Assert.That(asset.Lineage.Single().Logic, Is.EqualTo(payload));
+            Assert.That(asset.Lineage.Single().Description, Is.EqualTo(description));
+        }
+    }
+
+    [Test]
+    public void Safe_uris_fields_and_expressions_keep_their_identity()
+    {
+        const string input = "postgres://[2001:db8::1]:5432/db?schema=raw&version=2";
+        const string output = "postgres://[2001:db8::1]:5433/db?schema=raw&version=2";
+        const string producer = "https://[2001:db8::1]:8443/export?v=2";
+        const string expression = "token_count + password_length";
+        var options = PublicOptions with
+        {
+            Producer = new(producer), Output = new(output, "target"), ResolveSource = _ => new(input, "source"),
+        };
+        var json = OpenLineageExporter.Export(Asset(expression), options).RequireValue();
+        Assert.That(json["producer"]!.GetValue<string>(), Is.EqualTo(producer));
+        Assert.That(json["inputs"]![0]!["namespace"]!.GetValue<string>(), Is.EqualTo(input));
+        Assert.That(json["outputs"]![0]!["namespace"]!.GetValue<string>(), Is.EqualTo(output));
+        var facet = json["outputs"]![0]!["facets"]!["columnLineage"]!;
+        Assert.That(facet["_producer"]!.GetValue<string>(), Is.EqualTo(producer));
+        var field = facet["fields"]!["password_length"]!["inputFields"]![0]!;
+        Assert.That(field["field"]!.GetValue<string>(), Is.EqualTo("token_count"));
+        Assert.That(field["transformations"]![0]!["description"]!.GetValue<string>(), Is.EqualTo(expression));
+        Assert.That(json.ToJsonString(), Does.Not.Contain("synthetic"));
+    }
+
+    private static OpenLineageExportOptions PublicOptions => Options with { ResolveSource = _ => new("public", "input") };
+
+    private static Core.Contracts.DataAsset Asset(string logic = "quantity", string? description = null)
+    {
+        var asset = new OpenDataContractMapper().Map(Contract("quantity")).RequireValue().Assets[1];
+        return asset with
+        {
+            Id = "synthetic",
+            Extensions = Core.Contracts.ExtensionMetadata.For("repository", new Dictionary<string, object?>
+            {
+                ["url"] = "https://synthetic@host", ["password"] = "synthetic",
+            }),
+            Lineage = [new(["password_length"], [new("https://example.org/?sig=synthetic", null, ["token_count"])], logic, description)],
+        };
+    }
+
+    private static void AssertRejected(OpenLineageExportOptions options)
+    {
+        var result = OpenLineageExporter.Export(Asset(), options);
+        Assert.That(result.Value, Is.Null);
+        Assert.That(result.Diagnostics, Is.Not.Empty);
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(result.Diagnostics), Does.Not.Contain("synthetic"));
+    }
+
     private static OpenLineageExportOptions Options => new(
         new("commerce-prod", "build_prices"),
         new("postgres://warehouse.example.com:5432", "commerce.analytics.prices"),

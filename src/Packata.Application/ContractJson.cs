@@ -93,6 +93,5 @@ public static class ContractJson
         .Select(name => obj[name]).OfType<JValue>()
         .Any(value => value.Value is string name && IsSensitiveProperty(name));
 
-    public static bool IsSensitiveProperty(string name) => Regex.IsMatch(name,
-        "(?i)password|pwd|secret|token|credential|connectionUrl|connectionString|api.?key|access.?key|^username$|^uid$", RegexOptions.None, TimeSpan.FromSeconds(1));
+    public static bool IsSensitiveProperty(string name) => SensitiveMetadata.IsSensitiveProperty(name);
 }

@@ -396,6 +396,27 @@ job and output dataset identities and a source dataset resolver through `OpenLin
 The exporter includes dataset dependencies when their identities are known and column dependencies
 when the canonical mapping resolved them.
 
+Supply public identities separately from DubUrl connection and runtime authentication settings.
+Use your provider's public namespace and dataset naming rules. Packata preserves dataset host,
+port, path and ordinary query parameters exactly. It does not infer a public dataset from a
+connection string or drop query parameters that could distinguish two datasets.
+
+The CLI and API reject unsafe producers, job or dataset identifiers and field paths without
+writing an event. Checks include URI userinfo, malformed hierarchical URLs, authorization
+headers, connection strings and known sensitive parameters such as passwords, tokens and
+signatures. The event and column facet share the validated producer. A resolver returning
+`null` skips that source with a warning. A resolver exception stops export. Diagnostics omit
+raw references, descriptor paths, mapper messages and exception text.
+
+Only the selected transformation description or fallback logic is included. Recognized
+credential material replaces that whole string with `[redacted]`. Source references, repository
+extensions and endpoint configuration are never copied automatically. Keep opaque secrets,
+provider-specific credentials and sensitive literals out of all public metadata. Pattern
+checks cannot recognize arbitrary secrets, and ambiguous assignments may be rejected.
+
+Run the focused checks with `dotnet test src/Packata.OpenDataContract.Testing --filter FullyQualifiedName~LineageTests`
+and `dotnet test src/Packata.Cli.Testing --filter FullyQualifiedName~LineageExportCommandTests`.
+
 To export from the CLI, give `packata lineage export` the ODCS file, output asset, and OpenLineage
 identifiers. For example, save this as `orders.odcs.yaml`:
 

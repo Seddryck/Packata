@@ -107,6 +107,44 @@ public sealed class LineageExportCommandTests
         Assert.That(input["field"]!.Value<string>(), Is.EqualTo("actual_power"));
         Assert.That(input["transformations"]![0]!["description"]!.Value<string>(), Does.Contain("ucum::unit-conversion"));
     }
+    [TestCase("commerce-prod", "Bearer synthetic")]
+    [TestCase("prices", "synthetic")]
+    [TestCase("commerce.analytics.prices", "https://example.org/a?sig=synthetic")]
+    [TestCase("order_lines=commerce.raw.order_lines", "order_lines=Server=db;Pwd=synthetic")]
+    [TestCase("postgres://warehouse.example.com:5432", "postgres://user:synthetic@host/db")]
+    [TestCase("--job-name", "--synthetic")]
+    public async Task Rejected_arguments_do_not_reach_either_stream(string argument, string replacement)
+    {
+        using var workspace = new CliWorkspace();
+        var args = Arguments(workspace.Write("orders.odcs.yaml", OrdersContract));
+        args[Array.IndexOf(args, argument)] = replacement;
+        var result = await CliWorkspace.Run(args);
+        Assert.That(result.ExitCode, Is.Not.Zero);
+        Assert.That(result.Output, Is.Empty);
+        Assert.That(result.Error, Is.Not.Empty.And.Not.Contain("synthetic"));
+    }
+
+    [Test]
+    public async Task Mapping_diagnostics_do_not_echo_source_references()
+    {
+        using var workspace = new CliWorkspace();
+        var source = workspace.Write("orders.odcs.yaml", OrdersContract.Replace("[order_lines]", "['https://host/path?sig=synthetic']"));
+        var result = await CliWorkspace.Run(Arguments(source));
+        Assert.That(result.Output, Is.Empty);
+        Assert.That(result.Error, Does.Contain("ODCS009").And.Not.Contain("synthetic"));
+    }
+
+    [Test]
+    public async Task Sensitive_description_is_redacted_on_stdout()
+    {
+        using var workspace = new CliWorkspace();
+        var source = workspace.Write("orders.odcs.yaml", OrdersContract.Replace("Multiply quantity by unit price.", "Bearer synthetic"));
+        var result = await CliWorkspace.Run(Arguments(source));
+        Assert.That(result.ExitCode, Is.Zero);
+        Assert.That(result.Output, Does.Contain("[redacted]").And.Not.Contain("synthetic"));
+        Assert.That(result.Error, Is.Empty);
+    }
+
     private static string[] Arguments(string source, params string[] extra) =>
     [
         "lineage", "export", source, "--asset", "prices",
