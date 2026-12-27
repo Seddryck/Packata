@@ -4,6 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Packata.ResourceReaders\Packata.ResourceReaders.csproj" />
-    <PackageReference Include="PocketCsvReader.Avro" Version="2.112.0" />
+    <PackageReference Include="PocketCsvReader.Avro" Version="2.117.1" />
   </ItemGroup>
 </Project>

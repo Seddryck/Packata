@@ -1,4 +1,6 @@
+using System.Data;
 using System.Text;
+using Moq;
 using NetTopologySuite.Geometries;
 using NUnit.Framework;
 using Packata.Core.Contracts;
@@ -11,6 +13,26 @@ namespace Packata.ResourceReaders.Testing;
 public sealed class WkbReaderTests
 {
     private static readonly byte[] PointBytes = Convert.FromHexString("0101000000000000000000F03F0000000000000040");
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Binary_Wkb_is_preserved_when_the_provider_reuses_its_buffer(bool readOnlyMemory)
+    {
+        var buffer = PointBytes.ToArray();
+        object source = readOnlyMemory ? new ReadOnlyMemory<byte>(buffer) : (object)buffer;
+        var inner = new Mock<IDataReader>();
+        inner.Setup(row => row.GetOrdinal("shape")).Returns(0);
+        inner.Setup(row => row.GetFieldType(0)).Returns(source.GetType());
+        inner.Setup(row => row.GetValue(0)).Returns(source);
+        var plan = ReaderBindingPlan.Create(Mock.Of<IDataEndpointReaderProvider>(), new DataSchema([Shape(null)]),
+            [], [], ReaderBindingCatalog.ForApplication());
+        plan.BindBinaryFields(inner.Object, []);
+        using var reader = new OwnedDataReader(inner.Object, [], plan);
+
+        var saved = reader.GetValue(0);
+        Array.Clear(buffer);
+        Assert.That(saved, Is.EqualTo(PointBytes));
+    }
 
     [TestCase("hex", false)]
     [TestCase("base64", false)]

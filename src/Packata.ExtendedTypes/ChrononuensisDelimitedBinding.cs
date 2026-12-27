@@ -32,7 +32,7 @@ public sealed class ChrononuensisDelimitedBinding : IReaderBindingProvider
         if (pattern?.Contains('%') == true)
             pattern = TranslatePattern(pattern);
         var culture = string.IsNullOrWhiteSpace(field.Language) ? null : CultureInfo.GetCultureInfo(field.Language);
-        schema.WithCustomField(type, field.Name, builder =>
+        schema.WithField(type, field.Name, builder =>
         {
             builder.WithDataSourceTypeName(field.LogicalType!);
             if (pattern is not null)

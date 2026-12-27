@@ -1,6 +1,7 @@
 using System.Data;
 using System.Text;
 using System.Text.Json;
+using Moq;
 using NetTopologySuite.Geometries;
 using NUnit.Framework;
 using Packata.ExtendedTypes;
@@ -15,6 +16,20 @@ public class ReaderBindingTests
     private static readonly DataEndpoint Inline = new("test", "test", EndpointKind.Inline, null, new InlineLocation(Array.Empty<object>()));
     private static readonly DataEndpoint Csv = new("test", "test", EndpointKind.File, null, new PathLocation(["values.csv"]));
     private static readonly DataSchema LongField = new([new("value", "integer", Format: "i64")]);
+
+    private static readonly object?[] MissingSourceValues = [null, DBNull.Value];
+
+    [TestCaseSource(nameof(MissingSourceValues))]
+    public void Bound_reader_normalizes_missing_source_values_to_DBNull(object? value)
+    {
+        var source = new Mock<IDataReader>();
+        source.Setup(row => row.GetValue(0)).Returns(value!);
+        var plan = ReaderBindingPlan.Create(new ValueReader(typeof(long), 1L), LongField,
+            [new("longs", _ => typeof(long))], [], ReaderBindingCatalog.ForApplication());
+        using var reader = new OwnedDataReader(source.Object, [], plan);
+
+        Assert.That(reader.GetValue(0), Is.SameAs(DBNull.Value));
+    }
 
     [Test]
     public async Task Native_binding_wins_without_running_the_converter()

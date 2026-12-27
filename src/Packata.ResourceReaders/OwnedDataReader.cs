@@ -126,7 +126,7 @@ internal sealed class OwnedDataReader : IDataReader, IOriginalColumnNames, IRawD
             ? GetRawValue(ordinal) is not string text || field.Request.MissingValues.Contains(text, StringComparer.Ordinal)
             : _inner.IsDBNull(ordinal) || MatchesMissingMarker(ordinal, field);
 
-    private object ReadSourceValue(int ordinal, ReaderBindingPlan.ResolvedField field)
+    private object? ReadSourceValue(int ordinal, ReaderBindingPlan.ResolvedField field)
     {
         var value = _inner.GetValue(ordinal);
         if (value is not (null or DBNull) && field.Binding.Configuration is InlineFieldBinding inline)

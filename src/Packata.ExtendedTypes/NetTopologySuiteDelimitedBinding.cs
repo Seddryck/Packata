@@ -41,7 +41,7 @@ public sealed class NetTopologySuiteDelimitedBinding : IReaderBindingProvider
         if (logicalType == "geopoint")
         {
             var format = DelimitedSpatialFields.GetGeoPointFormat(field);
-            schema.WithCustomField(type, field.Name, builder => builder.WithDataSourceTypeName(logicalType)
+            schema.WithField(type, field.Name, builder => builder.WithDataSourceTypeName(logicalType)
                 .WithParser<Point>(text =>
                 {
                     var point = GeoPointParser.Parse(text, format);
@@ -52,7 +52,7 @@ public sealed class NetTopologySuiteDelimitedBinding : IReaderBindingProvider
 
         if (logicalType == "geojson")
         {
-            schema.WithCustomField(type, field.Name,
+            schema.WithField(type, field.Name,
                 builder => builder.WithDataSourceTypeName(logicalType).WithFormat("geojson"));
             return;
         }

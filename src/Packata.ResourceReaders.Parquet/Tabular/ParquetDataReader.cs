@@ -1,5 +1,6 @@
 using System.Data;
 using ParquetSharp;
+using PocketCsvReader;
 using PocketReader = PocketCsvReader.Parquet.ParquetReader;
 
 namespace Packata.ResourceReaders.Parquet.Tabular;
@@ -38,7 +39,7 @@ public class ParquetDataReader : IDataReader
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var columns = await ReadColumnMetadataAsync(stream, cancellationToken).ConfigureAwait(false);
-                var reader = pocket.ToDataReader(stream, leaveOpen: true);
+                var reader = pocket.ToDataReader(ReaderSource.From(stream, leaveOpen: true));
                 result._readers.Add(reader);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (columns.Length != reader.FieldCount)
