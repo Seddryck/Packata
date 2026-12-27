@@ -7,6 +7,12 @@ internal static class CliApplication
 {
     private static int HandleInvocation(string[] args, Exception exception)
     {
+        if (args.FirstOrDefault() == "lineage")
+        {
+            if (exception is OperationCanceledException) return ExitCodes.Cancelled;
+            Console.Error.WriteLine("CLI002 Error: Invalid lineage invocation. Run packata lineage export --help for usage.");
+            return ExitCodes.Invocation;
+        }
         if (args.Take(2).SequenceEqual(new[] { "contract", "provision" }))
         {
             if (exception is OperationCanceledException) return ExitCodes.Cancelled;

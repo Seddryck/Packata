@@ -24,7 +24,9 @@ internal sealed class LineageExportCommand : AsyncCommand<LineageExportSettings>
         {
             using var source = await ContractSource.LoadAsync(settings.Source, settings.InputFormat, cancellationToken).ConfigureAwait(false);
             var mapped = ContractSelection.Map(source, cancellationToken);
-            foreach (var diagnostic in mapped.Diagnostics) CommandOutput.Diagnostic(diagnostic);
+            // Mapper messages and paths may include raw descriptor values.
+            foreach (var diagnostic in mapped.Diagnostics)
+                CommandOutput.Diagnostic(new(diagnostic.Code, diagnostic.Severity, "$", "Check the contract and declared lineage."));
             if (!mapped.IsSuccessful) return ExitCodes.InvalidDocument;
 
             var asset = await ResolveAssetAsync(source, mapped.RequireValue(), settings.Asset, cancellationToken).ConfigureAwait(false);
@@ -45,7 +47,10 @@ internal sealed class LineageExportCommand : AsyncCommand<LineageExportSettings>
         }
         catch (Exception exception)
         {
-            CommandOutput.Diagnostic(CommandOutput.Failure(exception));
+            var failure = CommandOutput.Failure(exception);
+            CommandOutput.Diagnostic(exception is ContractOperationException or Packata.Application.ContractAssetSelectionException
+                ? new(failure.Code, MappingSeverity.Error, "$", "Check the contract source, format and asset selection.")
+                : failure);
             return CommandOutput.FailureExitCode(exception);
         }
     }
