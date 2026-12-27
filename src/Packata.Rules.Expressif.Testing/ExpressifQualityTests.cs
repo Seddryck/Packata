@@ -51,6 +51,14 @@ public class ExpressifQualityTests
     }
 
     [Test]
+    public async Task BooleanArgumentCanSupplyTheEntirePredicate()
+    {
+        var rule = NativePredicate("@enabled", new() { ["enabled"] = true });
+        var result = await Execute(rule, new(Now, Value: QualityValue.From(false)));
+        Assert.That(result.Outcome, Is.EqualTo(RuleOutcome.Passed));
+    }
+
+    [Test]
     public async Task MeasuresWithTypedArgumentsAndExplicitExpectations()
     {
         var rule = Rule("add(@delta)", QualityProgramKind.Expression, expectations: [new(ExpectationOperator.Equal, QualityValue.From(4m))]);
@@ -114,6 +122,7 @@ public class ExpressifQualityTests
     [TestCase("missing-operation")]
     [TestCase("add(1)")]
     [TestCase("@delta | add(1)")]
+    [TestCase(".value | add(1)")]
     [TestCase("add(")]
     [TestCase("file-to-size")]
     public void InvalidOrUnsupportedProgramsHaveCompilationFindings(string program)

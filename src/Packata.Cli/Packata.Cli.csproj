@@ -17,6 +17,16 @@
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
 
+  <!-- DubUrl normally reads the sidecar manifest for provider discovery. With full extraction
+       the host needs the manifest inside the bundle and extracts it alongside the assemblies. -->
+  <Target Name="BundleCliDependencyManifest" AfterTargets="KeepDubUrlRuntimeDependencies"
+          Condition="'$(PublishSingleFile)' == 'true' and '$(IncludeAllContentForSelfExtract)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == '$(ProjectDepsFileName)'"
+                             ExcludeFromSingleFile="false" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <ProjectReference Include="..\Packata.Provisioners.Arrow\Packata.Provisioners.Arrow.csproj" />
   </ItemGroup>

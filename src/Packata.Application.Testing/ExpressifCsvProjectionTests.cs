@@ -57,6 +57,8 @@ public sealed class ExpressifCsvProjectionTests
 
     [TestCase(".absent", "unresolved", false)]
     [TestCase(".sample_date", "ambiguous", true)]
+    [TestCase("@observationTime", "external variables", false)]
+    [TestCase(".sample_date.year", "static top-level field references", false)]
     [TestCase(".sample_date | no-such-function()", "Invalid Expressif expression", false)]
     [TestCase("", "Invalid Expressif expression", false)]
     public async Task ReportsExpressionSetupErrors(string expression, string diagnostic, bool duplicate)
