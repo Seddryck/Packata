@@ -100,11 +100,21 @@ without a reference date. Between is exclusive; every declared expectation must 
 
 ## Expressif adapter
 
-`Packata.Rules.Expressif` pins Expressif **2.93.1**. It uses the verified
-`Expression.Create`, `Predication.Create` and `WithContext(EvaluationContext)` APIs.
-Prepared programs are immutable; each run binds an independent runtime context.
+`Packata.Rules.Expressif` and CSV computed projections use Expressif **3.0.0**.
+The default Expressif environment prepares programs once. Each quality run
+binds its own immutable evaluation context.
 Typed declaration arguments and run bindings never become expression text.
 `@observationTime` is reserved and receives the run's fixed timestamp.
+
+When upgrading from 2.93.1, review predicates that start with an argument.
+Expressif 3.0 preserves the initial value throughout the pipeline. For example,
+`@delta | positive` tests `delta` even when the input has the opposite sign.
+Earlier versions could drop the leading variable and test the input instead.
+
+Packata rejects predicates whose final operation declares a numeric, text or array
+result at compilation. For example, use `add(1)` as an expression with an explicit
+expectation or use `add(1) | positive` as a predicate. When the result type depends
+on the input, Expressif checks for a Boolean result during evaluation.
 
 An ODCS custom rule uses `type: custom`, `engine: expressif`, and a JSON string in
 `implementation`, for example:
@@ -173,13 +183,10 @@ The [ODCS metric reference](https://bitol-io.github.io/open-data-contract-standa
 defines names, scopes and units; version 1 explicitly chooses excess duplicate counts,
 null-key participation, and conjunctive validity where that reference is underspecified.
 
-The pinned Expressif version lacks canonical typed-set membership and bounded regex
-matching. The catalog adds reusable `TypedMembership` and `BoundedPattern` Expressif
-predicates through a local factory/type mapper and composes them with
-`PredicationBuilder`. Their arguments use typed context variables, never string
-interpolation. Regex uses .NET culture-invariant semantics with a 100 ms match timeout.
-There is no global registry mutation. Ordinary custom programs cannot invoke these
-catalog-only predicates. Projection and percentage finalization use prepared Expressif
+The catalog constructs `TypedMembership` and `BoundedPattern` directly from typed
+arguments. A value is invalid when it fails either supplied criterion. Regex uses
+.NET culture-invariant semantics with a 100 ms match timeout. The predicates are
+local to the catalog. Projection and percentage finalization use prepared Expressif
 expressions; host machinery only scans, counts selections and groups keys.
 
 Counting scans in constant space. Duplicate grouping and membership sets are bounded

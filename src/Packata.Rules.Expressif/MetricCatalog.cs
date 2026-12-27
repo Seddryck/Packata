@@ -2,7 +2,7 @@
 using System.Collections;
 using System.Collections.ObjectModel;
 using System.Text.RegularExpressions;
-using Expressif;
+using Expressif.Hosting;
 using Expressif.Predicates;
 using Packata.Core.Contracts;
 
@@ -40,28 +40,31 @@ public sealed class OdcsMetricCatalog : IMetricCatalog
                 Array.AsReadOnly(arguments), Array.AsReadOnly(units ?? ["rows", "percent"]), program, RequiresCriterion: criterion);
         var definitions = new[]
         {
-            Definition("rowCount", true, false, [], new("@selected", _ => Predication.Create("true")), ["rows"]),
-            Definition("nullValues", false, true, [], new(IdentityProjection, _ => Predication.Create("null"))),
+            Definition("rowCount", true, false, [], new("@selected", _ => ExpressifEnvironment.Default.CreatePredication("true")), ["rows"]),
+            Definition("nullValues", false, true, [], new(IdentityProjection, _ => ExpressifEnvironment.Default.CreatePredication("null"))),
             Definition("missingValues", false, true, [new("missingValues", QualityValueKind.List, true)],
-                new(IdentityProjection, args => MetricPredicates.Builder(args).Create<TypedMembership>(ctx => ctx.Variables["missingValues"]).Build())),
+                new(IdentityProjection, args => new TypedMembership(args["missingValues"].ToObject))),
             Definition("invalidValues", false, true, [new("validValues", QualityValueKind.List), new(PatternArgument, QualityValueKind.Scalar)],
                 new(IdentityProjection, InvalidSelection), criterion: true),
             Definition("duplicateValues", true, true, [new("properties", QualityValueKind.List, StringItems: true)],
-                new(IdentityProjection, _ => Predication.Create("true"), MetricReduction.CountExcessOccurrences))
+                new(IdentityProjection, _ => ExpressifEnvironment.Default.CreatePredication("true"), MetricReduction.CountExcessOccurrences))
         };
         return new ReadOnlyDictionary<string, MetricDefinition>(definitions.ToDictionary(d => d.Metric, StringComparer.Ordinal));
     }
 
     private static IPredicate InvalidSelection(IReadOnlyDictionary<string, QualityValue> arguments)
     {
-        // Validity requires every supplied criterion. Invalidity is the OR of their negations.
-        if (arguments.ContainsKey("validValues"))
-        {
-            var program = MetricPredicates.Builder(arguments).Not<TypedMembership>(ctx => ctx.Variables["validValues"]);
-            if (arguments.ContainsKey(PatternArgument)) program = program.Or(MetricPredicates.Builder(arguments).Not<BoundedPattern>(ctx => ctx.Variables[PatternArgument]));
-            return program.Build();
-        }
-        return MetricPredicates.Builder(arguments).Not<BoundedPattern>(ctx => ctx.Variables[PatternArgument]).Build();
+        var membership = arguments.TryGetValue("validValues", out var values)
+            ? new TypedMembership(values.ToObject) : null;
+        var pattern = arguments.TryGetValue(PatternArgument, out var regex)
+            ? new BoundedPattern(() => (string)regex.ToObject()!) : null;
+        return new InvalidValue(membership, pattern);
+    }
+
+    private sealed class InvalidValue(TypedMembership? membership, BoundedPattern? pattern) : BasePredicate
+    {
+        public override bool Evaluate(object? value)
+            => membership?.Evaluate(value) == false || pattern?.Evaluate(value) == false;
     }
 }
 
@@ -87,30 +90,4 @@ public sealed class BoundedPattern : IPredicate
     private readonly Regex _pattern;
     public BoundedPattern(Func<string> pattern) => _pattern = new(pattern(), RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     public bool Evaluate(object? value) => value is string text && _pattern.IsMatch(text);
-}
-
-internal static class MetricPredicates
-{
-    internal static PredicationBuilder Builder(IReadOnlyDictionary<string, QualityValue> bindings) => new(new Context(bindings.ToDictionary(p => p.Key, p => p.Value.ToObject())),
-        new MetricPredicationFactory(), new global::Expressif.Serializers.PredicationSerializer());
-
-    private sealed class MetricPredicationFactory : PredicationFactory
-    {
-        public MetricPredicationFactory()
-            : base(new MetricTypeMapper(), new global::Expressif.Predicates.Operators.UnaryOperatorFactory(),
-            new global::Expressif.Predicates.Operators.BinaryOperatorFactory()) { }
-    }
-
-    private sealed class MetricTypeMapper : PredicateTypeMapper
-    {
-        protected override IDictionary<string, Type> Initialize()
-        {
-            var mapping = base.Initialize();
-            mapping["typedmembership"] = typeof(TypedMembership);
-            mapping["typed-membership"] = typeof(TypedMembership);
-            mapping["boundedpattern"] = typeof(BoundedPattern);
-            mapping["bounded-pattern"] = typeof(BoundedPattern);
-            return mapping;
-        }
-    }
 }
