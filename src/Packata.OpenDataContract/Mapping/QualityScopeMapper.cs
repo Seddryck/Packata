@@ -17,7 +17,7 @@ internal static class QualityScopeMapper
         {
             if (entries.Length != 1 || schema is null)
                 throw new ArgumentException("Declare Packata scopes once on a table-level quality rule.");
-            foreach (var (name, value) in Object(entries[0].ReadMappingValue()))
+            foreach (var (name, value) in Object(entries[0].Value))
             {
                 var definition = Object(value);
                 if (definition.Count != 3 || !definition.TryGetValue("parameters", out var parameters))

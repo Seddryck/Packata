@@ -63,7 +63,7 @@ internal sealed class OdcsSemanticValidation(JsonObject root, List<ValidationFin
     private static string? Text(JsonNode? node) => DescriptorValidation.Text(node);
     private static bool IsTrue(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
     private static decimal? Number(JsonNode? node) => node?.GetValueKind() == JsonValueKind.Number &&
-        decimal.TryParse(node.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : null;
+        DescriptorNumbers.TryDecimal(node.ToJsonString(), out var value) ? value : null;
 
     private void Run()
     {

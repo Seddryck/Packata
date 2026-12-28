@@ -122,10 +122,12 @@ internal static partial class LinkMLYaml
                 break;
             case ScalarKind.Integer:
             case ScalarKind.Number:
-                writer.WriteRawValue(NormalizeNumber(value));
+                var number = NormalizeNumber(value);
+                if (kind == ScalarKind.Integer && scalar.Tag == TagPrefix + "float") number += ".0";
+                writer.WriteRawValue(number);
                 break;
             default:
-                throw new LinkMLDocumentException(path, "Non-finite YAML numbers cannot be represented in JSON.");
+                throw new LinkMLDocumentException(path, "NUM007: Non-finite YAML numbers cannot be represented in JSON.");
         }
     }
 

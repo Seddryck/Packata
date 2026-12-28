@@ -9,6 +9,17 @@ namespace Packata.OpenDataContract.Testing.Serialization.Yaml;
 
 public class V32ValidationTests
 {
+    [TestCase("logicalTypeOptions: {minimum: 1e-400}", "NUM005", "logicalTypeOptions.minimum")]
+    [TestCase("logicalTypeOptions: {maximum: 1e400}", "NUM005", "logicalTypeOptions.maximum")]
+    [TestCase("quality: [{mustBeBetween: [1e-400, 1]}]", "NUM005", "quality.mustBeBetween[0]")]
+    [TestCase("quality: [{mustBe: .inf}]", "NUM007", "quality.mustBe")]
+    public void Unsupported_numeric_declarations_report_the_operand(string declaration, string code, string path)
+    {
+        var yaml = ContractWithProperty("name: reading\nlogicalType: number\n" + declaration);
+        var exception = Assert.Throws<YamlException>(() => Deserialize(yaml));
+        Assert.That(exception!.ToString(), Does.Contain(code).And.Contain(path));
+    }
+
     private static IEnumerable<TestCaseData> InvalidProperties()
     {
         yield return Invalid("""

@@ -169,16 +169,16 @@ public class CompatibilityCoverageTests
             new[] { "$.schema[0].properties[0].logicalTypeOptions." + key }));
     }
 
-    [TestCase("en-US", true)]
-    [TestCase("fr-FR", false)]
-    public void OdcsDecimalBounds_RejectValuesTheNativeCultureWouldMisread(string culture, bool supported)
+    [TestCase("en-US")]
+    [TestCase("fr-FR")]
+    public void OdcsDecimalBounds_UseInvariantSyntax(string culture)
     {
         var previous = System.Globalization.CultureInfo.CurrentCulture;
         try
         {
             System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
             var descriptor = OdcsField(Map(("logicalType", "number"), ("logicalTypeOptions", Map(("minimum", "1.5")))));
-            Assert.That(CompatibilityCoverage.Unsupported(descriptor, ContractStandard.Odcs).Any(), Is.EqualTo(!supported));
+            Assert.That(CompatibilityCoverage.Unsupported(descriptor, ContractStandard.Odcs), Is.Empty);
         }
         finally { System.Globalization.CultureInfo.CurrentCulture = previous; }
     }

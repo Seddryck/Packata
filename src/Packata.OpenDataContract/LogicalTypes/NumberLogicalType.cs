@@ -30,5 +30,12 @@ public class NumberLogicalType : BaseLogicalType<decimal>
         return integer;
     }
     protected override decimal? ConvertValue(object? value)
-        => value is string str && !string.IsNullOrEmpty(str) ? decimal.TryParse(str, out var result) ? result : null : null;
+    {
+        var text = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+        if (string.IsNullOrEmpty(text)) return null;
+        if (Core.Contracts.DescriptorNumbers.TryDecimal(text, out var result)) return result;
+        if (Core.Parsing.ScalarSyntax.IsNumber(text))
+            throw new YamlDotNet.Core.YamlException("NUM005: logicalTypeOptions bound exceeds decimal precision or range.");
+        return null;
+    }
 }

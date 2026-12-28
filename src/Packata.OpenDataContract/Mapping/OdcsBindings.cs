@@ -94,13 +94,6 @@ internal sealed class OdcsBindings
     internal IEnumerable<BindingSelector> ForOwner(BindingOwner owner)
         => entries.Where(entry => entry.Owner == owner).Select(entry => entry.Selector).OfType<BindingSelector>();
 
-    internal bool HasTypedNativeValue(CustomProperty property)
-        => ForOwner(BindingOwner.Schema).Concat(ForOwner(BindingOwner.Field))
-            .Any(selector => selector.Matches(property.Property, property.Vendor));
-
-    internal static object? ReadValue(BindingSelector selector, CustomProperty property)
-        => selector.Matches(selector.BuiltInProperty, "packata") ? property.Value : property.ReadMappingValue();
-
     // Structural bindings already enforce placement. Apply the same check to custom replacements.
     private bool ChecksPlacement(BindingSelector selector)
         => selector == AllowAdditionalProperties || selector == EnforcePropertyOrder

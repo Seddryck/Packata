@@ -44,13 +44,13 @@ internal sealed class EnumerationValueConverter : IYamlTypeConverter
     private const string NullTag = "tag:yaml.org,2002:null";
     private const string StringTag = "tag:yaml.org,2002:str";
 
-    internal static object? ReadScalar(Scalar scalar)
+    internal static object? ReadScalar(Scalar scalar, string path = "enum.value")
     {
         if (IsString(scalar)) return scalar.Value;
         if (TryReadNonNumeric(scalar, out var value)) return value;
-        if (scalar.Tag != FloatTag && ScalarSyntax.IsInteger(scalar.Value)) return ReadInteger(scalar);
-        if (scalar.Tag == FloatTag || ScalarSyntax.IsNumber(scalar.Value)) return ReadNumber(scalar);
-        ValidateTextFallback(scalar);
+        if (scalar.Tag != FloatTag && ScalarSyntax.IsInteger(scalar.Value)) return ReadInteger(scalar, path);
+        if (scalar.Tag == FloatTag || ScalarSyntax.IsNumber(scalar.Value)) return ReadNumber(scalar, path);
+        ValidateTextFallback(scalar, path);
         return scalar.Value;
     }
 
@@ -71,22 +71,22 @@ internal sealed class EnumerationValueConverter : IYamlTypeConverter
         return true;
     }
 
-    private static long ReadInteger(Scalar scalar)
+    private static long ReadInteger(Scalar scalar, string path)
     {
         if (long.TryParse(scalar.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer)) return integer;
-        throw new YamlException(scalar.Start, scalar.End, "Enum integer is outside the signed 64-bit range.");
+        throw new YamlException(scalar.Start, scalar.End, $"NUM005 at {path}: The integer is outside the signed 64-bit range.");
     }
 
-    private static object? ReadNumber(Scalar scalar)
+    private static object? ReadNumber(Scalar scalar, string path)
     {
         if (ScalarValue.TryParseNumber(scalar.Value, out var number)) return number.Value;
-        throw new YamlException(scalar.Start, scalar.End, "Enum number exceeds the supported decimal/floating range or precision.");
+        throw new YamlException(scalar.Start, scalar.End, $"NUM005 at {path}: The number exceeds the supported decimal/floating range or precision.");
     }
 
-    private static void ValidateTextFallback(Scalar scalar)
+    private static void ValidateTextFallback(Scalar scalar, string path)
     {
         if (scalar.Value.ToLowerInvariant() is ".inf" or "+.inf" or "-.inf" or ".nan")
-            throw new YamlException(scalar.Start, scalar.End, "Non-finite enum numbers are not supported.");
+            throw new YamlException(scalar.Start, scalar.End, $"NUM007 at {path}: Non-finite numbers are not supported.");
         if (HasExplicitScalarType(scalar)) throw new YamlException(scalar.Start, scalar.End, "Invalid explicitly typed enum scalar.");
     }
 

@@ -322,10 +322,10 @@ public sealed class LinkMLSchemaView
 
     private bool RetainBound(string property, JsonNode previous, JsonNode next, string path)
     {
-        if (decimal.TryParse(previous.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var first)
-            && decimal.TryParse(next.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var second))
+        if (DescriptorNumbers.TryDecimal(previous.ToJsonString(), out var first)
+            && DescriptorNumbers.TryDecimal(next.ToJsonString(), out var second))
             return property.StartsWith("minimum", StringComparison.Ordinal) ? first >= second : first <= second;
-        Error(path, "LINKML_BOUND", $"Cannot intersect inherited {property} constraints.");
+        Error($"{path}/{property}", "NUM005", $"Cannot intersect inherited {property} constraints exactly.");
         return false;
     }
 

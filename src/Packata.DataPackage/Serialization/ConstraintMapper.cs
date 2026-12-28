@@ -15,8 +15,8 @@ internal class ConstraintMapper
             {
                 "required" => new RequiredConstraint(Convert.ToBoolean(RequireValue(name, value))),
                 "unique" => new UniqueConstraint(Convert.ToBoolean(RequireValue(name, value))),
-                "minLength" => new MinLengthConstraint(Convert.ToInt32(RequireValue(name, value))),
-                "maxLength" => new MaxLengthConstraint(Convert.ToInt32(RequireValue(name, value))),
+                "minLength" => new MinLengthConstraint(Length(name, value)),
+                "maxLength" => new MaxLengthConstraint(Length(name, value)),
                 "minimum" => new MinimumConstraint(RequireValue(name, value)),
                 "maximum" => new MaximumConstraint(RequireValue(name, value)),
                 "exclusiveMinimum" => new ExclusiveMinimumConstraint(RequireValue(name, value)),
@@ -31,6 +31,14 @@ internal class ConstraintMapper
         {
             throw new ArgumentException($"Invalid value format for constraint '{name}': {value}", nameof(value), ex);
         }
+    }
+
+    private static int Length(string name, object? value)
+    {
+        var text = Convert.ToString(RequireValue(name, value), System.Globalization.CultureInfo.InvariantCulture);
+        if (text is not null && Core.Contracts.DescriptorNumbers.TryDecimal(text, out var length)
+            && length is >= 0 and <= int.MaxValue && length == decimal.Truncate(length)) return (int)length;
+        throw new ArgumentException($"NUM005 at constraints.{name}: Expected a nonnegative 32-bit integer.");
     }
 
     private static object RequireValue(string name, object? value)

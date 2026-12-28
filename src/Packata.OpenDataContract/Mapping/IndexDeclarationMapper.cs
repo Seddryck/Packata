@@ -19,7 +19,7 @@ internal static class IndexDeclarationMapper
         try
         {
             if (declarations.Length > 1) throw Invalid("Declare packata indexes only once per schema object.");
-            var declaration = Object(declarations[0].entry.ReadMappingValue(), "version", "indexes");
+            var declaration = Object(declarations[0].entry.Value, "version", "indexes");
             if (!declaration.TryGetValue("version", out var version) || !IsVersionOne(version))
                 throw Invalid("The indexes declaration requires integer version 1.");
             if (!declaration.TryGetValue("indexes", out var sequence))

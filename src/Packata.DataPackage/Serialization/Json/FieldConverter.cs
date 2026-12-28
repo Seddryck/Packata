@@ -15,7 +15,7 @@ internal class FieldConverter : JsonConverter
 
     public override object ReadJson(JsonReader reader, Type objectType, object? existingValue, JsonSerializer serializer)
     {
-        var fields = JArray.Load(reader);
+        var fields = JsonDescriptor.Consume<JArray>(reader);
         var list = new List<Field>();
         foreach (var field in fields)
         {

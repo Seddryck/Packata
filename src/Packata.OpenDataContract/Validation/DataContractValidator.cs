@@ -105,7 +105,7 @@ internal static partial class DataContractValidator
         {
             StringLogicalType => value is string,
             IntegerLogicalType => long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _),
-            NumberLogicalType => decimal.TryParse(text, NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out _),
+            NumberLogicalType => Core.Contracts.ScalarValue.TryParseNumber(text, out _),
             BooleanLogicalType => bool.TryParse(text, out _),
             DateLogicalType => DateOnly.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out _),
             TimestampLogicalType => DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out _),

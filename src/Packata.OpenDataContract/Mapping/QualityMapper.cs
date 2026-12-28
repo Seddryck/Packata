@@ -51,7 +51,7 @@ internal static class QualityMapper
     {
         var entries = rule.CustomProperties.Where(entry => entry is { Vendor: "packata", Property: "decisionPolicy" }).ToArray();
         if (entries.Length == 0) return null;
-        if (entries.Length == 1 && schema is not null && entries[0].ReadMappingValue() is string name
+        if (entries.Length == 1 && schema is not null && entries[0].Value is string name
             && DecisionPolicies.Find(name) is not null) return name;
         diagnostics.Add(new("ODCS_QUALITY_POLICY", MappingSeverity.Error, path,
             "Declare at most one Packata decisionPolicy on a table-level quality rule. Use strict, severity-based, advisory, or observational."));

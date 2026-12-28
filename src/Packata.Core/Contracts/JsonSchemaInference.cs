@@ -77,7 +77,15 @@ public static class JsonSchemaInference
             if (type == "object" && !AllowsAdditionalProperties(schema, path))
                 Warn(path + "/additionalProperties", "The canonical model cannot close a nested object.");
 
+            var annotations = new Dictionary<string, object?>();
+            foreach (var key in new[] { "default", "examples" })
+            {
+                if (!schema.TryGetValue(key, out var annotation)) continue;
+                annotations[key] = annotation.Clone();
+                ReportNumbers(annotation, path + "/" + key, constraint: false);
+            }
             return new(name, logicalType, Format: format, Required: required, Nullable: nullable,
+                Extensions: annotations.Count == 0 ? null : ExtensionMetadata.For("jsonSchema", annotations),
                 Description: ReadText(schema, "description", path), Constraints: constraints,
                 Children: type == "object" ? ReadProperties(schema, path) : [],
                 Items: type == "array" && schema.TryGetValue("items", out var item)
@@ -137,6 +145,8 @@ public static class JsonSchemaInference
                         break;
                     case "title" or "description":
                         _ = ReadText(schema, keyword, path);
+                        break;
+                    case "examples" or "default" when path != "$":
                         break;
                     case "$id" or "$comment" or "$defs" or "examples" or "default" or "deprecated" or "readOnly" or "writeOnly":
                         Warn(keywordPath, $"The '{keyword}' keyword is omitted from the inferred schema.");
@@ -207,7 +217,7 @@ public static class JsonSchemaInference
             };
         }
 
-        private static List<DataConstraint> ReadConstraints(IReadOnlyDictionary<string, JsonElement> schema, string type, string path)
+        private List<DataConstraint> ReadConstraints(IReadOnlyDictionary<string, JsonElement> schema, string type, string path)
         {
             var constraints = new List<DataConstraint>();
             foreach (var (keyword, value) in schema)
@@ -226,11 +236,20 @@ public static class JsonSchemaInference
                     case "minItems" or "maxItems" or "uniqueItems" or "minProperties" or "maxProperties":
                         if (!JsonSchemaExport.IsValidConstraint(keyword, value, type))
                             throw Error(path + "/" + keyword, $"Invalid or unmappable '{keyword}' for '{type}'.");
+                        ReportNumbers(value, path + "/" + keyword, constraint: true);
                         constraints.Add(new(keyword, value.Clone()));
                         break;
                 }
             }
             return constraints;
+        }
+
+        private void ReportNumbers(JsonElement value, string path, bool constraint)
+        {
+            var retained = new List<MappingDiagnostic>();
+            DescriptorNumbers.Report(value, path, retained, constraint);
+            foreach (var warning in retained)
+                diagnostics.Add(new(warning.Code, InferenceSeverity.Warning, warning.SourcePath, warning.Message));
         }
 
         private void ReportRootConstraints(IEnumerable<DataConstraint> constraints, string path)

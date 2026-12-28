@@ -121,6 +121,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
     private DataAsset MapAsset(SchemaObject schema, IReadOnlyList<DataEndpoint> endpoints,
         ICollection<MappingDiagnostic> diagnostics)
     {
+        ReportProperties(schema.CustomProperties, $"schema/{schema.Name}", diagnostics);
         var (allowAdditional, enforceOrder) = PropertyRequirementsMapper.Map(schema, diagnostics, bindings);
         var sourceContext = SpatialDeclarations.SourceContext(endpoints);
         var rowProperties = schema.Properties.Where(property => property.SemanticType != "measure").ToArray();
@@ -256,6 +257,8 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
     private DataField MapField(SchemaProperty property, string path, ICollection<MappingDiagnostic> diagnostics, string assetId,
         IReadOnlyList<string> fieldPath, PhysicalTypeContext? sourceContext)
     {
+        ReportProperties(property.CustomProperties, path, diagnostics);
+        DescriptorNumbers.Report(property.Examples, path + "/examples", diagnostics);
         var domain = MapValueDomain(property, path, diagnostics);
         var constraints = MapConstraints(property);
         if (domain?.AllowedValues is not null)
@@ -311,7 +314,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
             var entries = property.CustomProperties.Where(entry => selector.Matches(entry.Property, entry.Vendor)).ToArray();
             if (entries.Length > 1)
                 diagnostics.Add(new("MEASUREMENT_DUPLICATE", MappingSeverity.Error, path, $"Duplicate measurement property '{selector.BuiltInProperty}'."));
-            return entries.Length == 0 ? null : OdcsBindings.ReadValue(selector, entries[0]) ?? new object();
+            return entries.Length == 0 ? null : entries[0].Value ?? new object();
         }
         return Packata.Measurements.MeasurementValidation.Read(GetLogicalTypeName(property.LogicalType),
             Read(bindings.Unit), Read(bindings.UnitReference), Read(bindings.QuantityKind), path, diagnostics, options.MeasurementVocabulary);
@@ -329,7 +332,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
     {
         if (property.PhysicalType is null) return null;
         var declaration = bindings.PhysicalTypeContext is { } selector
-            ? property.CustomProperties.LastOrDefault(entry => selector.Matches(entry.Property, entry.Vendor))?.ReadMappingValue() : null;
+            ? property.CustomProperties.LastOrDefault(entry => selector.Matches(entry.Property, entry.Vendor))?.Value : null;
         return SpatialDeclarations.PhysicalContext(declaration, sourceContext, path, diagnostics);
     }
 
@@ -341,7 +344,7 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
             var isExpression = bindings.DefaultExpression?.Matches(entry.Property, entry.Vendor) == true;
             var selector = isExpression ? bindings.DefaultExpression : bindings.DefaultValue;
             return selector is not null && selector.Matches(entry.Property, entry.Vendor)
-                ? new[] { (isExpression, entry.Property!, $"{path}/customProperties/{index}", OdcsBindings.ReadValue(selector, entry)) }
+                ? new[] { (isExpression, entry.Property!, $"{path}/customProperties/{index}", entry.Value) }
                 : [];
         });
         return ColumnDefaultDeclarations.Apply(field, defaults, path, diagnostics);
@@ -385,6 +388,13 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         // Expose declared type parameters canonically; do not copy native-model defaults.
         if (property.DeclaredLogicalTypeOptions is { } options)
         {
+            if (property.LogicalType is NumberLogicalType or IntegerLogicalType && options.TryGetValue("multipleOf", out var raw))
+            {
+                var text = Convert.ToString(raw, System.Globalization.CultureInfo.InvariantCulture);
+                if (text is null || !DescriptorNumbers.TryDecimal(text, out var step) || step <= 0)
+                    throw new ArgumentException("NUM005: logicalTypeOptions.multipleOf must be an exact positive decimal.");
+                constraints.Add(new("multipleOf", step));
+            }
             var timezone = property.LogicalType switch
             {
                 TimestampLogicalType timestamp => timestamp.Timezone,
@@ -406,9 +416,16 @@ public sealed class OpenDataContractMapper : IDataContractMapper<DataContract>
         return constraints;
     }
 
+    private static void ReportProperties(CustomProperties entries, string path, ICollection<MappingDiagnostic> diagnostics)
+    {
+        for (var index = 0; index < entries.Count; index++)
+            DescriptorNumbers.Report(entries[index].Value, $"{path}/customProperties/{index}/value", diagnostics);
+    }
+
     private static Dictionary<string, object?> MapFieldExtensions(SchemaProperty property)
     {
         var extensions = MapStorageMetadata(property);
+        if (property.Examples is not null) extensions["examples"] = MetadataSnapshot.CopyValue(property.Examples);
         if (property.CustomProperties.Count > 0)
             extensions["customProperties"] = MapCustomPropertyValues(property.CustomProperties);
         if (property.Enum is not null)

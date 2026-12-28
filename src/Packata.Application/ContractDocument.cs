@@ -119,8 +119,9 @@ public sealed record ContractDocument(object NativeDocument, YamlMappingNode Roo
         if (NativeDocument is Packata.DataPackage.DataPackage package)
         {
             return DataPackageValidator.Validate(package).Issues.Select(issue =>
-                new MappingDiagnostic("DPV001", MappingSeverity.Error, issue.Path, issue.Message))
+                new MappingDiagnostic(issue.Code, MappingSeverity.Error, issue.Path, issue.Message))
                 .Concat(mapping.Diagnostics.Where(diagnostic => IsColumnDefaultDiagnostic(diagnostic)
+                    || diagnostic.Code.StartsWith("NUM", StringComparison.Ordinal)
                     || diagnostic.Code.StartsWith("SPATIAL_", StringComparison.Ordinal))).ToArray();
         }
 
@@ -135,6 +136,7 @@ public sealed record ContractDocument(object NativeDocument, YamlMappingNode Roo
             diagnostics.Add(new("ODCSV003", MappingSeverity.Error, "$.apiVersion", "Supported ODCS apiVersion is v3.2.0."));
         diagnostics.AddRange(mapping.Diagnostics
             .Where(diagnostic => diagnostic.Code is "ODCS006" or "ODCS007" or "ODCS008" or "ODCS_SLA_SEMANTICS" or "ODCS_QUALITY_SCOPE" or "ODCS_QUALITY_POLICY" || IsColumnDefaultDiagnostic(diagnostic)
+                || diagnostic.Code.StartsWith("NUM", StringComparison.Ordinal)
                 || diagnostic.Code.StartsWith("SPATIAL_", StringComparison.Ordinal)));
         return diagnostics;
     }

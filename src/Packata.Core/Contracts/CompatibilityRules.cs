@@ -449,6 +449,6 @@ internal static class CompatibilityRules
     {
         result = 0;
         return value is byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal
-            && decimal.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out result);
+            && DescriptorNumbers.TryDecimal(Convert.ToString(value, CultureInfo.InvariantCulture) ?? "", out result);
     }
 }

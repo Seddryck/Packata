@@ -1,10 +1,9 @@
-using Packata.OpenDataContract.Mapping;
 using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 
 namespace Packata.OpenDataContract.Serialization.Yaml;
 
-/// <summary>Retains YAML scalar kinds for extension mapping while preserving the native metadata representation.</summary>
+/// <summary>Resolves numeric and spatial options from the original YAML structure.</summary>
 internal static class PackataPropertyValues
 {
     public static void Normalize(DataContract contract, YamlMappingNode? root)
@@ -16,28 +15,50 @@ internal static class PackataPropertyValues
             {
                 var dataset = contract.Schema[index];
                 if (Get(node, "spatialExtent") is { } extent) dataset.SpatialExtent = Read(extent);
-                Properties(dataset.CustomProperties, node, normalizeNative: true);
-                Fields(dataset.Properties, node, normalizeNative: true);
-                Quality(dataset.Quality, node);
+                Fields(dataset.Properties, node);
             }
         }
     }
 
-    private static void Fields(IReadOnlyList<SchemaProperty> fields, YamlMappingNode owner, bool normalizeNative)
+    private static void Fields(IReadOnlyList<SchemaProperty> fields, YamlMappingNode owner)
     {
         if (Get(owner, "properties") is not YamlSequenceNode sequence) return;
         for (var index = 0; index < fields.Count; index++)
-            if (sequence.Children[index] is YamlMappingNode node) Field(fields[index], node, normalizeNative);
+            if (sequence.Children[index] is YamlMappingNode node) Field(fields[index], node);
     }
 
-    private static void Field(SchemaProperty field, YamlMappingNode node, bool normalizeNative)
+    private static void Field(SchemaProperty field, YamlMappingNode node)
     {
+        PreserveNumericOptions(field, node);
         PreserveSpatialOptions(field, node);
-        Properties(field.CustomProperties, node, normalizeNative);
-        Quality(field.Quality, node);
-        Fields(field.Properties, node, normalizeNative);
-        if (field.Items is not null && Get(node, "items") is YamlMappingNode items) Field(field.Items, items, normalizeNative);
+        Fields(field.Properties, node);
+        if (field.Items is not null && Get(node, "items") is YamlMappingNode items) Field(field.Items, items);
         if (field.Map is { } map && Get(node, "map") is YamlMappingNode mapNode) MapFields(map, mapNode);
+    }
+
+    private static void PreserveNumericOptions(SchemaProperty field, YamlMappingNode node)
+    {
+        if (Get(node, "logicalType") is not YamlScalarNode { Value: "integer" or "number" or "decimal" } type
+            || Get(node, "logicalTypeOptions") is not YamlMappingNode options
+            || field.DeclaredLogicalTypeOptions is not { } declared) return;
+        var values = new Dictionary<string, object>(declared);
+        foreach (var key in new[] { "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "precision", "scale" })
+        {
+            if (Get(options, key) is not YamlScalarNode scalar) continue;
+            var path = $"{field.Name}.logicalTypeOptions.{key}";
+            var token = new YamlDotNet.Core.Events.Scalar(scalar.Anchor, scalar.Tag, scalar.Value ?? "",
+                scalar.Style, true, false, scalar.Start, scalar.End);
+            var value = AdapterMapping.MetadataYamlConverter.ReadScalar(token, path);
+            if (value is bool && key is "exclusiveMinimum" or "exclusiveMaximum") continue;
+            if (value is string && !Core.Parsing.ScalarSyntax.IsNumber(scalar.Value)) continue;
+            var text = scalar.Value ?? "";
+            var integer = key is "precision" or "scale" || (type.Value == "integer" && key != "multipleOf");
+            if (integer ? !int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _)
+                : !Core.Contracts.DescriptorNumbers.TryDecimal(text, out var number) || (key == "multipleOf" && number <= 0))
+                throw new YamlDotNet.Core.YamlException(scalar.Start, scalar.End, $"NUM005 at {path}: Cannot represent this numeric option exactly.");
+            values[key] = value!;
+        }
+        field.SetLogicalType(type.Value, values);
     }
 
     private static void PreserveSpatialOptions(SchemaProperty field, YamlMappingNode node)
@@ -53,31 +74,8 @@ internal static class PackataPropertyValues
 
     private static void MapFields(MapDefinition map, YamlMappingNode node)
     {
-        if (Get(node, "key") is YamlMappingNode key) Field(map.Key, key, normalizeNative: false);
-        if (Get(node, "value") is YamlMappingNode value) Field(map.Value, value, normalizeNative: false);
-    }
-
-    private static void Quality(IReadOnlyList<DataQualityRule> rules, YamlMappingNode owner)
-    {
-        if (Get(owner, "quality") is not YamlSequenceNode sequence) return;
-        for (var index = 0; index < rules.Count; index++)
-        {
-            if (sequence.Children[index] is YamlMappingNode node)
-                Properties(rules[index].CustomProperties, node, normalizeNative: false);
-        }
-    }
-
-    private static void Properties(CustomProperties properties, YamlMappingNode owner, bool normalizeNative)
-    {
-        if (Get(owner, "customProperties") is not YamlSequenceNode sequence) return;
-        for (var index = 0; index < properties.Count; index++)
-        {
-            if (sequence.Children[index] is not YamlMappingNode node || Get(node, "value") is not { } value) continue;
-            var property = properties[index];
-            if (normalizeNative && (OdcsBindings.Default.HasTypedNativeValue(property) || IndexDeclarationMapper.IsDeclaration(property)))
-                property.Value = Read(value);
-            else property.PreserveMappingValue(() => Read(value));
-        }
+        if (Get(node, "key") is YamlMappingNode key) Field(map.Key, key);
+        if (Get(node, "value") is YamlMappingNode value) Field(map.Value, value);
     }
 
     private static object? Read(YamlNode value)

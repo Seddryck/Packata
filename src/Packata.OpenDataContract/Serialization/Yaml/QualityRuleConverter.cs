@@ -24,27 +24,31 @@ internal sealed class QualityRuleConverter : IYamlTypeConverter
             // YAML operands and arguments must retain scalar types, including quoted numeric strings.
             // The default object deserializer otherwise turns unquoted numbers and booleans into strings.
             var value = property.Name.StartsWith("Must", StringComparison.Ordinal) || property.Name == nameof(DataQualityRule.Arguments)
-                ? ReadValue(parser, rootDeserializer) : rootDeserializer(property.PropertyType);
+                ? ReadValue(parser, rootDeserializer, $"quality.{key}") : rootDeserializer(property.PropertyType);
             property.SetValue(rule, value);
         }
         return rule;
     }
 
-    private static object? ReadValue(IParser parser, ObjectDeserializer fallback, int depth = 0)
+    private static object? ReadValue(IParser parser, ObjectDeserializer fallback, string path, int depth = 0)
     {
         if (depth > 64) throw new YamlException("Quality values exceed the supported nesting depth.");
-        if (parser.TryConsume<Scalar>(out var scalar)) return EnumerationValueConverter.ReadScalar(scalar);
+        if (parser.TryConsume<Scalar>(out var scalar))
+            return EnumerationValueConverter.ReadScalar(scalar, path);
         if (parser.TryConsume<SequenceStart>(out _))
         {
             var values = new List<object?>();
-            while (!parser.TryConsume<SequenceEnd>(out _)) values.Add(ReadValue(parser, fallback, depth + 1));
+            while (!parser.TryConsume<SequenceEnd>(out _)) values.Add(ReadValue(parser, fallback, $"{path}[{values.Count}]", depth + 1));
             return values;
         }
         if (parser.TryConsume<MappingStart>(out _))
         {
             var values = new Dictionary<string, object?>();
             while (!parser.TryConsume<MappingEnd>(out _))
-                values.Add(parser.Consume<Scalar>().Value, ReadValue(parser, fallback, depth + 1));
+            {
+                var key = parser.Consume<Scalar>().Value;
+                values.Add(key, ReadValue(parser, fallback, $"{path}.{key}", depth + 1));
+            }
             return values;
         }
         return fallback(typeof(object));
@@ -70,7 +74,10 @@ internal sealed class QualityRuleConverter : IYamlTypeConverter
 
             var key = property.Name == nameof(DataQualityRule.TagEntries) ? "tags" : char.ToLowerInvariant(property.Name[0]) + property.Name[1..];
             emitter.Emit(new Scalar(key));
-            serializer(operand);
+            if (property.Name.StartsWith("Must", StringComparison.Ordinal)
+                && Core.Contracts.ScalarValue.TryCreate(operand, out var scalar))
+                EnumerationValueConverter.WriteScalar(emitter, scalar, serializer);
+            else serializer(operand);
         }
         emitter.Emit(new MappingEnd());
     }

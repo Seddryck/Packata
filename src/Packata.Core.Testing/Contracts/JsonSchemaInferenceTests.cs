@@ -7,6 +7,38 @@ namespace Packata.Core.Testing.Contracts;
 public sealed class JsonSchemaInferenceTests
 {
     [Test]
+    public void Numeric_tokens_survive_inference_and_export()
+    {
+        const string input = """
+            {"type":"object","properties":{"x":{"type":"number","minimum":-0,"multipleOf":1e-400,
+             "maximum":1e400,"default":9007199254740993.0,"examples":[0.29,"0.29",null,9223372036854775808]}}}
+            """;
+        using var source = JsonDocument.Parse(input);
+        var result = JsonSchemaInference.Infer(source.RootElement);
+        Assert.That(result.Diagnostics.Any(d => d.Code == "NUM001" && d.SourcePath.EndsWith("/multipleOf")), Is.True);
+        Assert.That(result.Diagnostics.Any(d => d.Code == "NUM002" && d.SourcePath.EndsWith("/examples/3")), Is.True);
+        var field = result.Contract.Assets.Single().Schema!.Fields.Single();
+        var output = JsonSerializer.SerializeToElement(field.ToJsonSchema());
+        foreach (var member in source.RootElement.GetProperty("properties").GetProperty("x").EnumerateObject())
+            Assert.That(output.GetProperty(member.Name).GetRawText(), Is.EqualTo(member.Value.GetRawText()));
+    }
+
+    [TestCase("0e400")]
+    [TestCase("-1e-400")]
+    public void MultipleOf_must_be_strictly_positive(string literal)
+    {
+        var field = new DataField("x", "number", Constraints: [new("multipleOf", JsonSerializer.Deserialize<JsonElement>(literal))]);
+        Assert.Throws<JsonSchemaConversionException>(() => field.ToJsonSchema());
+    }
+
+    [Test]
+    public void Nonfinite_numbers_fail_before_writing_json()
+    {
+        var field = new DataField("x", "number", Constraints: [new("minimum", double.PositiveInfinity)]);
+        Assert.That(Assert.Throws<JsonSchemaConversionException>(() => field.ToJsonSchema())!.Message, Does.Contain("NUM007 at x.minimum"));
+    }
+
+    [Test]
     public void Infer_ExportedSubsetRoundTripsNestedFieldsAndIndependentNullability()
     {
         var id = new DataField("id", "integer", Required: true, Nullable: true, Constraints: [new("minimum", 1)]);
