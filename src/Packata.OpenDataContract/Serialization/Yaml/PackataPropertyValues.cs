@@ -39,21 +39,29 @@ internal static class PackataPropertyValues
         if (field.Map is { } map && Get(node, "map") is YamlMappingNode mapNode) MapFields(map, mapNode);
     }
 
+    private static readonly string[] NumericOptions =
+        ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "precision", "scale"];
+
     private static void PreserveNumericOptions(SchemaProperty field, YamlMappingNode node)
     {
-        if (Get(node, "logicalType") is not YamlScalarNode { Value: "integer" or "number" or "decimal" } type
-            || Get(node, "logicalTypeOptions") is not YamlMappingNode options
-            || field.DeclaredLogicalTypeOptions is not { } declared) return;
-        var values = new Dictionary<string, object>(declared);
+        if (field.DeclaredLogicalTypeOptions is not { } declared) return;
+        var type = (Get(node, "logicalType") as YamlScalarNode)?.Value;
+        if (type is not ("integer" or "number" or "decimal")) return;
+        if (Get(node, "logicalTypeOptions") is YamlMappingNode options)
+            ApplyNumericOptions(field, type, options, new Dictionary<string, object>(declared));
+    }
+
+    private static void ApplyNumericOptions(SchemaProperty field, string type, YamlMappingNode options, Dictionary<string, object> values)
+    {
         var retained = new Dictionary<string, JsonElement>();
-        foreach (var key in new[] { "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "precision", "scale" })
+        foreach (var key in NumericOptions)
         {
             if (Get(options, key) is not YamlScalarNode scalar) continue;
             var path = $"{field.Name}.logicalTypeOptions.{key}";
-            var value = ReadOption(scalar, type.Value, key, path, retained);
+            var value = ReadOption(scalar, type, key, path, retained);
             if (value is not null) values[key] = value;
         }
-        field.SetLogicalType(type.Value, values, retained);
+        field.SetLogicalType(type, values, retained);
     }
 
     private static object? ReadOption(YamlScalarNode scalar, string type, string key, string path,
