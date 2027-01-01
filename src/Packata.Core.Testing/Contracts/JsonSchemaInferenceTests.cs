@@ -23,6 +23,22 @@ public sealed class JsonSchemaInferenceTests
             Assert.That(output.GetProperty(member.Name).GetRawText(), Is.EqualTo(member.Value.GetRawText()));
     }
 
+    [Test]
+    public void Diff_keeps_distinct_extreme_bounds_and_equal_snapshots()
+    {
+        static DataContract Contract(string bound)
+        {
+            var json = """{"type":"object","properties":{"amount":{"type":"number","minimum":""" + bound + "}}}";
+            using var document = JsonDocument.Parse(json);
+            return JsonSchemaInference.Infer(document.RootElement).Contract;
+        }
+
+        var original = Contract("1e-400");
+        Assert.That(original.Diff(Contract("1e-400")).Changes, Is.Empty);
+        Assert.That(original.Diff(Contract("2e-400")).Changes, Is.Not.Empty);
+        Assert.That(original.Diff(Contract("0")).Changes, Is.Not.Empty);
+    }
+
     [TestCase("0e400")]
     [TestCase("-1e-400")]
     public void MultipleOf_must_be_strictly_positive(string literal)

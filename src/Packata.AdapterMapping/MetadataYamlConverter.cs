@@ -11,12 +11,19 @@ namespace Packata.AdapterMapping;
 /// <summary>Resolve untyped metadata before YAML implicit conversion can round a number.</summary>
 internal sealed class MetadataYamlConverter : IYamlTypeConverter
 {
-    // Selected explicitly on metadata members, never for inline dataset rows.
-    bool IYamlTypeConverter.Accepts(Type type) => type == typeof(JsonElement);
+    // Reads are selected by member attributes. Only the writer automatically handles JSON elements.
+    internal static MetadataYamlConverter Reader { get; } = new(false);
+    internal static MetadataYamlConverter Writer { get; } = new(true);
+    private readonly bool writing;
 
-    object? IYamlTypeConverter.ReadYaml(IParser parser, Type type, ObjectDeserializer deserializer)
+    private MetadataYamlConverter(bool writing) => this.writing = writing;
+
+    public bool Accepts(Type type) => writing && type == typeof(JsonElement);
+
+    public object? ReadYaml(IParser parser, Type type, ObjectDeserializer deserializer)
     {
-        var value = Read(parser, deserializer, "value");
+        if (writing) throw new NotSupportedException("The JSON element writer cannot deserialize metadata.");
+        var value = Read(parser, deserializer, type == typeof(List<object>) ? "examples" : "value");
         return type == typeof(List<object>) && value is object?[] items ? items.ToList() : value;
     }
 
@@ -79,9 +86,9 @@ internal sealed class MetadataYamlConverter : IYamlTypeConverter
     private static YamlException InvalidNumber(Scalar scalar, string path)
         => new(scalar.Start, scalar.End, $"NUM005 at {path}: Cannot represent this numeric token exactly.");
 
-    void IYamlTypeConverter.WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
+    public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
     {
-        if (value is not JsonElement element) throw new YamlException("Expected a JSON value.");
+        if (!Accepts(type) || value is not JsonElement element) throw new YamlException("Expected a JSON value.");
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:

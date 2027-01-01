@@ -24,6 +24,18 @@ public class V32ValidationTests
         Assert.That(field.LogicalType, Is.Not.Null);
     }
 
+    [Test]
+    public void Typed_numeric_models_reject_bounds_that_cannot_round_trip()
+    {
+        Assert.That(() => new Types.IntegerLogicalType(new() { ["maximum"] = "2147483648" }),
+            Throws.TypeOf<YamlException>().With.Message.Contains("NUM005"));
+        Assert.That(() => new Types.NumberLogicalType(new() { ["minimum"] = "1e-400" }),
+            Throws.TypeOf<YamlException>().With.Message.Contains("NUM005"));
+        var integers = new Types.IntegerLogicalType(new() { ["minimum"] = "-2147483648", ["maximum"] = "2147483647" });
+        Assert.That(integers.Minimum, Is.EqualTo(int.MinValue));
+        Assert.That(integers.Maximum, Is.EqualTo(int.MaxValue));
+    }
+
     [TestCase("multipleOf: 0")]
     [TestCase("multipleOf: -1e-400")]
     [TestCase("scale: 9999999999999999999999999999999999")]

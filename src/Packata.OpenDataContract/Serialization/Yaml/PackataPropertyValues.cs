@@ -39,8 +39,9 @@ internal static class PackataPropertyValues
         if (field.Map is { } map && Get(node, "map") is YamlMappingNode mapNode) MapFields(map, mapNode);
     }
 
+    private const string MultipleOf = "multipleOf";
     private static readonly string[] NumericOptions =
-        ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "precision", "scale"];
+        ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", MultipleOf, "precision", "scale"];
 
     private static void PreserveNumericOptions(SchemaProperty field, YamlMappingNode node)
     {
@@ -79,9 +80,9 @@ internal static class PackataPropertyValues
 
     private static bool FitsOption(string type, string key, string text)
     {
-        if (key is "precision" or "scale" || (type == "integer" && key != "multipleOf"))
+        if (key is "precision" or "scale" || (type == "integer" && key != MultipleOf))
             return int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _);
-        return Core.Contracts.DescriptorNumbers.TryDecimal(text, out var number) && (key != "multipleOf" || number > 0);
+        return Core.Contracts.DescriptorNumbers.TryDecimal(text, out var number) && (key != MultipleOf || number > 0);
     }
 
     private static JsonElement RetainBound(string key, Scalar token, string path)
@@ -92,7 +93,7 @@ internal static class PackataPropertyValues
             try
             {
                 var raw = JsonSerializer.Deserialize<JsonElement>(token.Value);
-                if (key != "multipleOf" || Core.Contracts.DescriptorNumbers.Positive(raw)) return raw;
+                if (key != MultipleOf || Core.Contracts.DescriptorNumbers.Positive(raw)) return raw;
             }
             catch (JsonException)
             {

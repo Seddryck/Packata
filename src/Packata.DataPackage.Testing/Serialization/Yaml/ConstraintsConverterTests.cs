@@ -17,6 +17,15 @@ internal class ConstraintsConverterTests : BaseConverterTests<ConstraintsConvert
         Assert.That(values[4], Is.TypeOf<decimal>());
     }
 
+    [Test]
+    public void Integer_lengths_accept_exact_values_without_rounding()
+    {
+        var wrapper = Deserializer.Deserialize<Wrapper>("constraints: {minLength: 0, maxLength: 2147483647}");
+        Assert.That(wrapper.Object!.Get<MinLengthConstraint>()!.Value, Is.Zero);
+        Assert.That(wrapper.Object.Get<MaxLengthConstraint>()!.Value, Is.EqualTo(int.MaxValue));
+    }
+
+    [TestCase("maxLength: 2147483648", "NUM005")]
     [TestCase("minimum: .nan", "NUM007")]
     [TestCase("maximum: !!int 1.2", "NUM005")]
     [TestCase("minimum: +1e-400", "NUM005")]
