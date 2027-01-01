@@ -383,10 +383,24 @@ alone says nothing about whether a constraint was enforced.
 - Raw numeric JSON tokens survive transport where supported. Ordinary CLR
   scalars can change spelling, including exponent notation, trailing zeroes,
   and the sign of zero. YAML spellings may be normalized for JSON.
-- ODCS integer bounds use signed 32-bit values. Decimal bounds and
+- The typed ODCS model uses signed 32-bit integer bounds. Decimal bounds and
   `multipleOf` require exact decimal conversion. LinkML inherited numeric
   bounds also require exact decimal comparison. A single bound can be
   retained even when intersection is unavailable.
+
+### Comparing contracts with retained bounds
+
+An ODCS minimum such as `999999999999999999999999999999999999999999`
+cannot fit the native integer property. The reader keeps the numeric token
+in the declared logical type options. Native YAML serialization and canonical
+mapping carry the bound forward. Mapping reports `NUM002` and `NUM003`.
+
+With the default comparison policy, comparing this document to itself returns
+`unknown` (exit code 4) and includes `CMP020` for unsupported source semantics.
+Comparison still checks other fields and reports independent breaking changes.
+Strict validation reports `NUM005` at the retained bound. Invalid declarations
+and unrelated validation errors still block comparison. Generating a new ODCS
+descriptor from a canonical bound outside the target range raises `NUM006`.
 
 ### Diagnostics
 

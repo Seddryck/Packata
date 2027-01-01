@@ -70,11 +70,7 @@ public static class JsonSchemaExport
         var type = GetJsonType(field, path);
         if (type is not null) result["type"] = JsonTypeDeclaration(type, field);
         if (field.Description is not null) result["description"] = field.Description;
-        if (field.Extensions.TryGetNamespace("jsonSchema", out var annotations))
-        {
-            foreach (var key in new[] { "default", "examples" })
-                if (annotations.TryGetValue(key, out var value)) result[key] = value;
-        }
+        AddAnnotations(field, result);
         if (field.Unit is not null) result[UnitAnnotation] = field.Unit;
         if (type is null) return result;
 
@@ -84,6 +80,13 @@ public static class JsonSchemaExport
         foreach (var constraint in ExportConstraints(field))
             AddConstraint(result, constraint, type, path);
         return result;
+    }
+
+    private static void AddAnnotations(DataField field, JsonSchemaDocument result)
+    {
+        if (!field.Extensions.TryGetNamespace("jsonSchema", out var annotations)) return;
+        foreach (var key in new[] { "default", "examples" })
+            if (annotations.TryGetValue(key, out var value)) result[key] = value;
     }
 
     internal static IEnumerable<DataConstraint> ExportConstraints(DataField field)

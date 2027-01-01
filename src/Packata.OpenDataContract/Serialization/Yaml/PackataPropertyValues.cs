@@ -1,3 +1,6 @@
+using System.Text.Json;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 
@@ -42,23 +45,53 @@ internal static class PackataPropertyValues
             || Get(node, "logicalTypeOptions") is not YamlMappingNode options
             || field.DeclaredLogicalTypeOptions is not { } declared) return;
         var values = new Dictionary<string, object>(declared);
+        var retained = new Dictionary<string, JsonElement>();
         foreach (var key in new[] { "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "precision", "scale" })
         {
             if (Get(options, key) is not YamlScalarNode scalar) continue;
             var path = $"{field.Name}.logicalTypeOptions.{key}";
-            var token = new YamlDotNet.Core.Events.Scalar(scalar.Anchor, scalar.Tag, scalar.Value ?? "",
-                scalar.Style, true, false, scalar.Start, scalar.End);
-            var value = AdapterMapping.MetadataYamlConverter.ReadScalar(token, path);
-            if (value is bool && key is "exclusiveMinimum" or "exclusiveMaximum") continue;
-            if (value is string && !Core.Parsing.ScalarSyntax.IsNumber(scalar.Value)) continue;
-            var text = scalar.Value ?? "";
-            var integer = key is "precision" or "scale" || (type.Value == "integer" && key != "multipleOf");
-            if (integer ? !int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _)
-                : !Core.Contracts.DescriptorNumbers.TryDecimal(text, out var number) || (key == "multipleOf" && number <= 0))
-                throw new YamlDotNet.Core.YamlException(scalar.Start, scalar.End, $"NUM005 at {path}: Cannot represent this numeric option exactly.");
-            values[key] = value!;
+            var value = ReadOption(scalar, type.Value, key, path, retained);
+            if (value is not null) values[key] = value;
         }
-        field.SetLogicalType(type.Value, values);
+        field.SetLogicalType(type.Value, values, retained);
+    }
+
+    private static object? ReadOption(YamlScalarNode scalar, string type, string key, string path,
+        Dictionary<string, JsonElement> retained)
+    {
+        var token = new Scalar(scalar.Anchor, scalar.Tag, scalar.Value ?? "",
+            scalar.Style, true, false, scalar.Start, scalar.End);
+        var value = AdapterMapping.MetadataYamlConverter.ReadScalar(token, path);
+        if (value is null or bool or string) return null;
+        if (FitsOption(type, key, token.Value)) return value;
+        var raw = RetainBound(key, token, path);
+        retained.Add(key, raw);
+        return raw;
+    }
+
+    private static bool FitsOption(string type, string key, string text)
+    {
+        if (key is "precision" or "scale" || (type == "integer" && key != "multipleOf"))
+            return int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _);
+        return Core.Contracts.DescriptorNumbers.TryDecimal(text, out var number) && (key != "multipleOf" || number > 0);
+    }
+
+    private static JsonElement RetainBound(string key, Scalar token, string path)
+    {
+        // Only a valid bound can be carried forward. Invalid precision, scale and step declarations still fail.
+        if (key is not ("precision" or "scale"))
+        {
+            try
+            {
+                var raw = JsonSerializer.Deserialize<JsonElement>(token.Value);
+                if (key != "multipleOf" || Core.Contracts.DescriptorNumbers.Positive(raw)) return raw;
+            }
+            catch (JsonException)
+            {
+                // YAML-only spellings that cannot be represented as raw JSON need an explicit diagnostic.
+            }
+        }
+        throw new YamlException(token.Start, token.End, $"NUM005 at {path}: Cannot represent this numeric option exactly.");
     }
 
     private static void PreserveSpatialOptions(SchemaProperty field, YamlMappingNode node)

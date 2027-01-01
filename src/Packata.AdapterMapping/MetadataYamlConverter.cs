@@ -12,9 +12,9 @@ namespace Packata.AdapterMapping;
 internal sealed class MetadataYamlConverter : IYamlTypeConverter
 {
     // Selected explicitly on metadata members, never for inline dataset rows.
-    public bool Accepts(Type type) => type == typeof(JsonElement);
+    bool IYamlTypeConverter.Accepts(Type type) => type == typeof(JsonElement);
 
-    public object? ReadYaml(IParser parser, Type type, ObjectDeserializer deserializer)
+    object? IYamlTypeConverter.ReadYaml(IParser parser, Type type, ObjectDeserializer deserializer)
     {
         var value = Read(parser, deserializer, "value");
         return type == typeof(List<object>) && value is object?[] items ? items.ToList() : value;
@@ -49,33 +49,39 @@ internal sealed class MetadataYamlConverter : IYamlTypeConverter
         var text = scalar.Value;
         var floating = scalar.Tag == "tag:yaml.org,2002:float";
         var integer = scalar.Tag == "tag:yaml.org,2002:int";
-        if (scalar.Tag == "tag:yaml.org,2002:str" || (!floating && !integer && scalar.Style is not (ScalarStyle.Plain or ScalarStyle.Any)))
-            return text;
+        if (IsText(scalar, floating || integer)) return text;
         if (text.ToLowerInvariant() is ".nan" or ".inf" or "+.inf" or "-.inf")
             throw new YamlException(scalar.Start, scalar.End, $"NUM007 at {path}: Nonfinite numbers are unsupported.");
         if (ScalarSyntax.IsNumber(text) && (!integer || ScalarSyntax.IsInteger(text)))
-        {
-            if (floating && ScalarSyntax.IsInteger(text)) text += ".0";
-            try { return DescriptorNumbers.Read(JsonSerializer.Deserialize<JsonElement>(text)); }
-            catch (JsonException)
-            {
-                // YAML also permits leading plus signs, leading zeroes and omitted integral digits.
-                if (!floating && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var whole)) return whole;
-                if (!ScalarSyntax.IsInteger(text) && ScalarValue.TryParseNumber(text, out var number)) return number.Value;
-            }
-        }
-        else if (!floating && !integer)
-        {
-            if (text.ToLowerInvariant() is "null" or "~" or "") return null;
-            if (bool.TryParse(text, out var flag)) return flag;
-            return text;
-        }
-        throw new YamlException(scalar.Start, scalar.End, $"NUM005 at {path}: Cannot represent this numeric token exactly.");
+            return ReadNumber(scalar, path, floating);
+        if (floating || integer) throw InvalidNumber(scalar, path);
+        if (text.ToLowerInvariant() is "null" or "~" or "") return null;
+        return bool.TryParse(text, out var flag) ? flag : text;
     }
 
-    public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
+    private static bool IsText(Scalar scalar, bool numericTag)
+        => scalar.Tag == "tag:yaml.org,2002:str" || (!numericTag && scalar.Style is not (ScalarStyle.Plain or ScalarStyle.Any));
+
+    private static object? ReadNumber(Scalar scalar, string path, bool floating)
     {
-        var element = (JsonElement)value!;
+        var text = scalar.Value;
+        if (floating && ScalarSyntax.IsInteger(text)) text += ".0";
+        try { return DescriptorNumbers.Read(JsonSerializer.Deserialize<JsonElement>(text)); }
+        catch (JsonException)
+        {
+            // YAML also permits leading plus signs, leading zeroes and omitted integral digits.
+            if (!floating && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var whole)) return whole;
+            if (!ScalarSyntax.IsInteger(text) && ScalarValue.TryParseNumber(text, out var number)) return number.Value;
+            throw InvalidNumber(scalar, path);
+        }
+    }
+
+    private static YamlException InvalidNumber(Scalar scalar, string path)
+        => new(scalar.Start, scalar.End, $"NUM005 at {path}: Cannot represent this numeric token exactly.");
+
+    void IYamlTypeConverter.WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
+    {
+        if (value is not JsonElement element) throw new YamlException("Expected a JSON value.");
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
@@ -85,7 +91,7 @@ internal sealed class MetadataYamlConverter : IYamlTypeConverter
                 serializer(element.EnumerateArray().ToArray());
                 break;
             case JsonValueKind.String:
-                emitter.Emit(new Scalar(null, null, element.GetString()!, ScalarStyle.DoubleQuoted, true, false));
+                emitter.Emit(new Scalar(null, null, element.GetString() ?? string.Empty, ScalarStyle.DoubleQuoted, true, false));
                 break;
             default:
                 emitter.Emit(new Scalar(element.GetRawText()));

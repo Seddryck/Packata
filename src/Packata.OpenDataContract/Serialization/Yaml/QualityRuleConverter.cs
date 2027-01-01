@@ -54,6 +54,11 @@ internal sealed class QualityRuleConverter : IYamlTypeConverter
         return fallback(typeof(object));
     }
 
+    private static bool ShouldWrite(DataQualityRule rule, string name, bool expectation, object? operand)
+        => expectation
+            ? rule.DeclaredExpectations.ContainsKey(name) || operand is System.Collections.ICollection { Count: > 0 }
+            : operand is not null;
+
     public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
     {
         var rule = (DataQualityRule)value!;
@@ -62,20 +67,11 @@ internal sealed class QualityRuleConverter : IYamlTypeConverter
         {
             if (property.Name is nameof(DataQualityRule.DeclaredExpectations) or nameof(DataQualityRule.Tags)) continue;
             var operand = property.GetValue(rule);
-            if (property.Name.StartsWith("Must", StringComparison.Ordinal))
-            {
-                if (!rule.DeclaredExpectations.ContainsKey(property.Name)
-                    && operand is not System.Collections.ICollection { Count: > 0 }) continue;
-            }
-            else if (operand is null)
-            {
-                continue;
-            }
-
+            var expectation = property.Name.StartsWith("Must", StringComparison.Ordinal);
+            if (!ShouldWrite(rule, property.Name, expectation, operand)) continue;
             var key = property.Name == nameof(DataQualityRule.TagEntries) ? "tags" : char.ToLowerInvariant(property.Name[0]) + property.Name[1..];
             emitter.Emit(new Scalar(key));
-            if (property.Name.StartsWith("Must", StringComparison.Ordinal)
-                && Core.Contracts.ScalarValue.TryCreate(operand, out var scalar))
+            if (expectation && Core.Contracts.ScalarValue.TryCreate(operand, out var scalar))
                 EnumerationValueConverter.WriteScalar(emitter, scalar, serializer);
             else serializer(operand);
         }

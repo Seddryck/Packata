@@ -39,29 +39,51 @@ internal static class DescriptorNumbers
     private static string Member(string path, string name) => path.Contains('/')
         ? path + "/" + name.Replace("~", "~0").Replace("/", "~1") : $"{path}.{name}";
 
+    internal static void ReportRetained(JsonElement number, string path, ICollection<MappingDiagnostic> diagnostics, bool constraint)
+    {
+        var integer = ScalarSyntax.IsInteger(number.GetRawText()) && !number.TryGetInt64(out _);
+        diagnostics.Add(new(integer ? "NUM002" : "NUM001", MappingSeverity.Warning, path,
+            (integer ? "The integer exceeds the signed 64-bit range." : "The number exceeds the supported precision or range.")
+            + " The original numeric token is retained for serialization but cannot be used for scalar validation."));
+        if (constraint)
+        {
+            diagnostics.Add(new("NUM003", MappingSeverity.Warning, path,
+                "The complete constraint is retained. Canonical scalar validation cannot evaluate it."));
+        }
+    }
+
+    internal static IEnumerable<MappingDiagnostic> Unsupported(object? value, string path)
+    {
+        var diagnostics = new List<MappingDiagnostic>();
+        Report(value, path, diagnostics);
+        return diagnostics;
+    }
+
+    private static void ReportJson(JsonElement element, string path, ICollection<MappingDiagnostic> diagnostics, bool constraint)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var property in element.EnumerateObject())
+                    ReportJson(property.Value, Member(path, property.Name), diagnostics, constraint);
+                break;
+            case JsonValueKind.Array:
+                var offset = 0;
+                foreach (var item in element.EnumerateArray())
+                    ReportJson(item, Index(path, offset++), diagnostics, constraint);
+                break;
+            case JsonValueKind.Number when !ScalarValue.TryCreate(element, out _):
+                ReportRetained(element, path, diagnostics, constraint);
+                break;
+        }
+    }
+
     public static void Report(object? value, string path, ICollection<MappingDiagnostic> diagnostics, bool constraint = false)
     {
         switch (value)
         {
-            case JsonElement { ValueKind: JsonValueKind.Object } obj:
-                foreach (var property in obj.EnumerateObject())
-                    Report(property.Value, Member(path, property.Name), diagnostics, constraint);
-                break;
-            case JsonElement { ValueKind: JsonValueKind.Array } array:
-                var offset = 0;
-                foreach (var item in array.EnumerateArray())
-                    Report(item, Index(path, offset++), diagnostics, constraint);
-                break;
-            case JsonElement { ValueKind: JsonValueKind.Number } number when !ScalarValue.TryCreate(number, out _):
-                var integer = ScalarSyntax.IsInteger(number.GetRawText());
-                diagnostics.Add(new(integer ? "NUM002" : "NUM001", MappingSeverity.Warning, path,
-                    (integer ? "The integer exceeds the signed 64-bit range." : "The number exceeds the supported precision or range.")
-                    + " The original numeric token is retained for serialization but cannot be used for scalar validation."));
-                if (constraint)
-                {
-                    diagnostics.Add(new("NUM003", MappingSeverity.Warning, path,
-                        "The complete constraint is retained. Canonical scalar validation cannot evaluate it."));
-                }
+            case JsonElement element:
+                ReportJson(element, path, diagnostics, constraint);
                 break;
             case IDictionary map:
                 foreach (DictionaryEntry entry in map)

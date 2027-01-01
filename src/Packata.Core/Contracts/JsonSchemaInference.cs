@@ -82,7 +82,7 @@ public static class JsonSchemaInference
             {
                 if (!schema.TryGetValue(key, out var annotation)) continue;
                 annotations[key] = annotation.Clone();
-                ReportNumbers(annotation, path + "/" + key, constraint: false);
+                ReportNumbers(annotation, PropertyPath(path, key), constraint: false);
             }
             return new(name, logicalType, Format: format, Required: required, Nullable: nullable,
                 Extensions: annotations.Count == 0 ? null : ExtensionMetadata.For("jsonSchema", annotations),
@@ -123,22 +123,28 @@ public static class JsonSchemaInference
             }).ToArray();
         }
 
+        private static readonly HashSet<string> StructuralKeywords = new(StringComparer.Ordinal)
+        {
+            "type", "properties", "items", "required", "additionalProperties", "format",
+            "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+            "minLength", "maxLength", "pattern", "enum", "minItems", "maxItems", "uniqueItems", "minProperties", "maxProperties"
+        };
+
         private Dictionary<string, JsonElement> ReadKeywords(JsonElement value, string path, bool documentRoot = false)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var schema = ReadObject(value, path);
             foreach (var (keyword, member) in schema)
             {
+                if (StructuralKeywords.Contains(keyword)) continue;
                 var keywordPath = PropertyPath(path, keyword);
+                if (keyword == "$schema")
+                {
+                    ValidateDraft(member, keywordPath, documentRoot);
+                    continue;
+                }
                 switch (keyword)
                 {
-                    case "$schema" when documentRoot && member.ValueKind == JsonValueKind.String
-                        && member.GetString() is Draft or Draft + "#":
-                    case "type" or "properties" or "items" or "required" or "additionalProperties" or "format":
-                    case "minimum" or "maximum" or "exclusiveMinimum" or "exclusiveMaximum" or "multipleOf":
-                    case "minLength" or "maxLength" or "pattern" or "enum":
-                    case "minItems" or "maxItems" or "uniqueItems" or "minProperties" or "maxProperties":
-                        break;
                     case JsonSchemaExport.UnitAnnotation:
                         if (documentRoot) Warn(keywordPath, "Unit annotations apply to fields, so the dataset-level unit is omitted.");
                         _ = ReadText(schema, keyword, path);
@@ -151,8 +157,6 @@ public static class JsonSchemaInference
                     case "$id" or "$comment" or "$defs" or "examples" or "default" or "deprecated" or "readOnly" or "writeOnly":
                         Warn(keywordPath, $"The '{keyword}' keyword is omitted from the inferred schema.");
                         break;
-                    case "$schema":
-                        throw Error(keywordPath, "Only a root JSON Schema Draft 2020-12 declaration is supported.");
                     case "$ref" or "$dynamicRef":
                         throw Error(keywordPath, "References are unsupported. Supply an inline schema.");
                     default:
@@ -160,6 +164,12 @@ public static class JsonSchemaInference
                 }
             }
             return schema;
+        }
+
+        private static void ValidateDraft(JsonElement member, string path, bool documentRoot)
+        {
+            if (!documentRoot || member.ValueKind != JsonValueKind.String || member.GetString() is not (Draft or Draft + "#"))
+                throw Error(path, "Only a root JSON Schema Draft 2020-12 declaration is supported.");
         }
 
         private static Dictionary<string, JsonElement> ReadObject(JsonElement value, string path)
@@ -236,7 +246,7 @@ public static class JsonSchemaInference
                     case "minItems" or "maxItems" or "uniqueItems" or "minProperties" or "maxProperties":
                         if (!JsonSchemaExport.IsValidConstraint(keyword, value, type))
                             throw Error(path + "/" + keyword, $"Invalid or unmappable '{keyword}' for '{type}'.");
-                        ReportNumbers(value, path + "/" + keyword, constraint: true);
+                        ReportNumbers(value, PropertyPath(path, keyword), constraint: true);
                         constraints.Add(new(keyword, value.Clone()));
                         break;
                 }

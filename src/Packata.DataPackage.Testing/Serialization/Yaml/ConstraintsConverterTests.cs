@@ -9,6 +9,26 @@ internal class ConstraintsConverterTests : BaseConverterTests<ConstraintsConvert
         : base("constraints") { }
 
     [Test]
+    public void Preserves_yaml_only_number_spellings_and_explicit_scalar_tags()
+    {
+        var wrapper = Deserializer.Deserialize<Wrapper>("constraints: {enum: [+42, .25, 0007, !!str 123, !!float 42, !!int '12']}");
+        var values = ((EnumConstraint)wrapper.Object![0]).Value;
+        Assert.That(values, Is.EqualTo(new object[] { 42L, 0.25m, 7L, "123", 42m, 12L }));
+        Assert.That(values[4], Is.TypeOf<decimal>());
+    }
+
+    [TestCase("minimum: .nan", "NUM007")]
+    [TestCase("maximum: !!int 1.2", "NUM005")]
+    [TestCase("minimum: +1e-400", "NUM005")]
+    [TestCase("minLength: 0.5", "NUM005")]
+    public void Rejects_unsafe_conversion_at_the_constraint(string declaration, string code)
+    {
+        var error = Assert.Throws<YamlDotNet.Core.YamlException>(() =>
+            Deserializer.Deserialize<Wrapper>("constraints: {" + declaration + "}"));
+        Assert.That(error!.ToString(), Does.Contain(code).And.Contain("constraints." + declaration.Split(':')[0]));
+    }
+
+    [Test]
     public void ReadYaml_StructuredConstraints_PreservesValues()
     {
         const string yaml = """

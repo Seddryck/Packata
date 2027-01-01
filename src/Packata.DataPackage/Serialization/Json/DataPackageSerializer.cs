@@ -43,7 +43,7 @@ internal class DataPackageSerializer : IDescriptorSerializer
     private sealed class MetadataConverter : JsonConverter
     {
         public override bool CanConvert(Type objectType) => objectType == typeof(object);
-        public override object? ReadJson(JsonReader reader, Type type, object? existingValue, JsonSerializer serializer)
+        public override object? ReadJson(JsonReader reader, Type objectType, object? existingValue, JsonSerializer serializer)
         {
             var token = JsonDescriptor.Consume<Newtonsoft.Json.Linq.JToken>(reader);
             return token is Newtonsoft.Json.Linq.JValue scalar ? scalar.Value : token;

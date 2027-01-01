@@ -46,10 +46,16 @@ public abstract class SchemaBaseProperty : SchemaElement
     [YamlIgnore]
     internal IReadOnlyDictionary<string, object>? DeclaredLogicalTypeOptions => LogicalTypeOptions;
 
-    internal void SetLogicalType(string? type, Dictionary<string, object>? options = null)
+    [YamlIgnore]
+    internal IReadOnlyDictionary<string, System.Text.Json.JsonElement> RetainedBounds { get; private set; }
+        = new Dictionary<string, System.Text.Json.JsonElement>();
+
+    internal void SetLogicalType(string? type, Dictionary<string, object>? options = null,
+        IReadOnlyDictionary<string, System.Text.Json.JsonElement>? retained = null)
     {
         LogicalTypeDiscriminator = type;
         LogicalTypeOptions = options;
+        RetainedBounds = retained ?? new Dictionary<string, System.Text.Json.JsonElement>();
         _cached = null;
     }
 
@@ -58,7 +64,12 @@ public abstract class SchemaBaseProperty : SchemaElement
 
     private ILogicalType? _cached;
     public ILogicalType? LogicalType
-        => _cached ??= ResolveLogicalType(LogicalTypeDiscriminator, LogicalTypeOptions);
+        => _cached ??= ResolveLogicalType(LogicalTypeDiscriminator, TypedOptions());
+
+    // The native typed view has narrower ranges than the serialized declaration.
+    private Dictionary<string, object>? TypedOptions()
+        => RetainedBounds.Count == 0 ? LogicalTypeOptions
+            : LogicalTypeOptions?.Where(pair => !RetainedBounds.ContainsKey(pair.Key)).ToDictionary();
 
     private ILogicalType ResolveLogicalType(string? discriminator, Dictionary<string, object>? dict)
     {

@@ -9,8 +9,30 @@ namespace Packata.OpenDataContract.Testing.Serialization.Yaml;
 
 public class V32ValidationTests
 {
-    [TestCase("logicalTypeOptions: {minimum: 1e-400}", "NUM005", "logicalTypeOptions.minimum")]
-    [TestCase("logicalTypeOptions: {maximum: 1e400}", "NUM005", "logicalTypeOptions.maximum")]
+    [TestCase("number", "minimum", "1e-400")]
+    [TestCase("number", "maximum", "1e400")]
+    [TestCase("number", "multipleOf", "1e-400")]
+    [TestCase("integer", "minimum", "9223372036854775808")]
+    [TestCase("integer", "exclusiveMaximum", "2147483648")]
+    public void Retained_bounds_survive_native_serialization(string type, string key, string literal)
+    {
+        var yaml = ContractWithProperty($"name: reading\nlogicalType: {type}\nlogicalTypeOptions: {{{key}: {literal}}}");
+        var document = Deserialize(yaml);
+        var serialized = new DataContractSerializer().Serialize(document);
+        Assert.That(serialized, Does.Contain($"{key}: {literal}"));
+        var field = Deserialize(serialized).Schema[0].Properties[0];
+        Assert.That(field.LogicalType, Is.Not.Null);
+    }
+
+    [TestCase("multipleOf: 0")]
+    [TestCase("multipleOf: -1e-400")]
+    [TestCase("scale: 9999999999999999999999999999999999")]
+    public void Invalid_numeric_options_still_fail(string option)
+    {
+        var yaml = ContractWithProperty($"name: reading\nlogicalType: number\nlogicalTypeOptions: {{{option}}}");
+        Assert.That(Assert.Throws<YamlException>(() => Deserialize(yaml))!.Message, Does.Contain("NUM005"));
+    }
+
     [TestCase("quality: [{mustBeBetween: [1e-400, 1]}]", "NUM005", "quality.mustBeBetween[0]")]
     [TestCase("quality: [{mustBe: .inf}]", "NUM007", "quality.mustBe")]
     public void Unsupported_numeric_declarations_report_the_operand(string declaration, string code, string path)

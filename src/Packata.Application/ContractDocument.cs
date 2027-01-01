@@ -138,6 +138,8 @@ public sealed record ContractDocument(object NativeDocument, YamlMappingNode Roo
             .Where(diagnostic => diagnostic.Code is "ODCS006" or "ODCS007" or "ODCS008" or "ODCS_SLA_SEMANTICS" or "ODCS_QUALITY_SCOPE" or "ODCS_QUALITY_POLICY" || IsColumnDefaultDiagnostic(diagnostic)
                 || diagnostic.Code.StartsWith("NUM", StringComparison.Ordinal)
                 || diagnostic.Code.StartsWith("SPATIAL_", StringComparison.Ordinal)));
+        foreach (var retained in mapping.Diagnostics.Where(d => d.Code == "NUM003"))
+            diagnostics.Add(new("NUM005", MappingSeverity.Error, retained.SourcePath, "Numeric validation would lose precision. " + retained.Message));
         return diagnostics;
     }
 

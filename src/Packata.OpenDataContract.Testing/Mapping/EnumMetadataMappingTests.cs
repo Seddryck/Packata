@@ -7,6 +7,22 @@ namespace Packata.OpenDataContract.Testing.Mapping;
 
 public class EnumMetadataMappingTests
 {
+    [Test]
+    public void Nested_json_elements_remain_typed_on_yaml_export()
+    {
+        var value = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(
+            """{"data":[1e400,"1e400",true,null]}""");
+        var source = new DataContract
+        {
+            Id = "demo", Version = "1.0.0", Status = "draft",
+            Schema = [new SchemaObject { Name = "table", CustomProperties = [new() { Property = "bounds", Value = value }] }]
+        };
+        var yaml = new Packata.OpenDataContract.Serialization.Yaml.DataContractSerializer().Serialize(source);
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(yaml));
+        var restored = new DataContractFactory().LoadFromStream(stream);
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(restored.Schema[0].CustomProperties[0].Value), Is.EqualTo(value.GetRawText()));
+    }
+
     [TestCase("fr-FR")]
     [TestCase("en-US")]
     public void Bounds_and_extensions_survive_yaml_round_trip(string culture)

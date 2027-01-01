@@ -10,6 +10,71 @@ public sealed class NumericExportTests
         => new("demo", "demo", null, null, AssetKind.Table,
             new([new DataField("x", type, Constraints: [new("minimum", JsonSerializer.Deserialize<JsonElement>(minimum))])]));
 
+    private static string Contract(string type, string key, string number, string otherType = "string") => $$"""
+        apiVersion: v3.2.0
+        kind: DataContract
+        id: demo
+        version: 1.0.0
+        status: draft
+        schema:
+          - name: data
+            properties:
+              - name: x
+                logicalType: {{type}}
+                logicalTypeOptions: { {{key}}: {{number}} }
+              - name: other
+                logicalType: {{otherType}}
+        """;
+
+    [TestCase("number", "minimum", "1e-400", "NUM001")]
+    [TestCase("number", "maximum", "1e400", "NUM001")]
+    [TestCase("integer", "minimum", "9223372036854775808", "NUM002")]
+    [TestCase("integer", "exclusiveMaximum", "2147483648", "NUM001")]
+    public void Comparison_is_unknown_while_validation_fails(string type, string key, string number, string warning)
+    {
+        var source = ContractDocument.Parse(Contract(type, key, number));
+        var prepared = ContractComparisonService.Prepare(source);
+        var path = "schema/data/properties/x/logicalTypeOptions/" + key;
+        Assert.That(source.Validate().Any(d => d.Code == "NUM005" && d.Severity == MappingSeverity.Error && d.SourcePath == path), Is.True);
+        Assert.That(prepared.Valid, Is.True);
+        var comparison = ContractComparisonService.Compare(prepared.Input!, prepared.Input!);
+        Assert.That(comparison.Outcome, Is.EqualTo(CompatibilityOutcome.Unknown));
+        Assert.That(comparison.Diagnostics.Select(d => d.Code), Is.SupersetOf(new[] { warning, "NUM003", "CMP020" }));
+        var field = prepared.Input!.Contract!.Assets[0].Schema!.Fields[0];
+        Assert.That(JsonSerializer.Serialize(field.ToJsonSchema()[key]), Is.EqualTo(number));
+    }
+
+    [Test]
+    public void Other_breaking_changes_still_take_precedence()
+    {
+        var baseline = ContractComparisonService.Prepare(ContractDocument.Parse(Contract("number", "minimum", "1e-400")));
+        var candidate = ContractComparisonService.Prepare(ContractDocument.Parse(Contract("number", "minimum", "1e400", "boolean")));
+        var comparison = ContractComparisonService.Compare(baseline.Input!, candidate.Input!);
+        Assert.That(comparison.Outcome, Is.EqualTo(CompatibilityOutcome.Breaking));
+        Assert.That(comparison.Findings.Any(f => f.Classification == CompatibilityClassification.Unknown), Is.True);
+    }
+
+    [Test]
+    public void Data_package_comparison_retains_numeric_uncertainty()
+    {
+        const string input = """
+            {"name":"demo","resources":[{"name":"r","path":"r.csv","schema":{"fields":[
+                {"name":"x","type":"number","constraints":{"minimum":1e-400}}]}}]}
+            """;
+        var prepared = ContractComparisonService.Prepare(ContractDocument.Parse(input));
+        Assert.That(prepared.Valid, Is.True);
+        Assert.That(ContractComparisonService.Compare(prepared.Input!, prepared.Input!).Outcome, Is.EqualTo(CompatibilityOutcome.Unknown));
+    }
+
+    [Test]
+    public void Invalid_document_still_blocks_comparison()
+    {
+        var source = Contract("number", "minimum", "1e-400").Replace("id: demo", "id: ''");
+        var result = ContractComparisonService.Prepare(ContractDocument.Parse(source));
+        Assert.That(result.Valid, Is.False);
+        Assert.That(result.ValidationDiagnostics.Any(d => d.Code == "ODCSV001"), Is.True);
+    }
+
     [Test]
     public void Schema_validator_accepts_exact_decimal_multiple()
     {
