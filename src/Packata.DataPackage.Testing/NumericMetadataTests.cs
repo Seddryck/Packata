@@ -21,6 +21,23 @@ public class NumericMetadataTests
         return new DataPackageFactory().LoadFromStream(stream, format);
     }
 
+    [Test]
+    public void Duplicate_json_bounds_are_rejected_before_one_can_replace_the_other()
+    {
+        var error = Assert.Throws<Newtonsoft.Json.JsonSerializationException>(() =>
+            Load("""{"minimum":1e-400,"minimum":0}""", SerializationFormat.Json));
+        Assert.That(error!.Message, Does.Contain("Duplicate metadata property 'minimum'"));
+    }
+
+    [Test]
+    public void Negative_zero_survives_json_metadata_mapping()
+    {
+        var package = Load("""{"minimum":-0}""", SerializationFormat.Json);
+        var field = new DataPackageMapper().Map(package).RequireValue().Assets[0].Schema!.Fields[0];
+        var json = JsonSerializer.SerializeToElement(field.ToJsonSchema());
+        Assert.That(json.GetProperty("minimum").GetRawText(), Is.EqualTo("-0"));
+    }
+
     [TestCase(SerializationFormat.Yaml)]
     [TestCase(SerializationFormat.Json)]
     public void Preserve_unrepresentable_tokens_and_fail_required_validation(SerializationFormat format)

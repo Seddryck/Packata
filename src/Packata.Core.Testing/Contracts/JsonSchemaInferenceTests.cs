@@ -7,6 +7,29 @@ namespace Packata.Core.Testing.Contracts;
 public sealed class JsonSchemaInferenceTests
 {
     [Test]
+    public void Invalid_enum_reports_the_export_location()
+    {
+        var field = new DataField("x", "number", Constraints: [new("enum", Array.Empty<int>())]);
+        var error = Assert.Throws<JsonSchemaConversionException>(() => field.ToJsonSchema());
+        Assert.That(error!.Message, Does.Contain("NUM006").And.Contain("enum").And.Contain("'x'"));
+    }
+
+    [Test]
+    public void Only_field_annotations_are_exported_and_absent_examples_stay_absent()
+    {
+        using var source = JsonDocument.Parse("""
+            {"$schema":"https://json-schema.org/draft/2020-12/schema#","type":"object","examples":[{}],"default":{},
+             "properties":{"x":{"type":"number","default":1e400}}}
+            """);
+        var result = JsonSchemaInference.Infer(source.RootElement);
+        Assert.That(result.Diagnostics.Select(d => d.SourcePath), Does.Contain("$/examples").And.Contain("$/default"));
+        var field = result.Contract.Assets.Single().Schema!.Fields.Single();
+        var output = JsonSerializer.SerializeToElement(field.ToJsonSchema());
+        Assert.That(output.GetProperty("default").GetRawText(), Is.EqualTo("1e400"));
+        Assert.That(output.TryGetProperty("examples", out _), Is.False);
+    }
+
+    [Test]
     public void Numeric_tokens_survive_inference_and_export()
     {
         const string input = """
@@ -39,6 +62,7 @@ public sealed class JsonSchemaInferenceTests
         Assert.That(original.Diff(Contract("0")).Changes, Is.Not.Empty);
     }
 
+    [TestCase("\"0.01\"")]
     [TestCase("0e400")]
     [TestCase("-1e-400")]
     public void MultipleOf_must_be_strictly_positive(string literal)
@@ -107,6 +131,8 @@ public sealed class JsonSchemaInferenceTests
     [TestCase("""{"type":"array","items":[{"type":"object"}]}""", "$/items")]
     [TestCase("""{"type":"object","required":["x"]}""", "$/required")]
     [TestCase("""{"type":"object","properties":{"x":{"type":"string","maxLength":-1}}}""", "$/properties/x/maxLength")]
+    [TestCase("""{"$schema":42,"type":"object"}""", "$/$schema")]
+    [TestCase("""{"type":"object","properties":{"x":{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"number"}}}""", "$/properties/x/$schema")]
     [TestCase("""{"$schema":"http://json-schema.org/draft-07/schema#","type":"object"}""", "$/$schema")]
     public void Infer_RejectsUnsupportedOrInvalidDeclarations(string input, string path)
     {
