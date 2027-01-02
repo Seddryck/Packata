@@ -11,6 +11,18 @@ namespace Packata.OpenDataContract.Testing.Serialization.Yaml;
 public class V32ValidationTests
 {
     [Test]
+    public void Options_without_a_logical_type_do_not_imply_numeric_constraints()
+    {
+        var document = Deserialize(ContractWithProperty("""
+            name: code
+            logicalTypeOptions: {minimum: 1e400}
+            """));
+        var field = document.Schema[0].Properties[0];
+        Assert.That(field.LogicalType, Is.TypeOf<Types.UnspecifiedLogicalType>());
+        Assert.That(field.RetainedBounds, Is.Empty);
+    }
+
+    [Test]
     public void Map_keys_and_values_keep_independent_numeric_bounds()
     {
         var document = Deserialize(ContractWithProperty("""
