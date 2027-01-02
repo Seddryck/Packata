@@ -5,6 +5,21 @@ namespace Packata.LinkML.Testing;
 
 public class ResolutionTests
 {
+    [TestCase("1e400", "2")]
+    [TestCase("2", "1e-400")]
+    public void InheritedBoundsRequireExactOperands(string inherited, string local)
+    {
+        using var document = JsonDocument.Parse($$$"""
+            {"id":"https://example.org/model","name":"example",
+             "slots":{"base":{"range":"decimal","minimum_value":{{{inherited}}}},
+                      "child":{"is_a":"base","minimum_value":{{{local}}}}},
+             "classes":{"Reading":{"slots":["child"]}} }
+            """);
+        var view = LinkMLSchemaView.Resolve(new SchemaDefinition(document.RootElement));
+        Assert.That(view.IsSuccessful, Is.False);
+        Assert.That(view.Diagnostics.Any(d => d.Code == "NUM005"), Is.True);
+    }
+
     [Test]
     public void DerivesInheritedSlotsAndOverridesUsage()
     {

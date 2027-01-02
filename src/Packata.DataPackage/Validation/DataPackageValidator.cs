@@ -118,6 +118,10 @@ public static class DataPackageValidator
         if (field.Type is not null && !FieldTypes.Contains(field.Type))
             Add(issues, $"{fieldPath}.type", $"Field type '{field.Type}' is not defined by Data Package v2.");
         ValidateCategories(field, fieldPath, issues);
+        var unsupported = Mapping.DataPackageMapper.MapConstraints(field).SelectMany(constraint =>
+            Core.Contracts.DescriptorNumbers.Unsupported(constraint.Value, $"{fieldPath}.constraints.{constraint.Kind}"));
+        foreach (var diagnostic in unsupported)
+            issues.Add(new(diagnostic.SourcePath, "Numeric validation would lose precision. " + diagnostic.Message) { Code = "NUM005" });
     }
 
     private static void ValidateFieldAnnotations(Field field, string fieldPath, ICollection<DataPackageValidationIssue> issues)

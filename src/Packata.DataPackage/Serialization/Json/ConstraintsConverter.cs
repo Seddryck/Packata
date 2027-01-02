@@ -19,7 +19,7 @@ internal class ConstraintsConverter : JsonConverter
     {
         var list = new FieldConstraintCollection();
 
-        var constraints = JObject.Load(reader);
+        var constraints = JsonDescriptor.Consume<JObject>(reader);
         foreach (var property in constraints.Properties())
             list.Add(_constraintMapper.Map(property.Name, ToValue(property.Value)));
 

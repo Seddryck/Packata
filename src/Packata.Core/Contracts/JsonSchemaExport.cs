@@ -70,15 +70,40 @@ public static class JsonSchemaExport
         var type = GetJsonType(field, path);
         if (type is not null) result["type"] = JsonTypeDeclaration(type, field);
         if (field.Description is not null) result["description"] = field.Description;
+        AddAnnotations(field, result);
         if (field.Unit is not null) result[UnitAnnotation] = field.Unit;
         if (type is null) return result;
 
         var format = GetJsonFormat(field);
         if (format is not null) result["format"] = format;
         AddNestedSchemas(result, field, type, path);
-        foreach (var constraint in field.Constraints)
+        foreach (var constraint in ExportConstraints(field))
             AddConstraint(result, constraint, type, path);
         return result;
+    }
+
+    private static void AddAnnotations(DataField field, JsonSchemaDocument result)
+    {
+        if (!field.Extensions.TryGetNamespace("jsonSchema", out var annotations)) return;
+        foreach (var key in new[] { "default", "examples" })
+            if (annotations.TryGetValue(key, out var value)) result[key] = value;
+    }
+
+    internal static IEnumerable<DataConstraint> ExportConstraints(DataField field)
+    {
+        foreach (var constraint in field.Constraints)
+        {
+            if (constraint.Kind == "enum" && field.ValueDomain?.AllowedValues is { } values)
+                yield return new("enum", values.Select(ExportScalar).ToArray());
+            else yield return constraint;
+        }
+    }
+
+    private static object? ExportScalar(ScalarValue scalar)
+    {
+        if (scalar.Kind != ScalarKind.Number) return scalar.Value;
+        var text = JsonSerializer.Serialize(scalar.Value);
+        return Parsing.ScalarSyntax.IsInteger(text) ? JsonSerializer.Deserialize<JsonElement>(text + ".0") : scalar.Value;
     }
 
     private static object JsonTypeDeclaration(string type, DataField field)
@@ -121,9 +146,17 @@ public static class JsonSchemaExport
     private static void AddConstraint(Dictionary<string, object?> result, DataConstraint constraint, string type, string path)
     {
         var keyword = constraint.Kind;
-        var value = JsonSerializer.SerializeToElement(constraint.Value);
+        JsonElement value;
+        try { value = JsonSerializer.SerializeToElement(constraint.Value); }
+        catch (ArgumentException)
+        {
+            throw new JsonSchemaConversionException($"NUM007 at {path}.{keyword}: JSON cannot represent nonfinite numbers.");
+        }
         if (!IsValidConstraint(keyword, value, type))
-            throw new JsonSchemaConversionException($"Unsupported or invalid constraint '{keyword}' at '{path}'.");
+        {
+            var code = value.ValueKind == JsonValueKind.Number || keyword == "enum" ? "NUM006: " : "";
+            throw new JsonSchemaConversionException($"{code}Unsupported or invalid constraint '{keyword}' at '{path}'.");
+        }
         if (keyword is "unique" or "primaryKey") return;
         if (keyword == "required")
         {
@@ -164,7 +197,7 @@ public static class JsonSchemaExport
     private static bool IsValidNumericConstraint(string keyword, JsonElement value) => keyword switch
     {
         "minimum" or "maximum" or "exclusiveMinimum" or "exclusiveMaximum" => value.ValueKind == JsonValueKind.Number,
-        "multipleOf" => value.ValueKind == JsonValueKind.Number && value.GetDouble() > 0,
+        "multipleOf" => value.ValueKind == JsonValueKind.Number && DescriptorNumbers.Positive(value),
         _ => false
     };
 
@@ -185,7 +218,8 @@ public static class JsonSchemaExport
 
     private static bool IsValidEnum(JsonElement value) =>
         value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > 0 &&
-        value.EnumerateArray().Select(item => item.GetRawText()).Distinct().Count() == value.GetArrayLength();
+        value.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.Number
+            ? ScalarValue.NormalizeNumber(item.GetRawText()) : item.GetRawText()).Distinct().Count() == value.GetArrayLength();
 
     private static bool NonNegativeInteger(JsonElement value) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) && number >= 0;

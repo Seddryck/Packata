@@ -80,7 +80,7 @@ internal sealed class TagEntriesConverter(YamlMappingNode? root = null) : IYamlT
 
     private static object? ReadTypedScalar(Scalar scalar)
     {
-        var value = EnumerationValueConverter.ReadScalar(scalar);
+        var value = EnumerationValueConverter.ReadScalar(scalar, "tags.value");
         if (scalar.Tag.IsEmpty || scalar.Tag.IsNonSpecific) return value;
         var valid = scalar.Tag.Value switch
         {

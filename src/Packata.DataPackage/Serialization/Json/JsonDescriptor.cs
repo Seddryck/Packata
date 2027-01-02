@@ -43,6 +43,51 @@ internal sealed record JsonDescriptor(string Metadata, IReadOnlyList<DeferredInl
         return payloadRanges.Count == 0 ? new JsonDescriptor(text, []) : BuildMetadata(source, payloadRanges);
     }
 
+    // Json.NET's default floating reader rounds before any field converter runs.
+    // Only materialize metadata here. Inline data remains deferred.
+    internal JsonReader OpenMetadata()
+    {
+        using var document = JsonDocument.Parse(Metadata, new JsonDocumentOptions
+        {
+            AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip
+        });
+        return ToToken(document.RootElement).CreateReader();
+    }
+
+    internal static T Consume<T>(JsonReader reader)
+        where T : JToken
+    {
+        if (reader is JTokenReader { CurrentToken: T token })
+        {
+            reader.Skip();
+            return token;
+        }
+        return (T)JToken.Load(reader);
+    }
+
+    private static JToken ToToken(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var obj = new JObject();
+                foreach (var property in element.EnumerateObject())
+                {
+                    if (obj.ContainsKey(property.Name))
+                        throw new JsonSerializationException($"Duplicate metadata property '{property.Name}'.");
+                    obj.Add(property.Name, ToToken(property.Value));
+                }
+                return obj;
+            case JsonValueKind.Array: return new JArray(element.EnumerateArray().Select(ToToken));
+            case JsonValueKind.Number:
+                var number = DescriptorNumbers.Read(element);
+                return number is JsonElement raw ? new JRaw(raw) : new JValue(number);
+            case JsonValueKind.String: return new JValue(element.GetString());
+            case JsonValueKind.Null: return JValue.CreateNull();
+            default: return new JValue(element.GetBoolean());
+        }
+    }
+
     private static void ReadDescriptor(ref Utf8JsonReader reader, List<Range> payloadRanges)
     {
         reader.Read();

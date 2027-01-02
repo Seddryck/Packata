@@ -29,7 +29,8 @@ public sealed class OssieModelMapper : IDataContractMapper<OssieModel>
         MapRelationships(document.Relationships ?? [], datasets, assets, diagnostics);
         ReportModelMetrics(document.Metrics ?? [], diagnostics);
 
-        return new(new DataContract(new(document.Name), new(Description: document.Description), assets.Values.ToArray(), [], new()), diagnostics);
+        return new(new DataContract(new(document.Name), new(Description: document.Description), assets.Values.ToArray(), [], new(),
+            Extensions(document.NonportableExtensions, "$", diagnostics)), diagnostics);
     }
 
     private static Dictionary<string, DataAsset> MapPublishedDatasets(IReadOnlyList<OssieDatasetPublication> selection,
@@ -56,14 +57,28 @@ public sealed class OssieModelMapper : IDataContractMapper<OssieModel>
     {
         var (dataset, datasetIndex) = declaration;
         var fieldDeclarations = dataset.Fields ?? [];
-        var fields = fieldDeclarations.Select(MapField).ToArray();
+        var path = $"$/datasets/{datasetIndex}";
+        var fields = fieldDeclarations.Select((field, index) => MapField(field) with
+        {
+            Extensions = Extensions(field.NonportableExtensions, $"{path}/fields/{index}", diagnostics)
+        }).ToArray();
         var lineage = fieldDeclarations.Select((field, index) =>
             OssieFieldLineage.Map(field, dataset.Source, $"$/datasets/{datasetIndex}/fields/{index}/expression", diagnostics)).ToArray();
         var primaryKey = declaration.ResolveFields(dataset.PrimaryKey ?? []);
         var uniqueKeys = (dataset.UniqueKeys ?? []).Select(declaration.ResolveFields).ToArray();
         var measures = (dataset.Metrics ?? []).Select(MapMeasure).ToArray();
         return new(dataset.Name, dataset.Name, physicalName, dataset.Description, AssetKind.View,
-            new DataSchema(fields, primaryKey) { Measures = measures, UniqueKeys = uniqueKeys }) { Lineage = lineage };
+            new DataSchema(fields, primaryKey) { Measures = measures, UniqueKeys = uniqueKeys },
+            Extensions: Extensions(dataset.NonportableExtensions, path, diagnostics)) { Lineage = lineage };
+    }
+
+    private static ExtensionMetadata Extensions(IReadOnlyList<OssieExtension>? extensions, string path,
+        ICollection<MappingDiagnostic> diagnostics)
+    {
+        if (extensions is null) return ExtensionMetadata.Empty;
+        var snapshot = OssieModelSerializer.Snapshot(extensions);
+        DescriptorNumbers.Report(snapshot, path + "/nonportable_extensions", diagnostics);
+        return ExtensionMetadata.For("ossie", new Dictionary<string, object?> { ["nonportable_extensions"] = snapshot });
     }
 
     private static DataField MapField(OssieField field)

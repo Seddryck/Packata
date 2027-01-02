@@ -51,6 +51,9 @@ public static class OssieModelSerializer
         }
     }
 
+    internal static JsonElement Snapshot(IReadOnlyList<OssieExtension> extensions)
+        => JsonSerializer.SerializeToElement(extensions, Options);
+
     internal static JsonElement ValidateModel(OssieModel model)
     {
         var document = JsonSerializer.SerializeToElement(model, Options);

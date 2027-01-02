@@ -169,7 +169,7 @@ internal static class CategoryTableMapper
         try
         {
             if (matches.Length > 1) throw Invalid("Duplicate declarations; expected a single declaration.");
-            return map(OdcsBindings.ReadValue(selector, property));
+            return map(property.Value);
         }
         catch (ArgumentException exception)
         {

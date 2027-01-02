@@ -103,17 +103,19 @@ public readonly record struct ScalarValue
         return NormalizeNumber(text);
     }
 
-    private static string NormalizeNumber(string text)
+    internal static string NormalizeNumber(string text)
     {
         var parts = text.ToLowerInvariant().Split('e');
-        var exponent = parts.Length == 2 ? int.Parse(parts[1], CultureInfo.InvariantCulture) : 0;
+        var exponent = parts.Length == 2 ? System.Numerics.BigInteger.Parse(parts[1], CultureInfo.InvariantCulture) : 0;
         var negative = parts[0].StartsWith('-');
         var mantissa = parts[0].TrimStart('-', '+');
         var point = mantissa.IndexOf('.');
         if (point >= 0) exponent -= mantissa.Length - point - 1;
         var digits = mantissa.Replace(".", "").TrimStart('0');
         if (digits.Length == 0) return "0";
-        while (digits.EndsWith('0')) { digits = digits[..^1]; exponent++; }
+        var significant = digits.TrimEnd('0');
+        exponent += digits.Length - significant.Length;
+        digits = significant;
         return (negative ? "-" : "") + digits + "e" + exponent.ToString(CultureInfo.InvariantCulture);
     }
 }

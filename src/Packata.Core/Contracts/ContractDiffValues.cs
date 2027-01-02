@@ -93,8 +93,7 @@ internal static class ContractDiffValues
         JsonValueKind.String => element.GetString(),
         JsonValueKind.True => true,
         JsonValueKind.False => false,
-        JsonValueKind.Number => element.TryGetInt64(out var integer) ? (object)integer
-            : element.TryGetDecimal(out var number) ? number : element.GetDouble(),
+        JsonValueKind.Number => ScalarValue.TryCreate(element, out var scalar) ? scalar.Value : element.Clone(),
         JsonValueKind.Array => Array.AsReadOnly(element.EnumerateArray().Select(ValueFromJson).ToArray()),
         JsonValueKind.Object => Dictionary(element.EnumerateObject().Select(property =>
             new KeyValuePair<string, object?>(property.Name, ValueFromJson(property.Value)))),
@@ -123,6 +122,7 @@ internal static class ContractDiffValues
             var rightValues = right.Cast<object?>().ToArray();
             return leftValues.Length == rightValues.Length && leftValues.Zip(rightValues).All(pair => Equal(pair.First, pair.Second));
         }
+        if (previous is JsonElement a && current is JsonElement b) return a.GetRawText() == b.GetRawText();
         if (previous.GetType() != current.GetType()) return false;
         // Units and original magnitudes are source spelling. Compare normalized durations.
         if (previous is DurationCommitment leftDuration && current is DurationCommitment rightDuration)

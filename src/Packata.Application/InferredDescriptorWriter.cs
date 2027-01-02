@@ -6,6 +6,7 @@ namespace Packata.Application;
 
 internal static class InferredDescriptorWriter
 {
+    private const string JsonSchemaKey = "jsonSchema";
     private const string FormatKey = "format";
 
     internal static (string Content, IReadOnlyList<string> Warnings) Create(DataAsset asset, string format,
@@ -13,6 +14,12 @@ internal static class InferredDescriptorWriter
     {
         var warnings = new List<string>();
         var schema = asset.Schema ?? throw new InvalidOperationException("The inferred asset has no schema.");
+        foreach (var field in schema.Fields)
+        {
+            if (!field.Extensions.TryGetNamespace(JsonSchemaKey, out var annotations)) continue;
+            foreach (var key in annotations.Keys)
+                Warn(warnings, $"{field.Name}.{key}", $"The {format} projection omits this JSON Schema annotation.");
+        }
         var content = format switch
         {
             "odcs" => Odcs(asset, schema, warnings, binding),
@@ -59,7 +66,9 @@ internal static class InferredDescriptorWriter
         };
         if (binding is not null && OdcsServer(binding, dataset) is { } server)
             document["servers"] = new[] { server };
-        return new SerializerBuilder().WithQuotingNecessaryStrings().DisableAliases().Build().Serialize(document);
+        return new SerializerBuilder().WithQuotingNecessaryStrings().DisableAliases()
+            .WithTypeConverter(new OpenDataContract.Serialization.Yaml.EnumerationValueConverter())
+            .Build().Serialize(document);
     }
 
     private static Dictionary<string, object?>? OdcsServer(DirectInferenceBinding binding, Dictionary<string, object?> dataset)
@@ -160,13 +169,12 @@ internal static class InferredDescriptorWriter
         var options = new Dictionary<string, object?>();
         var format = OdcsFormat(field.Format, type, direct);
         if (format is not null) options[FormatKey] = format;
-        foreach (var constraint in field.Constraints)
+        foreach (var constraint in JsonSchemaExport.ExportConstraints(field))
         {
             var value = ConstraintValue(constraint);
             if (constraint.Kind == "enum")
             {
-                if (TryOdcsEnum(value, type, out var entries)) result["enum"] = entries;
-                else Warn(warnings, path, "ODCS cannot preserve this enum. It requires distinct, non-null scalar values compatible with the field type.");
+                AddOdcsEnum(result, value, type, path, warnings);
             }
             else if (constraint.Kind == "unique" && value.ValueKind == JsonValueKind.True)
             {
@@ -175,15 +183,34 @@ internal static class InferredDescriptorWriter
             else if (TryOdcsOption(constraint.Kind, value, type, out var option))
             {
                 options[constraint.Kind] = option;
-                if (constraint.Kind == "multipleOf")
-                    Warn(warnings, path, "ODCS stores 'multipleOf', but Packata's ODCS mapper does not reload it into the canonical field.");
+                if (ChangesBoundKind(option, value))
+                    Warn(warnings, path + "." + constraint.Kind, "NUM004: ODCS stores this exact integral bound as an integer.");
             }
             else
             {
-                Warn(warnings, path, $"ODCS cannot preserve '{constraint.Kind}' with this value and logical type.");
+                UnsupportedConstraint("ODCS", constraint.Kind, path, value, warnings);
             }
         }
         if (options.Count > 0) result["logicalTypeOptions"] = options;
+    }
+
+    private static bool ChangesBoundKind(object? option, JsonElement value)
+        => option is int && value.ValueKind == JsonValueKind.Number && !value.TryGetInt32(out _);
+
+    private static void AddOdcsEnum(Dictionary<string, object?> result, JsonElement value, string? type, string path,
+        ICollection<string> warnings)
+    {
+        if (TryOdcsEnum(value, type, out var entries)) result["enum"] = entries;
+        else if (value.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.Number))
+            throw new InvalidOperationException($"NUM006 at {path}.enum: ODCS cannot preserve all enum members and scalar kinds.");
+        else Warn(warnings, path, "ODCS cannot preserve this enum. It requires distinct, non-null scalar values compatible with the field type.");
+    }
+
+    private static void UnsupportedConstraint(string target, string kind, string path, JsonElement value, ICollection<string> warnings)
+    {
+        if (value.ValueKind == JsonValueKind.Number)
+            throw new InvalidOperationException($"NUM006 at {path}.{kind}: {target} cannot preserve the numeric constraint exactly.");
+        Warn(warnings, path, $"{target} cannot preserve '{kind}' with this value.");
     }
 
     private static string? OdcsFormat(string? format, string? type, bool direct) =>
@@ -194,15 +221,15 @@ internal static class InferredDescriptorWriter
             _ => format
         };
 
-    private static bool TryOdcsEnum(JsonElement value, string? type, out List<Dictionary<string, object?>> entries)
+    private static bool TryOdcsEnum(JsonElement value, string? type, out List<OpenDataContract.EnumerationValue> entries)
     {
         entries = [];
         var values = new HashSet<ScalarValue>();
         foreach (var item in value.EnumerateArray())
         {
-            if (!ScalarValue.TryCreate(item, out var scalar) || !scalar.IsCompatibleWith(type) || !values.Add(scalar))
+            if (!ScalarValue.TryCreate(item, out var scalar) || scalar.Value is null || !scalar.IsCompatibleWith(type) || !values.Add(scalar))
                 return false;
-            entries.Add(new() { ["value"] = scalar.Value });
+            entries.Add(new() { Value = scalar.Value });
         }
         return true;
     }
@@ -223,7 +250,8 @@ internal static class InferredDescriptorWriter
                 option = value.GetBoolean();
                 break;
             case "minimum" or "maximum" or "exclusiveMinimum" or "exclusiveMaximum":
-                if (type == "integer" && value.TryGetInt32(out var integer)) option = integer;
+                if (type == "integer" && ExactDecimal(value) is decimal bound && bound == decimal.Truncate(bound)
+                    && bound is >= int.MinValue and <= int.MaxValue) option = (int)bound;
                 if (type == "number") option = ExactDecimal(value);
                 break;
             case "multipleOf":
@@ -337,16 +365,16 @@ internal static class InferredDescriptorWriter
         {
             var schema = field.ToJsonSchema();
             schema.Remove("description");
-            constraints["jsonSchema"] = schema;
+            constraints[JsonSchemaKey] = schema;
             if (field.Children.Count > 0 || field.Items is not null)
                 Warn(warnings, field.Name, "Nested structure is stored as a JSON Schema constraint. Packata reloads it as a constraint.");
         }
-        foreach (var constraint in field.Constraints)
+        foreach (var constraint in JsonSchemaExport.ExportConstraints(field))
         {
             var value = ConstraintValue(constraint);
             if (IsDataPackageConstraint(constraint.Kind, value)) constraints[constraint.Kind] = value;
-            else if (!constraints.ContainsKey("jsonSchema"))
-                Warn(warnings, field.Name, $"Data Package cannot preserve '{constraint.Kind}' with this value.");
+            else if (!constraints.ContainsKey(JsonSchemaKey))
+                UnsupportedConstraint("Data Package", constraint.Kind, field.Name, value, warnings);
         }
         return constraints;
     }

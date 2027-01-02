@@ -7,6 +7,31 @@ namespace Packata.Ossie.Testing;
 
 public class OssieModelSerializerTests
 {
+    [Test]
+    public void Extension_numbers_survive_yaml_json_yaml()
+    {
+        const string input = """
+            version: 0.3.0.dev0
+            name: model
+            datasets: [{name: d, source: t}]
+            nonportable_extensions:
+              - vendor_name: example
+                data: {nested: [1e-400, 1e400, !!float 42, -0, '1e400', 9223372036854775808]}
+            """;
+        var first = Deserialize(input, OssieSerializationFormat.Yaml);
+        var second = Deserialize(Encoding.UTF8.GetString(SerializeJson(first)), OssieSerializationFormat.Json);
+        using var output = new MemoryStream();
+        OssieModelSerializer.Serialize(second, output, OssieSerializationFormat.Yaml);
+        output.Position = 0;
+        var last = OssieModelSerializer.Deserialize(output, OssieSerializationFormat.Yaml);
+        var mapped = new OssieModelMapper().Map(last);
+        var extensions = (JsonElement)mapped.RequireValue().Extensions["ossie"]["nonportable_extensions"]!;
+        Assert.That(extensions[0].GetProperty("data").GetProperty("nested")[0].GetRawText(), Is.EqualTo("1e-400"));
+        Assert.That(mapped.Diagnostics.Count(d => d.Code == "NUM001"), Is.EqualTo(2));
+        var tokens = last.NonportableExtensions![0].Data["nested"].EnumerateArray().Select(x => x.GetRawText());
+        Assert.That(tokens, Is.EqualTo(new[] { "1e-400", "1e400", "42.0", "-0", "\"1e400\"", "9223372036854775808" }));
+    }
+
     [TestCase(OssieSerializationFormat.Json, OssieSerializationFormat.Json)]
     [TestCase(OssieSerializationFormat.Yaml, OssieSerializationFormat.Yaml)]
     [TestCase(OssieSerializationFormat.Json, OssieSerializationFormat.Yaml)]

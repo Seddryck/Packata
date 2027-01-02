@@ -131,7 +131,7 @@ internal sealed class SchemaDiagnostics(JsonElement schema, DescriptorProfile pr
         };
 
     private static bool Integer(JsonElement value)
-        => value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number) && decimal.Truncate(number) == number;
+        => value.ValueKind == JsonValueKind.Number && Packata.Core.Contracts.DescriptorNumbers.TryDecimal(value.GetRawText(), out var number) && decimal.Truncate(number) == number;
 
     private string Assertion(EvaluationResults result, string keyword)
     {

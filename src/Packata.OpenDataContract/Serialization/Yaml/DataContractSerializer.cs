@@ -23,6 +23,9 @@ internal class DataContractSerializer : IDataContractSerializer
 
         var deserializer = new DeserializerBuilder()
             .WithNamingConvention(new DataContractNamingConvention())
+            .WithTypeConverter(AdapterMapping.MetadataYamlConverter.Reader)
+            .WithAttributeOverride(typeof(SchemaBaseProperty), nameof(SchemaBaseProperty.Examples), new YamlConverterAttribute(typeof(AdapterMapping.MetadataYamlConverter)))
+            .WithAttributeOverride(typeof(CustomProperty), nameof(CustomProperty.Value), new YamlConverterAttribute(typeof(AdapterMapping.MetadataYamlConverter)))
             .WithTypeDiscriminatingNodeDeserializer((o) =>
             {
                 new ServerTypeDiscriminator().Execute(o);
@@ -52,6 +55,7 @@ internal class DataContractSerializer : IDataContractSerializer
 
         return new SerializerBuilder()
             .WithQuotingNecessaryStrings()
+            .WithTypeConverter(AdapterMapping.MetadataYamlConverter.Writer)
             .WithNamingConvention(new DataContractNamingConvention())
             .WithTypeConverter(new QualityRuleConverter())
             .WithTypeConverter(new ContextConverter())

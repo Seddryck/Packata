@@ -8,6 +8,63 @@ namespace Packata.OpenDataContract.Testing.Mapping;
 public class EnumMetadataMappingTests
 {
     [Test]
+    public void Nested_json_elements_remain_typed_on_yaml_export()
+    {
+        var value = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(
+            """{"data":[1e400,"1e400",true,null]}""");
+        var source = new DataContract
+        {
+            Id = "demo", Version = "1.0.0", Status = "draft",
+            Schema = [new SchemaObject { Name = "table", CustomProperties = [new() { Property = "bounds", Value = value }] }]
+        };
+        var yaml = new Packata.OpenDataContract.Serialization.Yaml.DataContractSerializer().Serialize(source);
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(yaml));
+        var restored = new DataContractFactory().LoadFromStream(stream);
+        Assert.That(System.Text.Json.JsonSerializer.Serialize(restored.Schema[0].CustomProperties[0].Value), Is.EqualTo(value.GetRawText()));
+    }
+
+    [TestCase("fr-FR")]
+    [TestCase("en-US")]
+    public void Bounds_and_extensions_survive_yaml_round_trip(string culture)
+    {
+        const string yaml = """
+            apiVersion: v3.2.0
+            kind: DataContract
+            id: sample
+            version: 1.0.0
+            status: draft
+            schema:
+              - name: data
+                properties:
+                  - name: value
+                    logicalType: number
+                    logicalTypeOptions: {minimum: 0.29, multipleOf: 0.01}
+                    examples: [1e-400, '1e400']
+                    customProperties:
+                      - property: nested
+                        value: {bounds: [1e400, 9007199254740993.0]}
+            """;
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
+            using var input = new MemoryStream(Encoding.UTF8.GetBytes(yaml));
+            var source = new DataContractFactory().LoadFromStream(input);
+            var serialized = new Packata.OpenDataContract.Serialization.Yaml.DataContractSerializer().Serialize(source);
+            Assert.That(serialized, Does.Contain("minimum: 0.29").And.Contain("multipleOf: 0.01"));
+            using var output = new MemoryStream(Encoding.UTF8.GetBytes(serialized));
+            var mapped = new DataContractFactory().LoadFromStream(output).ToCanonicalContract();
+            var field = mapped.RequireValue().Assets[0].Schema!.Fields[0];
+            Assert.That(field.Constraints.Single(c => c.Kind == "minimum").Value, Is.EqualTo(0.29m));
+            Assert.That(field.Constraints.Single(c => c.Kind == "multipleOf").Value, Is.EqualTo(0.01m));
+            Assert.That(mapped.Diagnostics.Count(d => d.Code == "NUM001"), Is.EqualTo(2), serialized);
+            var metadata = System.Text.Json.JsonSerializer.Serialize(field.Extensions["odcs"]);
+            Assert.That(metadata, Does.Contain("""[1e-400,"1e400"]""").And.Contain("[1e400,9007199254740993.0]"));
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = previous; }
+    }
+
+    [Test]
     public void Native_yaml_round_trip_retains_numeric_looking_strings_and_integral_numbers()
     {
         var source = new DataContract

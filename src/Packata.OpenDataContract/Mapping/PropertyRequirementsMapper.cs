@@ -21,7 +21,7 @@ internal static class PropertyRequirementsMapper
         var matches = properties.Select((property, index) => (property, index))
             .Where(x => selector.Matches(x.property.Property, x.property.Vendor)).ToArray();
         if (matches.Length == 0) return fallback;
-        if (matches.Length == 1 && OdcsBindings.ReadValue(selector, matches[0].property) is bool value) return value;
+        if (matches.Length == 1 && matches[0].property.Value is bool value) return value;
         foreach (var match in matches)
         {
             diagnostics.Add(new("ODCS008", MappingSeverity.Error, $"{path}/{match.index}",

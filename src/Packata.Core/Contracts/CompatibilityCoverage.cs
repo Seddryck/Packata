@@ -91,10 +91,7 @@ internal static class CompatibilityCoverage
         {
             if (context == OdcsOptions && type == "integer")
                 return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
-            // ODCS decimal mapping currently uses the process culture. Refuse ambiguous
-            // representations instead of silently trusting a dropped/misread bound.
-            return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var invariant)
-                && (context != OdcsOptions || (decimal.TryParse(text, out var mapped) && mapped == invariant));
+            return text is not null && DescriptorNumbers.TryDecimal(text, out _);
         }
 
         private string? Rule(string context, string key, string? type)

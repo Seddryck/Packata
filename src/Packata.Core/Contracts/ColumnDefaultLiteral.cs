@@ -44,8 +44,10 @@ internal static partial class ColumnDefaultDeclarations
         "int64" when long.TryParse(value, Integer, Invariant, out var number) => new(DbType.Int64, number),
         "decimal" when TryDecimal(value, out var number) => new(DbType.Decimal, number),
         "single" when float.TryParse(value, Floating, Invariant, out var number) && float.IsFinite(number)
+            && ScalarValue.NormalizeNumber(value) == ScalarValue.NormalizeNumber(number.ToString("R", Invariant))
             => new(DbType.Single, number),
         "double" when double.TryParse(value, Floating, Invariant, out var number) && double.IsFinite(number)
+            && ScalarValue.NormalizeNumber(value) == ScalarValue.NormalizeNumber(number.ToString("R", Invariant))
             => new(DbType.Double, number),
         "date" when DateOnly.TryParseExact(value, "yyyy-MM-dd", Invariant, DateTimeStyles.None, out var date)
             => new(DbType.Date, date),

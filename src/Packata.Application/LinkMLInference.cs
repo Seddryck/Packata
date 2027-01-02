@@ -107,7 +107,7 @@ public static class LinkMLInference
         var slot = effective.Definition;
         var range = slot.Range ?? effective.Source.DefaultRange ?? "string";
         var (logical, children, domain) = ProjectRange(slot, range, view, active, diagnostics, strict, token, Loss);
-        var constraints = ProjectConstraints(slot, range, view, Loss);
+        var constraints = ProjectConstraints(slot, range, view, Loss, diagnostics);
         CheckUnsupported(slot, range, view, Loss);
         if (slot.Identifier == true) Loss("Identifier semantics do not automatically establish a relational primary key.", false);
         var field = new DataField(slot.Key!, logical, Required: slot.Required == true, Constraints: constraints,
@@ -172,13 +172,26 @@ public static class LinkMLInference
         loss($"Reference to {range} is encoded using its identifier; referential integrity is not established.", false);
         return logical;
     }
-    private static List<DataConstraint> ProjectConstraints(SlotDefinition slot, string range, LinkMLSchemaView view, ProjectionLoss loss)
+    private static List<DataConstraint> ProjectConstraints(SlotDefinition slot, string range, LinkMLSchemaView view, ProjectionLoss loss,
+        List<ContractInferenceDiagnostic> diagnostics)
     {
         var constraints = new List<DataConstraint>();
         foreach (var (source, target) in new[] { ("minimum_value", "minimum"), ("maximum_value", "maximum"), ("pattern", "pattern") })
         {
             var values = view.TypeChain(range).Select(type => type.Property(source)).Prepend(slot.Property(source))
                 .Where(value => value.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)).ToArray();
+            if (values.Length == 1)
+            {
+                var retained = new List<MappingDiagnostic>();
+                DescriptorNumbers.Report(values[0], $"{slot.Path}/{source}", retained, constraint: true);
+                diagnostics.AddRange(retained.Select(d => new ContractInferenceDiagnostic(d.Code, InferenceSeverity.Warning, d.SourcePath, d.Message)));
+            }
+            else if (values.Length > 1 && source != "pattern" && values.Any(v => v.ValueKind != JsonValueKind.Number
+                || !DescriptorNumbers.TryDecimal(v.GetRawText(), out _)))
+            {
+                diagnostics.Add(new("NUM005", InferenceSeverity.Error, $"{slot.Path}/{source}", "Cannot intersect inherited bounds exactly."));
+                continue;
+            }
             AddProjectedConstraint(constraints, source, target, values, loss);
         }
         return constraints;
@@ -189,7 +202,9 @@ public static class LinkMLInference
         if (values.Length == 0) return;
         if (values.Length == 1)
         {
-            constraints.Add(new(target, ScalarValue.From(values[0]).Value));
+            var value = values[0];
+            constraints.Add(new(target, value.ValueKind == JsonValueKind.Number
+                ? DescriptorNumbers.Read(value) : ScalarValue.From(value).Value));
         }
         else if (source == "pattern")
         {
@@ -197,13 +212,9 @@ public static class LinkMLInference
             if (patterns.Length != 1) loss("Multiple inherited patterns require unsupported conjunction.");
             else constraints.Add(new(target, patterns[0]));
         }
-        else if (values.All(value => value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out _)))
-        {
-            constraints.Add(new(target, source == "minimum_value" ? values.Max(value => value.GetDecimal()) : values.Min(value => value.GetDecimal())));
-        }
         else
         {
-            loss($"Inherited {source} values cannot be intersected.");
+            constraints.Add(new(target, source == "minimum_value" ? values.Max(value => value.GetDecimal()) : values.Min(value => value.GetDecimal())));
         }
     }
 

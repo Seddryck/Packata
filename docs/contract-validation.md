@@ -359,3 +359,85 @@ Pass original source text, not a serialized native model. The older
 `ContractDocument.Validate(object)` remains a native-model helper; it cannot prove
 source-schema validity. Data Package semantic validation retains the existing
 resource, field, key/category, contributor/license and dialect validators.
+
+## Numeric metadata and migration
+
+A descriptor can carry a number that a validator cannot evaluate. For example,
+a Data Package field with `{"minimum": 1e-400}` retains the bound as a JSON
+number. Mapping reports `NUM001` and `NUM003`. JSON Schema export writes
+`1e-400` again. Writing zero would change the bound and quoting it would turn
+it into a string. Data Package semantic validation fails with `NUM005` at
+`$.resources[0].schema.fields[0].constraints.minimum`. Successful serialization
+alone says nothing about whether a constraint was enforced.
+
+### Supported values
+
+- Canonical integer scalars use signed 64-bit values. A number can use a
+  .NET decimal (96-bit coefficient, scale 0–28) or a finite floating value
+  when its round-trip decimal spelling denotes the same number. This test
+  provides decimal round-trip fidelity, not exact binary arithmetic.
+- Integer and number are distinct scalar kinds. For example, `9007199254740993`
+  and `9007199254740993.0` have equal mathematical values and different
+  kinds. A JSON Schema enum cannot distinguish mathematically equal numbers.
+  Numeric-looking strings stay strings. Null and zero remain distinct.
+- Raw numeric JSON tokens survive transport where supported. Ordinary CLR
+  scalars can change spelling, including exponent notation, trailing zeroes,
+  and the sign of zero. YAML spellings may be normalized for JSON.
+- The typed ODCS model uses signed 32-bit integer bounds. Decimal bounds and
+  `multipleOf` require exact decimal conversion. LinkML inherited numeric
+  bounds also require exact decimal comparison. A single bound can be
+  retained even when intersection is unavailable.
+
+### Comparing contracts with retained bounds
+
+An ODCS minimum such as `999999999999999999999999999999999999999999`
+cannot fit the native integer property. The reader keeps the numeric token
+in the declared logical type options. Native YAML serialization and canonical
+mapping carry the bound forward. Mapping reports `NUM002` and `NUM003`.
+
+With the default comparison policy, comparing this document to itself returns
+`unknown` (exit code 4) and includes `CMP020` for unsupported source semantics.
+Comparison still checks other fields and reports independent breaking changes.
+Strict validation reports `NUM005` at the retained bound. Invalid declarations
+and unrelated validation errors still block comparison. Generating a new ODCS
+descriptor from a canonical bound outside the target range raises `NUM006`.
+
+### Diagnostics
+
+| Code | Severity | Meaning |
+|---|---|---|
+| NUM001 | Warning | A number outside scalar precision or range is retained for serialization. |
+| NUM002 | Warning | An integer outside the signed 64-bit range is retained as a number. |
+| NUM003 | Warning | A retained constraint cannot be evaluated by the canonical scalar validator. |
+| NUM004 | Warning | ODCS writes an exact integral bound as an integer, changing its optional number kind. |
+| NUM005 | Error | Required conversion, comparison or validation cannot preserve the value. |
+| NUM006 | Error | The export target cannot represent the constraint faithfully. |
+| NUM007 | Error | The target cannot represent a nonfinite value. |
+
+### Changes for callers
+
+Untyped descriptor values can now contain a numeric `JsonElement`. Check its
+`ValueKind` and use `GetRawText()` or `WriteTo` for transport. Use
+`ScalarValue.TryCreate` before scalar operations. Code that assumed every
+number was a `double` or every ODCS custom property was a string should
+check the actual value type. Parse the original descriptor again if an older
+version already rounded it. A rounded value cannot recover the source digits.
+
+Floating column defaults that would round on conversion to the declared
+type now fail the existing `DEFAULT001` check. Inferred descriptor export can
+fail for numeric constraints previously omitted with a warning. Fix the
+declaration or select a format that supports the exact constraint.
+
+### Audit by format
+
+| Path | Findings and handling |
+|---|---|
+| Data Package `JsonDescriptor`, `ConstraintsConverter`, `DataPackageMapper` | Read metadata before Json.NET or YAML implicit typing can round it. Preserve unsupported enum members, bounds, examples and nested custom values. Inline resource rows remain deferred. |
+| ODCS `PackataPropertyValues`, `MetadataYamlConverter`, `EnumerationValueConverter`, `QualityRuleConverter` | Use invariant numeric options, retain typed extensions and examples, and reject unsupported enum and quality operands with a source location. |
+| Ossie `OssieYaml`, `OssieModelMapper` | Keep raw JSON numbers through YAML and JSON. Preserve nonportable extensions on the model, selected datasets and fields. |
+| LinkML `LinkMLYaml`, `LinkMLSchemaView`, `LinkMLInference` | Preserve explicitly tagged numbers and guard bound intersection against rounding. |
+| Core `JsonSchemaInference`, `JsonSchemaExport`, `ContractDiffValues` | Keep field defaults, examples and constraints as JSON values. Determine positivity from the significand. Avoid reducing unsupported numbers to binary64 in snapshots. |
+
+This concerns descriptor metadata. Runtime quality measurements, resource
+data conversion, unit conversion arithmetic and provisioning types retain
+their existing scope.

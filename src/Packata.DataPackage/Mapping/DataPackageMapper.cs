@@ -200,6 +200,15 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
                 $"{sourcePath}.schema.fields[{index}].name", $"The field has no name; '{name}' was generated."));
         }
         var constraints = MapConstraints(field);
+        var location = $"{sourcePath}.schema.fields[{index}]";
+        foreach (var constraint in constraints)
+            DescriptorNumbers.Report(constraint.Value, $"{location}.constraints.{constraint.Kind}", diagnostics, constraint: true);
+        DescriptorNumbers.Report(NormalizeInlineValue(field.Example), $"{location}.example", diagnostics);
+        if (field.CustomProperties is { } entries)
+        {
+            for (var i = 0; i < entries.Count; i++)
+                DescriptorNumbers.Report(NormalizeInlineValue(entries[i]?.Value), $"{location}.packata:customProperties[{i}].value", diagnostics);
+        }
         var domain = ValueDomainMapper.Field(field, package, categoryTables, $"{sourcePath}.schema.fields[{index}]", diagnostics);
         if (domain?.AllowedValues is not null)
             constraints = constraints.Where(value => value.Kind != "enum").ToArray();
@@ -263,7 +272,7 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
         return ColumnDefaultDeclarations.Apply(mapped, defaults, fieldPath, diagnostics);
     }
 
-    private static DataConstraint[] MapConstraints(Native.Field field)
+    internal static DataConstraint[] MapConstraints(Native.Field field)
     {
         var constraints = field.Constraints is null ? [] : Enumerable.Range(0, field.Constraints.Count)
             .Select(index => field.Constraints[index]).Select(MapConstraint)
@@ -364,7 +373,7 @@ public sealed class DataPackageMapper : IDataContractMapper<Native.DataPackage>
             ["description"] = field.Description,
             ["language"] = field.Language,
             ["missingValues"] = field.MissingValues is null ? null : Array.AsReadOnly(field.MissingValues.Select(value => value.Value).ToArray()),
-            ["example"] = field.Example,
+            ["example"] = NormalizeInlineValue(field.Example),
             ["rdfType"] = field.RdfType,
             ["packata:unit"] = NormalizeInlineValue(field.Unit),
             ["packata:unitReference"] = NormalizeInlineValue(field.UnitReference),

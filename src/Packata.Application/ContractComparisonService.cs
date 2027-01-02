@@ -15,13 +15,18 @@ public static class ContractComparisonService
     public static ComparisonPreparation Prepare(ContractDocument document, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var validation = document.Validate();
+        var mapping = document.Map();
+        // Compatibility can report unknown for a retained constraint. Other validation errors still block comparison.
+        var retained = mapping.Diagnostics.Where(d => d.Code == "NUM003").Select(d => d.SourcePath).ToHashSet(StringComparer.Ordinal);
+        var validation = document.Validate(mapping)
+            .Where(d => d.Code != "NUM005" || !retained.Contains(d.SourcePath))
+            .Where(d => !mapping.Diagnostics.Contains(d) || d.Severity == MappingSeverity.Error)
+            .ToArray();
         cancellationToken.ThrowIfCancellationRequested();
         if (validation.Any(value => value.Severity == MappingSeverity.Error)) return new(null, validation, null);
-        var mapped = ContractInspector.Inspect(document, cancellationToken).Mapping;
-        var input = Input(document, mapped);
+        var input = Input(document, mapping);
         cancellationToken.ThrowIfCancellationRequested();
-        return new(input, validation, mapped);
+        return new(input, validation, mapping);
     }
 
     public static CompatibilityInput CreateInput(ContractDocument document, CancellationToken cancellationToken = default) =>

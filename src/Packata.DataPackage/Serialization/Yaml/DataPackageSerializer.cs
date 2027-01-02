@@ -38,6 +38,9 @@ internal class DataPackageSerializer : IDescriptorSerializer
             .WithNamingConvention(new DataPackageNamingConvention())
             .WithAttemptingUnquotedStringTypeDeserialization()
 
+            .WithTypeConverter(AdapterMapping.MetadataYamlConverter.Reader)
+            .WithAttributeOverride(typeof(Field), nameof(Field.Example), new YamlConverterAttribute(typeof(AdapterMapping.MetadataYamlConverter)))
+            .WithAttributeOverride(typeof(FieldCustomProperty), nameof(FieldCustomProperty.Value), new YamlConverterAttribute(typeof(AdapterMapping.MetadataYamlConverter)))
             .WithTypeDiscriminatingNodeDeserializer((o) =>
                 {
                     new FieldTypeDiscriminator().Execute(o);

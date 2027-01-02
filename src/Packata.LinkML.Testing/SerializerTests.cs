@@ -5,6 +5,23 @@ namespace Packata.LinkML.Testing;
 public class SerializerTests
 {
     [Test]
+    public void ExplicitFloatTagPreservesNumberKind()
+    {
+        using var input = new MemoryStream("name: example\nid: https://example.org/model\nextra: [!!float 2, 2.5, 2]"u8.ToArray());
+        var schema = LinkMLSerializer.Deserialize(input, LinkMLSerializationFormat.Yaml);
+        Assert.That(schema.Document.GetProperty("extra").GetRawText(), Is.EqualTo("[2.0,2.5,2]"));
+    }
+
+    [TestCase(".nan")]
+    [TestCase("-.inf")]
+    public void NonfiniteNumbersCannotBeConvertedToJson(string literal)
+    {
+        using var input = new MemoryStream(System.Text.Encoding.UTF8.GetBytes($"name: example\nextra: {literal}"));
+        var error = Assert.Throws<LinkMLDocumentException>(() => LinkMLSerializer.Deserialize(input, LinkMLSerializationFormat.Yaml));
+        Assert.That(error!.Message, Does.Contain("NUM007"));
+    }
+
+    [Test]
     public void CrossFormatPreservesDeclarations()
     {
         const string yaml = """

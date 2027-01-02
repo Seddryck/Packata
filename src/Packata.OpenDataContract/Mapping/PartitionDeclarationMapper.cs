@@ -53,7 +53,7 @@ internal static class PartitionDeclarationMapper
             return null;
         }
 
-        var layout = declarations[0].property.ReadMappingValue() switch
+        var layout = declarations[0].property.Value switch
         {
             "hive" => PartitionLayout.Hive,
             "positional" => PartitionLayout.Positional,

@@ -11,7 +11,7 @@ internal sealed class ResourcesConverter(string rootPath, IReadOnlyList<Deferred
 
     public override object ReadJson(JsonReader reader, Type objectType, object? existingValue, JsonSerializer serializer)
     {
-        var resources = JArray.Load(reader);
+        var resources = JsonDescriptor.Consume<JArray>(reader);
         var list = new List<Resource>();
         foreach (var resource in resources)
         {
